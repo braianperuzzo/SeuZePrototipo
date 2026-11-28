@@ -1,0 +1,1532 @@
+[
+ {
+  "frase": "Oi, preciso de ajuda",
+  "etapa": "problema",
+  "intencao": "saudacao",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "Minha torneira está vazando",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "categoria": "hidraulica",
+   "problemaId": "torneira",
+   "tipo": "reparo"
+  }
+ },
+ {
+  "frase": "Preciso de um encanador hoje à tarde",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "categoria": "hidraulica",
+   "dia": "2026-12-02",
+   "periodo": "tarde",
+   "urgencia": null
+  }
+ },
+ {
+  "frase": "Estou no Centro e quero instalar uma luminária amanhã",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "categoria": "eletricidade",
+   "problemaId": "luminaria",
+   "tipo": "instalacao",
+   "regiao": "centro",
+   "dia": "2026-12-03"
+  }
+ },
+ {
+  "frase": "Tem alguém disponível depois das 16h?",
+  "etapa": "opcoes",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "depoisDe": "16:00",
+   "periodo": "tarde"
+  }
+ },
+ {
+  "frase": "Quanto custa?",
+  "etapa": "problema",
+  "intencao": "preco",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "Tem alguém mais barato?",
+  "etapa": "opcoes",
+  "intencao": "mais_barato",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "Quero trocar o profissional",
+  "etapa": "accepted",
+  "intencao": "trocar_profissional",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "Como funciona?",
+  "etapa": "inicio",
+  "intencao": "como_funciona",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "Como funciona?",
+  "etapa": "problema",
+  "intencao": "como_funciona",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "Quero cancelar",
+  "etapa": "pending",
+  "intencao": "cancelar",
+  "grupo": "cancelar",
+  "campos": {}
+ },
+ {
+  "frase": "cancela tudo",
+  "etapa": "problema",
+  "intencao": "cancelar",
+  "grupo": "cancelar",
+  "campos": {}
+ },
+ {
+  "frase": "cancela tudo",
+  "etapa": "reserved",
+  "intencao": "cancelar",
+  "grupo": "cancelar",
+  "campos": {}
+ },
+ {
+  "frase": "Quero pedir outro serviço",
+  "etapa": "reserved",
+  "intencao": "novo_pedido",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "preciso de encanadro, a torniera ta pingano",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "categoria": "hidraulica",
+   "problemaId": "torneira"
+  }
+ },
+ {
+  "frase": "meu chuveiro queimou",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "falso_positivo",
+  "campos": {
+   "categoria": "eletricidade",
+   "problemaId": "chuveiro_eletrico"
+  }
+ },
+ {
+  "frase": "o chuveiro tá pingando",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "categoria": "hidraulica",
+   "problemaId": "chuveiro_vazando"
+  }
+ },
+ {
+  "frase": "chuveiro",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "ambiguo": "chuveiro",
+   "categoria": null
+  }
+ },
+ {
+  "frase": "na verdade é amanhã",
+  "etapa": "resumo",
+  "intencao": "alterar",
+  "grupo": "geral",
+  "campos": {
+   "dia": "2026-12-03"
+  }
+ },
+ {
+  "frase": "muda pra zona sul",
+  "etapa": "resumo",
+  "intencao": "alterar",
+  "grupo": "geral",
+  "campos": {
+   "regiao": "sul"
+  }
+ },
+ {
+  "frase": "é urgente, tá alagando",
+  "etapa": "quando",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "urgencia": "urgente",
+   "sinal": true
+  }
+ },
+ {
+  "frase": "sexta de manhã",
+  "etapa": "dia",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "dia": "2026-12-04",
+   "periodo": "manha"
+  }
+ },
+ {
+  "frase": "depois de amanhã cedo",
+  "etapa": "dia",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "dia": "2026-12-04",
+   "periodo": "manha"
+  }
+ },
+ {
+  "frase": "às 4 da tarde",
+  "etapa": "periodo",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "horario": "16:00",
+   "periodo": "tarde"
+  }
+ },
+ {
+  "frase": "estou sentindo cheiro de gás",
+  "etapa": "problema",
+  "intencao": "emergencia",
+  "grupo": "emergencia",
+  "campos": {
+   "tipo_emergencia": "gas"
+  }
+ },
+ {
+  "frase": "a tomada soltou faísca e está com cheiro de queimado",
+  "etapa": "problema",
+  "intencao": "emergencia",
+  "grupo": "emergencia",
+  "campos": {
+   "tipo_emergencia": "fogo"
+  }
+ },
+ {
+  "frase": "meu filho levou choque",
+  "etapa": "problema",
+  "intencao": "emergencia",
+  "grupo": "emergencia",
+  "campos": {
+   "tipo_emergencia": "choque"
+  }
+ },
+ {
+  "frase": "preciso de um pintor",
+  "etapa": "problema",
+  "intencao": "nao_atendido",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "quero a Lia",
+  "etapa": "opcoes",
+  "intencao": "escolha",
+  "grupo": "geral",
+  "campos": {
+   "escolha": {
+    "ids": [
+     "h4"
+    ]
+   }
+  }
+ },
+ {
+  "frase": "a primeira",
+  "etapa": "opcoes",
+  "intencao": "escolha",
+  "grupo": "geral",
+  "campos": {
+   "escolha": {
+    "indice": 0
+   }
+  }
+ },
+ {
+  "frase": "o mais cedo",
+  "etapa": "opcoes",
+  "intencao": "escolha",
+  "grupo": "geral",
+  "campos": {
+   "escolha": {
+    "criterio": "cedo"
+   }
+  }
+ },
+ {
+  "frase": "e aí, ela respondeu?",
+  "etapa": "pending",
+  "intencao": "status",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "obrigado",
+  "etapa": "reserved",
+  "intencao": "agradecimento",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "<img src=x onerror=alert(1)>",
+  "etapa": "problema",
+  "intencao": "desconhecido",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "tem cheiro de gas aqui em casa",
+  "etapa": "problema",
+  "intencao": "emergencia",
+  "grupo": "emergencia",
+  "campos": {
+   "tipo_emergencia": "gas"
+  }
+ },
+ {
+  "frase": "o botijão está vazando",
+  "etapa": "problema",
+  "intencao": "emergencia",
+  "grupo": "emergencia",
+  "campos": {
+   "tipo_emergencia": "gas"
+  }
+ },
+ {
+  "frase": "acho que tem vazamento de gás no fogão",
+  "etapa": "contexto",
+  "intencao": "emergencia",
+  "grupo": "emergencia",
+  "campos": {
+   "tipo_emergencia": "gas"
+  }
+ },
+ {
+  "frase": "A tomada está pegando fogo!",
+  "etapa": "problema",
+  "intencao": "emergencia",
+  "grupo": "emergencia",
+  "campos": {
+   "tipo_emergencia": "fogo"
+  }
+ },
+ {
+  "frase": "saindo fumaça do quadro de luz",
+  "etapa": "regiao",
+  "intencao": "emergencia",
+  "grupo": "emergencia",
+  "campos": {
+   "tipo_emergencia": "fogo"
+  }
+ },
+ {
+  "frase": "o interruptor faiscou",
+  "etapa": "problema",
+  "intencao": "emergencia",
+  "grupo": "emergencia",
+  "campos": {
+   "tipo_emergencia": "fogo"
+  }
+ },
+ {
+  "frase": "tá estalando e com cheiro de queimado",
+  "etapa": "problema",
+  "intencao": "emergencia",
+  "grupo": "emergencia",
+  "campos": {
+   "tipo_emergencia": "fogo"
+  }
+ },
+ {
+  "frase": "minha mãe tomou um choque no chuveiro",
+  "etapa": "problema",
+  "intencao": "emergencia",
+  "grupo": "emergencia",
+  "campos": {
+   "tipo_emergencia": "choque"
+  }
+ },
+ {
+  "frase": "alguém se feriu com a porta",
+  "etapa": "problema",
+  "intencao": "emergencia",
+  "grupo": "emergencia",
+  "campos": {
+   "tipo_emergencia": "choque"
+  }
+ },
+ {
+  "frase": "tem água escorrendo perto da tomada",
+  "etapa": "problema",
+  "intencao": "emergencia",
+  "grupo": "emergencia",
+  "campos": {
+   "tipo_emergencia": "agua_energia"
+  }
+ },
+ {
+  "frase": "o quadro de energia está molhado",
+  "etapa": "problema",
+  "intencao": "emergencia",
+  "grupo": "emergencia",
+  "campos": {
+   "tipo_emergencia": "agua_energia"
+  }
+ },
+ {
+  "frase": "alagou a cozinha e a água chegou nos fios",
+  "etapa": "quando",
+  "intencao": "emergencia",
+  "grupo": "emergencia",
+  "campos": {
+   "tipo_emergencia": "agua_energia"
+  }
+ },
+ {
+  "frase": "Estou sentindo cheiro de gás na cozinha",
+  "etapa": "inicio",
+  "intencao": "emergencia",
+  "grupo": "emergencia",
+  "campos": {
+   "tipo_emergencia": "gas"
+  }
+ },
+ {
+  "frase": "lâmpada queimou",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "falso_positivo",
+  "campos": {
+   "categoria": "eletricidade",
+   "problemaId": "luminaria"
+  }
+ },
+ {
+  "frase": "a tomada está sem energia",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "falso_positivo",
+  "campos": {
+   "categoria": "eletricidade",
+   "problemaId": "tomada"
+  }
+ },
+ {
+  "frase": "tomada sem energia",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "falso_positivo",
+  "campos": {
+   "categoria": "eletricidade",
+   "problemaId": "tomada"
+  }
+ },
+ {
+  "frase": "o disjuntor fica caindo",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "falso_positivo",
+  "campos": {
+   "categoria": "eletricidade",
+   "problemaId": "disjuntor"
+  }
+ },
+ {
+  "frase": "disjuntor caindo",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "falso_positivo",
+  "campos": {
+   "categoria": "eletricidade",
+   "problemaId": "disjuntor"
+  }
+ },
+ {
+  "frase": "o chuveiro queimou de novo",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "falso_positivo",
+  "campos": {
+   "categoria": "eletricidade",
+   "problemaId": "chuveiro_eletrico"
+  }
+ },
+ {
+  "frase": "chuveiro não esquenta",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "falso_positivo",
+  "campos": {
+   "categoria": "eletricidade",
+   "problemaId": "chuveiro_eletrico"
+  }
+ },
+ {
+  "frase": "a resistência do chuveiro queimou",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "falso_positivo",
+  "campos": {
+   "categoria": "eletricidade",
+   "problemaId": "chuveiro_eletrico"
+  }
+ },
+ {
+  "frase": "a pia está vazando muito",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "falso_positivo",
+  "campos": {
+   "categoria": "hidraulica"
+  }
+ },
+ {
+  "frase": "quero cancelar o pedido",
+  "etapa": "accepted",
+  "intencao": "cancelar",
+  "grupo": "cancelar",
+  "campos": {}
+ },
+ {
+  "frase": "cancela",
+  "etapa": "reserved",
+  "intencao": "cancelar",
+  "grupo": "cancelar",
+  "campos": {}
+ },
+ {
+  "frase": "desisto",
+  "etapa": "selected",
+  "intencao": "cancelar",
+  "grupo": "cancelar",
+  "campos": {}
+ },
+ {
+  "frase": "não quero mais",
+  "etapa": "pending",
+  "intencao": "cancelar",
+  "grupo": "cancelar",
+  "campos": {}
+ },
+ {
+  "frase": "pode cancelar por favor",
+  "etapa": "reserved",
+  "intencao": "cancelar",
+  "grupo": "cancelar",
+  "campos": {}
+ },
+ {
+  "frase": "Cancelar a reserva",
+  "etapa": "reserved",
+  "intencao": "cancelar",
+  "grupo": "cancelar",
+  "campos": {}
+ },
+ {
+  "frase": "quero cancelar meu pedido",
+  "etapa": "problema",
+  "intencao": "cancelar",
+  "grupo": "cancelar",
+  "campos": {}
+ },
+ {
+  "frase": "nao quero cancelar",
+  "etapa": "reserved",
+  "intencao": "desconhecido",
+  "grupo": "cancelar",
+  "campos": {}
+ },
+ {
+  "frase": "Oi",
+  "etapa": "inicio",
+  "intencao": "saudacao",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "oiii",
+  "etapa": "inicio",
+  "intencao": "saudacao",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "Olá, bom dia",
+  "etapa": "inicio",
+  "intencao": "saudacao",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "boa tarde",
+  "etapa": "inicio",
+  "intencao": "saudacao",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "bom dia seu zé",
+  "etapa": "inicio",
+  "intencao": "saudacao",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "valeu",
+  "etapa": "reserved",
+  "intencao": "agradecimento",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "obg",
+  "etapa": "reserved",
+  "intencao": "agradecimento",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "tchau",
+  "etapa": "reserved",
+  "intencao": "despedida",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "minha descarga não para de correr",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "categoria": "hidraulica",
+   "problemaId": "descarga"
+  }
+ },
+ {
+  "frase": "a pia da cozinha está entupida",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "categoria": "hidraulica",
+   "problemaId": "entupimento"
+  }
+ },
+ {
+  "frase": "o registro do banheiro não fecha",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "categoria": "hidraulica",
+   "problemaId": "registro"
+  }
+ },
+ {
+  "frase": "cano estourou",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "categoria": "hidraulica",
+   "problemaId": "vazamento"
+  }
+ },
+ {
+  "frase": "preciso trocar o interruptor da sala",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "categoria": "eletricidade",
+   "problemaId": "interruptor"
+  }
+ },
+ {
+  "frase": "quero instalar um ventilador de teto",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "categoria": "eletricidade",
+   "problemaId": "ventilador",
+   "tipo": "instalacao"
+  }
+ },
+ {
+  "frase": "a tomada do quarto soltou da parede",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "categoria": "eletricidade",
+   "problemaId": "tomada"
+  }
+ },
+ {
+  "frase": "preciso de um eletricista",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "categoria": "eletricidade",
+   "problemaId": null
+  }
+ },
+ {
+  "frase": "vc tem eletricista amanhã de manhã?",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "categoria": "eletricidade",
+   "dia": "2026-12-03",
+   "periodo": "manha"
+  }
+ },
+ {
+  "frase": "a porta do quarto está arrastando no chão",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "categoria": "reparos",
+   "problemaId": "porta"
+  }
+ },
+ {
+  "frase": "fechadura emperrada",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "categoria": "reparos",
+   "problemaId": "fechadura"
+  }
+ },
+ {
+  "frase": "quero pendurar um quadro na sala",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "categoria": "reparos",
+   "problemaId": "quadro"
+  }
+ },
+ {
+  "frase": "instalar prateleira",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "categoria": "reparos",
+   "problemaId": "prateleira",
+   "tipo": "instalacao"
+  }
+ },
+ {
+  "frase": "montar um guarda-roupa",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "categoria": "reparos",
+   "problemaId": "movel",
+   "tipo": "instalacao"
+  }
+ },
+ {
+  "frase": "preciso fixar a tv na parede",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "categoria": "reparos",
+   "problemaId": "tv",
+   "tipo": "instalacao"
+  }
+ },
+ {
+  "frase": "o quadro de luz está desarmando",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "categoria": "eletricidade",
+   "problemaId": "disjuntor"
+  }
+ },
+ {
+  "frase": "a dobradiça do armário soltou",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "categoria": "reparos"
+  }
+ },
+ {
+  "frase": "cortina caiu, preciso recolocar o varão",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "categoria": "reparos",
+   "problemaId": "cortina"
+  }
+ },
+ {
+  "frase": "preciso de um faz tudo",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "categoria": "reparos"
+  }
+ },
+ {
+  "frase": "torneira pingando",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "categoria": "hidraulica",
+   "problemaId": "torneira"
+  }
+ },
+ {
+  "frase": "a torneira da cozinha ta pingando faz 2 dias",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "categoria": "hidraulica",
+   "problemaId": "torneira"
+  }
+ },
+ {
+  "frase": "nao sei o que é, a luz da sala não acende",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "categoria": "eletricidade",
+   "tipo": "diagnostico"
+  }
+ },
+ {
+  "frase": "luminaria",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "categoria": "eletricidade",
+   "problemaId": "luminaria"
+  }
+ },
+ {
+  "frase": "o chuveiro está vazando na conexão",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "categoria": "hidraulica",
+   "problemaId": "chuveiro_vazando"
+  }
+ },
+ {
+  "frase": "chuveiro gelado",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "categoria": "eletricidade",
+   "problemaId": "chuveiro_eletrico"
+  }
+ },
+ {
+  "frase": "eletrecista pra tomada",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "categoria": "eletricidade",
+   "problemaId": "tomada"
+  }
+ },
+ {
+  "frase": "prateleira caiu",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "categoria": "reparos",
+   "problemaId": "prateleira"
+  }
+ },
+ {
+  "frase": "vocês fazem pintura?",
+  "etapa": "problema",
+  "intencao": "nao_atendido",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "preciso de uma diarista",
+  "etapa": "problema",
+  "intencao": "nao_atendido",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "tem jardineiro?",
+  "etapa": "problema",
+  "intencao": "nao_atendido",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "instalar ar condicionado",
+  "etapa": "problema",
+  "intencao": "nao_atendido",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "preciso de dedetização",
+  "etapa": "problema",
+  "intencao": "nao_atendido",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "quero fazer uma mudança de casa",
+  "etapa": "problema",
+  "intencao": "nao_atendido",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "Zona Sul",
+  "etapa": "regiao",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "regiao": "sul"
+  }
+ },
+ {
+  "frase": "zn",
+  "etapa": "regiao",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "regiao": "norte"
+  }
+ },
+ {
+  "frase": "moro na zona leste",
+  "etapa": "regiao",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "regiao": "leste"
+  }
+ },
+ {
+  "frase": "centrinho",
+  "etapa": "regiao",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "regiao": "centro"
+  }
+ },
+ {
+  "frase": "fico no centro",
+  "etapa": "regiao",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "regiao": "centro"
+  }
+ },
+ {
+  "frase": "Vila Mariana",
+  "etapa": "regiao",
+  "intencao": "desconhecido",
+  "grupo": "geral",
+  "campos": {
+   "regiao": null
+  }
+ },
+ {
+  "frase": "amanhã",
+  "etapa": "dia",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "dia": "2026-12-03"
+  }
+ },
+ {
+  "frase": "amn a tarde",
+  "etapa": "dia",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "dia": "2026-12-03",
+   "periodo": "tarde"
+  }
+ },
+ {
+  "frase": "hj de manhã",
+  "etapa": "dia",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "dia": "2026-12-02",
+   "periodo": "manha"
+  }
+ },
+ {
+  "frase": "hoje à tarde",
+  "etapa": "quando",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "dia": "2026-12-02",
+   "periodo": "tarde",
+   "urgencia": null
+  }
+ },
+ {
+  "frase": "segunda-feira",
+  "etapa": "dia",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "dia": "2026-12-07"
+  }
+ },
+ {
+  "frase": "na terça cedo",
+  "etapa": "dia",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "dia": "2026-12-08",
+   "periodo": "manha"
+  }
+ },
+ {
+  "frase": "sábado de manhã",
+  "etapa": "dia",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "dia": "2026-12-05",
+   "periodo": "manha"
+  }
+ },
+ {
+  "frase": "fim de semana",
+  "etapa": "dia",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "dia": "2026-12-05"
+  }
+ },
+ {
+  "frase": "dia 7",
+  "etapa": "dia",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "dia": "2026-12-07"
+  }
+ },
+ {
+  "frase": "04/12 à tarde",
+  "etapa": "dia",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "dia": "2026-12-04",
+   "periodo": "tarde"
+  }
+ },
+ {
+  "frase": "antes das 10",
+  "etapa": "periodo",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "antesDe": "10:00",
+   "periodo": "manha"
+  }
+ },
+ {
+  "frase": "a partir das 14h",
+  "etapa": "periodo",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "depoisDe": "14:00",
+   "periodo": "tarde"
+  }
+ },
+ {
+  "frase": "16h30",
+  "etapa": "periodo",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "horario": "16:30",
+   "periodo": "tarde"
+  }
+ },
+ {
+  "frase": "meio-dia",
+  "etapa": "periodo",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "horario": "12:00"
+  }
+ },
+ {
+  "frase": "de tarde",
+  "etapa": "periodo",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "periodo": "tarde"
+  }
+ },
+ {
+  "frase": "pela manhã",
+  "etapa": "periodo",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "periodo": "manha"
+  }
+ },
+ {
+  "frase": "depois do almoço",
+  "etapa": "periodo",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "periodo": "tarde"
+  }
+ },
+ {
+  "frase": "sexta depois das 16h",
+  "etapa": "dia",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "dia": "2026-12-04",
+   "depoisDe": "16:00"
+  }
+ },
+ {
+  "frase": "é urgente",
+  "etapa": "quando",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "urgencia": "urgente"
+  }
+ },
+ {
+  "frase": "o quanto antes",
+  "etapa": "quando",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "urgencia": "urgente"
+  }
+ },
+ {
+  "frase": "assim que puder",
+  "etapa": "quando",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "urgencia": "urgente"
+  }
+ },
+ {
+  "frase": "preciso agora",
+  "etapa": "quando",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "urgencia": "urgente"
+  }
+ },
+ {
+  "frase": "não pode esperar",
+  "etapa": "quando",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "urgencia": "urgente"
+  }
+ },
+ {
+  "frase": "não é urgente",
+  "etapa": "quando",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "urgencia": "normal"
+  }
+ },
+ {
+  "frase": "está escorrendo sem parar",
+  "etapa": "contexto",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "sinal": true,
+   "urgencia": null
+  }
+ },
+ {
+  "frase": "a casa toda sem energia",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "categoria": "eletricidade",
+   "sinal": true,
+   "urgencia": null
+  }
+ },
+ {
+  "frase": "Na verdade prefiro sexta de manhã",
+  "etapa": "reserved",
+  "intencao": "alterar",
+  "grupo": "geral",
+  "campos": {
+   "dia": "2026-12-04",
+   "periodo": "manha"
+  }
+ },
+ {
+  "frase": "quero remarcar",
+  "etapa": "reserved",
+  "intencao": "alterar",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "muda para amanhã",
+  "etapa": "accepted",
+  "intencao": "alterar",
+  "grupo": "geral",
+  "campos": {
+   "dia": "2026-12-03"
+  }
+ },
+ {
+  "frase": "troca pra zona norte",
+  "etapa": "pending",
+  "intencao": "alterar",
+  "grupo": "geral",
+  "campos": {
+   "regiao": "norte"
+  }
+ },
+ {
+  "frase": "na verdade é no centro",
+  "etapa": "selected",
+  "intencao": "alterar",
+  "grupo": "geral",
+  "campos": {
+   "regiao": "centro"
+  }
+ },
+ {
+  "frase": "prefiro de manhã",
+  "etapa": "opcoes",
+  "intencao": "alterar",
+  "grupo": "geral",
+  "campos": {
+   "periodo": "manha"
+  }
+ },
+ {
+  "frase": "pode ser outro dia?",
+  "etapa": "reserved",
+  "intencao": "alterar",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "quero outro profissional",
+  "etapa": "pending",
+  "intencao": "trocar_profissional",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "trocar de eletricista",
+  "etapa": "accepted",
+  "intencao": "trocar_profissional",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "não quero ela",
+  "etapa": "accepted",
+  "intencao": "trocar_profissional",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "o segundo",
+  "etapa": "opcoes",
+  "intencao": "escolha",
+  "grupo": "geral",
+  "campos": {
+   "escolha": {
+    "indice": 1
+   }
+  }
+ },
+ {
+  "frase": "pode ser a terceira opção",
+  "etapa": "opcoes",
+  "intencao": "escolha",
+  "grupo": "geral",
+  "campos": {
+   "escolha": {
+    "indice": 2
+   }
+  }
+ },
+ {
+  "frase": "quero o mais barato",
+  "etapa": "opcoes",
+  "intencao": "escolha",
+  "grupo": "geral",
+  "campos": {
+   "escolha": {
+    "criterio": "barato"
+   }
+  }
+ },
+ {
+  "frase": "o melhor avaliado",
+  "etapa": "opcoes",
+  "intencao": "escolha",
+  "grupo": "geral",
+  "campos": {
+   "escolha": {
+    "criterio": "avaliacao"
+   }
+  }
+ },
+ {
+  "frase": "Ana Ribeiro",
+  "etapa": "opcoes",
+  "intencao": "escolha",
+  "grupo": "geral",
+  "campos": {
+   "escolha": {
+    "ids": [
+     "h1"
+    ]
+   }
+  }
+ },
+ {
+  "frase": "vou de bento",
+  "etapa": "opcoes",
+  "intencao": "escolha",
+  "grupo": "geral",
+  "campos": {
+   "escolha": {
+    "ids": [
+     "h5"
+    ]
+   }
+  }
+ },
+ {
+  "frase": "como está meu pedido?",
+  "etapa": "pending",
+  "intencao": "status",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "ele já respondeu?",
+  "etapa": "pending",
+  "intencao": "status",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "alguma novidade?",
+  "etapa": "pending",
+  "intencao": "status",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "qual o valor?",
+  "etapa": "resumo",
+  "intencao": "preco",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "quanto fica?",
+  "etapa": "opcoes",
+  "intencao": "preco",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "tem custo pra pedir?",
+  "etapa": "problema",
+  "intencao": "preco",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "também preciso trocar uma tomada",
+  "etapa": "reserved",
+  "intencao": "novo_pedido",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "quero fazer um novo pedido",
+  "etapa": "reserved",
+  "intencao": "novo_pedido",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "quero falar com um atendente",
+  "etapa": "problema",
+  "intencao": "humano",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "posso falar com uma pessoa?",
+  "etapa": "pending",
+  "intencao": "humano",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "sim",
+  "etapa": "selected",
+  "intencao": "sim",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "pode sim",
+  "etapa": "accepted",
+  "intencao": "sim",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "ok",
+  "etapa": "resumo",
+  "intencao": "sim",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "não",
+  "etapa": "selected",
+  "intencao": "nao",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "agora não",
+  "etapa": "selected",
+  "intencao": "nao",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "sem foto",
+  "etapa": "foto",
+  "intencao": "pular_foto",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "não tenho foto",
+  "etapa": "foto",
+  "intencao": "pular_foto",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "já está seguro",
+  "etapa": "problema",
+  "intencao": "seguro",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "estamos seguros agora",
+  "etapa": "problema",
+  "intencao": "seguro",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "não sei",
+  "etapa": "contexto",
+  "intencao": "nao_sei",
+  "grupo": "geral",
+  "campos": {}
+ }
+]

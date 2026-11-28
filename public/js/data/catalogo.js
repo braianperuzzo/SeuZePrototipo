@@ -160,7 +160,7 @@
   const emergencias = Object.freeze([
     Object.freeze({
       tipo: "gas",
-      testes: [/\bgas\b.*\b(cheiro|vaza\w*|escap\w*|sentindo)\b/, /\b(cheiro|vaza\w*|escap\w*)\b.*\bgas\b/, /\bbotijao (vaza\w*|escap\w*)\b/],
+      testes: [/\bgas\b.*\b(cheiro|vaza\w*|escap\w*|sentindo)\b/, /\b(cheiro|vaza\w*|escap\w*)\b.*\bgas\b/, /\bbotijao\b.*\b(vaza\w*|escap\w*)\b/],
     }),
     Object.freeze({
       tipo: "fogo",
