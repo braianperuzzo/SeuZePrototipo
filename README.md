@@ -1,84 +1,144 @@
 # Seu Zé
 
-Protótipo navegável da ZeTech para a Parcial 4 do Startup One 2026.1 da FIAP. O Seu Zé foi concebido como um serviço de intermediação pelo WhatsApp. Este protótipo roda no navegador e demonstra a conversa de contratação de reparos residenciais sob as perspectivas do cliente e do profissional.
+Protótipo navegável da ZeTech para a Parcial 4 do Startup One (MBA em Gestão de TI da FIAP). O Seu Zé é uma conta comercial que atende dentro do WhatsApp: a pessoa descreve um problema de casa e recebe até três profissionais compatíveis de hidráulica, eletricidade ou pequenos reparos; escolhe um, envia a solicitação, o profissional aceita e o cliente confirma.
 
-> Protótipo acadêmico | Dados fictícios | Nenhuma contratação real.
+Este protótipo roda no navegador e imita a conversa do WhatsApp no Android, com as duas perspectivas do mesmo pedido: a do **cliente** e a do **profissional**.
 
-## Executar localmente
+> Protótipo acadêmico. Profissionais, agenda, avaliações, verificações, respostas e valores são fictícios. Nenhuma contratação real acontece.
 
-Clone o repositório ou baixe o ZIP pelo GitHub. Abra `public/index.html` diretamente no navegador, mantendo a pasta `public` completa. A experiência funciona offline e dispensa instalação e servidor. Para começar do zero, use **Reiniciar simulação** ou recarregue a página.
+## Como abrir
 
-A página abre em uma conversa vazia. Digite **Oi** ou escreva do que precisa, como **Preciso de um encanador**, para começar. Você pode digitar durante toda a conversa, usar as opções de resposta ou descrever o problema em até 160 caracteres. Respostas como **Hoje à tarde** são reconhecidas quando se aplicam à etapa.
+- **Direto no navegador:** abra `public/index.html` (funciona por `file://`, sem instalação e sem servidor). Mantenha a pasta `public` completa.
+- **Servidor local (opcional):** na pasta `public`, rode `python -m http.server 8000` e acesse `http://localhost:8000/`. O protótipo também funciona em subdiretórios, porque usa só caminhos relativos.
 
-Quando o Seu Zé pedir uma foto, use o botão de anexo para enviar a imagem de demonstração que vem com o protótipo ou informe que prefere continuar sem foto. O anexo aparece como uma mensagem do cliente. Toque no nome ou no avatar de Seu Zé para consultar o perfil comercial simulado e a identificação acadêmica. Volte à conversa para continuar de onde parou.
+A página abre numa conversa vazia. Escreva **Oi** ou já conte o problema, por exemplo **Minha torneira está pingando, preciso para amanhã à tarde na Zona Sul**. O Seu Zé guarda tudo o que veio na primeira mensagem e pergunta só o que falta.
 
-Depois de enviar a solicitação, acompanhe a decisão na conversa do profissional ou use **Ver resposta simulada**. O aceite libera a confirmação pelo cliente. Depois da confirmação, é possível simular a conclusão.
+### Relógio da demonstração
 
-Use os controles de perspectiva para alternar entre **Cliente** e **Profissional** no mesmo pedido. Para experimentar a conversa do profissional com um pedido pronto, escolha **Experiência isolada do profissional** em **Cenários de demonstração**. Os controles acadêmicos ficam fora das mensagens.
+Por padrão o relógio é o do aparelho. Para reproduzir uma rodada de testes com o mesmo horário, use o parâmetro `?relogio=AAAA-MM-DDTHH:MM`, por exemplo:
 
-## Cenários reproduzíveis
+```
+public/index.html?relogio=2026-12-02T10:00
+```
 
-| Objetivo | Como reproduzir | Resultado esperado |
+O relógio começa nesse ponto e avança em tempo real. Parâmetro inválido é ignorado. Sempre que o relógio não for o real, os controles de demonstração mostram "Relógio simulado: qua 02/12 10:00".
+
+### Controles de demonstração
+
+No computador ficam numa barra acima da conversa; no celular, no botão flutuante **Demo**. Eles ficam fora da conversa e permitem:
+
+- alternar entre **Cliente** e **Profissional** sem perder as conversas nem o pedido;
+- abrir **Cenários** prontos;
+- **Reiniciar** (volta ao relógio real ou ao da URL e apaga a conversa, as fotos e a localização);
+- **Simular resposta do profissional** (aceita, recusa ou propõe outro horário, conforme o profissional; depois do horário do serviço, conclui com o valor da estimativa);
+- **Avançar para depois do serviço** (adianta o relógio para 2 horas depois do início do horário reservado e envia ao profissional a pergunta "Conseguiu finalizar o serviço?").
+
+### Cenários
+
+| Cenário | Relógio | Estado preparado |
 | --- | --- | --- |
-| Jornada completa | Em uma conversa vazia, envie **Oi**. Informe Hidráulica, Centro, hoje à tarde. Escolha Lia e veja a resposta simulada. | Lia aceita. Confirme a reserva e simule a conclusão. |
-| Recuperar uma recusa | No mesmo cenário, solicite Rui e veja a resposta simulada. | Rui recusa. A nova lista mantém o pedido e mostra Joana, Lia e Bento. |
-| Buscar sem oferta | Eletricidade, Vila Nova, hoje de manhã. | A busca exibe a ausência de profissionais compatíveis. |
-| Corrigir a disponibilidade | No cenário sem oferta, edite apenas o dia para amanhã e busque novamente. | Nina e Ivo aparecem com a descrição preservada. |
-| Avaliar um pedido | Abra **Cenários de demonstração** e escolha **Experiência isolada do profissional**. | A conversa do profissional recebe o pedido de Lia, sobre uma torneira pingando no Centro, hoje à tarde. É possível aceitar ou recusar na conversa. |
+| Conversa livre | real | Conversa vazia, como ao abrir a página |
+| Pedido pronto para buscar | qua 02/12/2026 10:00 | Torneira pingando, Zona Sul, amanhã à tarde, no resumo |
+| Recusa | qua 02/12/2026 10:00 | Solicitação enviada ao Rui, que recusa |
+| Outro horário | qua 02/12/2026 10:00 | Solicitação enviada ao Bento, que propõe outro horário |
+| Sem profissionais | dom 06/12/2026 10:00 | Eletricidade para hoje: ausência e alternativas |
+| Cancelamento | qua 02/12/2026 10:00 | Reserva com a Lia; campo com "Quero cancelar" |
+| Remarcação | qua 02/12/2026 10:00 | Reserva com a Lia; campo com "Na verdade prefiro sexta de manhã" |
+| Pedido urgente à noite | ter 01/12/2026 21:30 | Conversa vazia; campo com um pedido urgente |
+| Emergência | real | Conversa vazia; campo com "Estou sentindo cheiro de gás na cozinha" |
+| Serviço não atendido | real | Conversa vazia; campo com "Preciso de um pintor" |
+| Profissional com pedido recebido | qua 02/12/2026 10:00 | Perspectiva Profissional com o pedido da Lia |
+| Pós-serviço | qua 02/12/2026 16:00 | Reserva com a Lia às 13:30, pronta para conclusão e avaliação |
 
-## Estrutura e decisões
+Uma recarga da página sempre volta à conversa livre.
 
-- `public/index.html`, `public/css/`, `public/js/` e `public/assets/` compõem a aplicação estática em HTML, CSS e JavaScript. Os recursos e a identidade visual provisória são locais. As licenças das fontes Inter e Manrope acompanham os arquivos em `public/assets/`.
-- A interface usa convenções de conversa comercial, com balões, horários, indicadores simulados de envio e leitura, campo de mensagem, respostas rápidas e listas interativas. Uma indicação breve de digitação antecede as respostas do Seu Zé.
-- Regras locais usam a etapa e termos conhecidos para entender saudações, categorias, descrições, datas, períodos e ações comuns. Quando a mensagem é ambígua, o Seu Zé pede esclarecimento ou oferece as opções novamente. A simulação fica inteiramente no navegador, inclusive o anexo, sem acesso aos arquivos pessoais ou à câmera. O perfil exibe apenas informações definidas para o protótipo.
-- O pedido é compartilhado entre as duas perspectivas. Cada conversa mantém seu histórico ao alternar entre elas. O pedido e os históricos ficam em memória e reiniciam ao recarregar a página.
-- A busca usa uma agenda fictícia. Filtra categoria, região, dia, período, habilitação e recusas do pedido. Exibe até três opções, em ordem de horário e código. A seleção do profissional, o aceite, a confirmação do cliente e a conclusão são etapas distintas.
-- O protótipo simula comunicação, disponibilidade, verificação e valores. O ticket de referência é R$ 190,00 e cada prestador tem seu próprio valor ilustrativo. A hipótese de comissão é de 15% sobre serviços concluídos, equivalente a R$ 28,50 no exemplo de R$ 190,00. O Plano Pro de R$ 39,90 mensais é opcional e não interfere nos resultados.
-- `tests/` concentra as verificações técnicas. `docs/` contém o [roteiro de usabilidade](docs/validacao-usabilidade.md) e o modelo de registro das rodadas.
+## O que é real, o que é simulado e o que seria futuro
 
-A conversa usa como referência as telas Android da listagem oficial do WhatsApp Business e as regras da Meta para respostas rápidas e listas interativas. O anexo abre uma imagem de demonstração local. O perfil comercial usa o avatar provisório do Seu Zé e reúne os dados disponíveis do projeto. [WhatsApp Business no Google Play](https://play.google.com/store/apps/details?id=com.whatsapp.w4b) · [Mensagens interativas na Meta](https://developers.facebook.com/docs/whatsapp/guides/interactive-messages?locale=pt_BR)
+| Real no navegador | Simulado por regras e dados fictícios | Exigiria implementação comercial futura |
+| --- | --- | --- |
+| Interface de conversa, digitação, botões, listas, folhas e perfil | Profissionais, agenda, avaliações, verificações e tempos de resposta | Integração com a API do WhatsApp Business (Meta) |
+| Leitura de texto livre por regras locais (sem IA em execução) | Respostas dos profissionais (aceite, recusa, outro horário) | Cadastro, verificação e agenda real de profissionais |
+| Relógio do aparelho, separadores de data e horários das mensagens | Estimativas, valor final, comissão de 15% e Plano Pro de R$ 39,90 | Pagamentos, cobrança da comissão e emissão de recibos |
+| Localização do aparelho (só a precisão é exibida; nunca vira endereço) | Quatro regiões de exemplo e endereço fictício | Geocodificação, endereços e mapas reais |
+| Fotos do aparelho (só em memória, nunca enviadas) | Imagens de exemplo criadas para o repositório | Armazenamento e moderação de imagens |
+| Regras de pedido, versões, alterações e ações vencidas | Notificações e avisos entre cliente e profissional | Atendimento humano, suporte e mediação de problemas |
+
+As premissas do Business Plan (comissão de 15% sobre serviço concluído, ticket de referência de R$ 190 e Plano Pro opcional de R$ 39,90 por mês) aparecem como **parâmetros da simulação** em `public/js/config.js`. Elas são propostas a validar. Nada neste protótipo, nos testes ou nos documentos é evidência de demanda, aceitação de preço ou viabilidade comercial.
+
+## Privacidade e segurança
+
+- Sem backend, banco, IA em execução, APIs externas, mapas, pagamentos ou integração com a Meta.
+- Nenhuma requisição de rede depois da carga: o código não usa `fetch`, `XMLHttpRequest`, `WebSocket`, `sendBeacon`, `localStorage`, `sessionStorage`, `IndexedDB` nem cookies.
+- Política de segurança de conteúdo (CSP) por meta tag; nenhum script ou handler inline.
+- O Seu Zé não pede nome, telefone, e-mail, documento nem endereço. Tudo o que a pessoa digita fica só na memória da página e some no Reiniciar ou na recarga.
+- A permissão de localização só é pedida no toque em "Enviar sua localização atual". As coordenadas ficam numa variável em memória e nunca aparecem na tela, na URL, no console ou na rede.
+
+## Estrutura
+
+| Arquivo | Responsabilidade |
+| --- | --- |
+| `public/js/config.js` | Parâmetros da simulação |
+| `public/js/clock.js` | Relógio (real, URL e cenário), horários e separadores |
+| `public/js/data/` | Catálogo, profissionais fictícios e imagens de exemplo |
+| `public/js/agenda.js` | Vagas, seleção, ordenação e alternativas |
+| `public/js/model.js` | Pedido, estados, versões, invalidação e `calcularValores` |
+| `public/js/nlu.js` | Normalização, correção de digitação, extratores e intenções |
+| `public/js/dialog.js` | Fluxos do cliente e do profissional |
+| `public/js/cenarios.js` | Cenários gerados pelo próprio motor de conversa |
+| `public/js/store.js` | Sessão em memória |
+| `public/js/ui/` | Balões, folhas, telas, ícones e controles de demonstração |
+| `public/js/app.js` | Inicialização e fila de saída com "digitando…" |
+
+Decisões de implementação estão em [docs/decisoes-v2.md](docs/decisoes-v2.md) e as referências visuais em [docs/referencias-whatsapp.md](docs/referencias-whatsapp.md).
 
 ## Testes
 
-Execute os testes automatizados das regras com Node.js 20 ou superior, na raiz do repositório:
+Requer Node.js 20 ou superior. No Windows com PowerShell, use `npm.cmd` e `npx.cmd` se a execução de scripts `.ps1` estiver bloqueada.
+
+Testes de regras, conversa, corpus de frases e verificações estáticas:
 
 ```bash
-node --test tests/model.test.js tests/replies.test.js
+node --test tests/*.test.js
 ```
 
-A suíte de navegação usa Playwright apenas durante os testes. Para executá-la:
+Testes de navegação (Playwright, instalado só para os testes):
 
 ```bash
 npm install --no-save --package-lock=false playwright@1.62.1
-npx playwright install chromium --only-shell
-node --test tests/browser/journeys.test.js
+npx playwright install chromium firefox webkit
+node --test tests/browser/navegacao.test.js
 ```
 
-A suíte abre o HTML localmente em modo offline e também serve a pasta `public` em um subcaminho HTTP temporário para verificar os caminhos relativos. Para conferir a interface em outro navegador, teste a abertura vazia, respostas digitadas e guiadas, o retorno do perfil, o anexo simulado e o fluxo sem foto. Teste a alternância de perspectivas, a conclusão e o reinício em computador e em uma tela de 320 px. Observe o foco, a navegação por teclado e a rolagem do histórico. Em celular real, confira se é possível ler a última mensagem e enviar texto com o teclado virtual aberto.
+A suíte abre a página por `file://` e por um subdiretório HTTP local, com relógio controlado, e verifica em todos os testes que não há erro de console, violação de CSP, requisição externa nem pedido de permissão sem toque. Firefox e WebKit são usados quando estão instalados.
 
-## Versionamento
+## Navegadores
 
-Trabalhe em uma branch de alteração no repositório `braianperuzzo/SeuZePrototipo`. Registre commits descritivos em português e abra um pull request para `main` pelo fluxo disponível no GitHub. Use o commit testado para identificar a versão nas rodadas de usabilidade.
+Chrome e Samsung Internet no Android, Safari no iOS 16 ou mais novo, Chrome, Edge e Firefox no computador. Teclado virtual, permissão de localização, seletor de imagens, TalkBack e VoiceOver precisam de conferência em aparelho real.
 
-O repositório é público. Mantenha documentos acadêmicos confidenciais, gravações, dados pessoais, credenciais e respostas individuais das pesquisas em um espaço privado separado.
+## Publicação no PythonAnywhere
 
-## Publicar no PythonAnywhere
+O site publicado fica na raiz do domínio: <https://zetech.pythonanywhere.com/>. A atualização é feita por `git pull`.
 
-Publique a partir da `main` depois que ela incluir o commit validado.
-
-1. Abra um console **Bash** no PythonAnywhere. Clone o repositório no seu diretório pessoal:
+1. Depois que a branch for aprovada e unida à `main` no GitHub, abra um console **Bash** no PythonAnywhere.
+2. Atualize o repositório:
 
    ```bash
-   cd ~
-   git clone https://github.com/braianperuzzo/SeuZePrototipo.git
-   cd SeuZePrototipo
-   pwd
+   cd ~/SeuZePrototipo && git pull --ff-only origin main
    ```
 
-2. Na aba **Web**, escolha **Add a new web app**, selecione seu domínio e use **Manual configuration**. Se o painel solicitar uma versão do Python, escolha uma disponível. O protótipo é servido pelo mapeamento estático do painel.
-3. Na seção **Static files** dessa aplicação, adicione o URL `/seuze/` e o diretório absoluto retornado por `pwd` com `/public` ao final, por exemplo `/home/SEU_USUARIO/SeuZePrototipo/public`. Mapeie somente `public`, mantendo `.git`, `tests` e `docs` fora da área publicada.
-4. Clique em **Reload** e acesse `https://SEU_DOMINIO/seuze/index.html`, usando o domínio exibido na aba **Web**. Compartilhe o endereço completo, incluindo `index.html`.
-5. Após novos commits na branch principal publicada, atualize a cópia com `git pull --ff-only origin main` no diretório `~/SeuZePrototipo`. Se a configuração da aba **Web** mudar, clique novamente em **Reload**. Se o navegador usar arquivos em cache, recarregue a página antes de validar.
-6. Abra o endereço publicado em computador e celular. Confira o avatar no cabeçalho e no perfil, envie uma saudação e use a fotografia de demonstração no passo de anexo. Percorra uma solicitação até a confirmação e recarregue para conferir que a conversa volta a ficar vazia.
+3. Grave a versão publicada, que aparece nos controles de demonstração:
 
-[Documentação do PythonAnywhere sobre mapeamento estático](https://help.pythonanywhere.com/pages/StaticFiles/).
+   ```bash
+   echo "globalThis.SEUZE_VERSAO='$(git rev-parse --short HEAD)';" > public/js/versao.js
+   ```
+
+4. Na aba **Web**, confira que **Static files** mapeia a URL `/` para o diretório `public` do repositório (por exemplo `/home/SEU_USUARIO/SeuZePrototipo/public`) e clique em **Reload**.
+5. Abra <https://zetech.pythonanywhere.com/> e confira a versão nos controles de demonstração. Recarregue sem cache se necessário.
+
+O arquivo `public/js/versao.js` fica no repositório com o valor `local`, para que a página nunca tente carregar um arquivo inexistente. O passo 3 o sobrescreve só no servidor; não faça commit dessa alteração. Se algum dia o `git pull` reclamar desse arquivo, rode `git checkout -- public/js/versao.js` e repita os passos 2 e 3.
+
+## Versionamento e materiais
+
+Trabalhe em branches e abra pull requests para a `main`. Use o commit testado para identificar a versão nas rodadas de usabilidade.
+
+O repositório é público. Documentos acadêmicos, gravações, transcrições, respostas de pesquisa, nomes reais de participantes e credenciais ficam fora dele. O roteiro de testes com usuários está em [docs/validacao-usabilidade.md](docs/validacao-usabilidade.md) e o modelo de registro em [docs/modelo-registro.md](docs/modelo-registro.md).

@@ -14,18 +14,18 @@ Copie este modelo para o local de trabalho da pesquisa. Use códigos, como `C01`
 
 ## Observações por tarefa
 
-| Tarefa | Tempo | Concluiu sem ajuda? | Ação ou resultado observado | Dificuldades, erros e ajuda prestada | Campo ausente ou comentário | Melhoria a considerar |
-| --- | --- | --- | --- | --- | --- | --- |
-| | | | | | | |
+| Tarefa (C1 a C5, P1) | Tempo | Concluiu sem ajuda? | Onde travou | Primeira ajuda | Falas relevantes | Nota de 1 a 5 | Melhoria a considerar |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| | | | | | | | |
 
-Anote tarefas interrompidas, incompletas ou não realizadas. Quando a lista correta não for atingida, registre o tempo até a interrupção separadamente. Documente a diferença entre a ação que o participante executou e o resultado que esperava.
+Anote tarefas interrompidas, incompletas ou não realizadas. Quando as opções não forem atingidas, registre o tempo até a interrupção separadamente. Documente a diferença entre a ação que o participante executou e o resultado que esperava.
 
 ## Consolidação da rodada
 
 | Indicador | Contagem ou mediana | Denominador e ausências | Versão avaliada |
 | --- | --- | --- | --- |
-| Pedido guiado sem ajuda | | | |
-| Tempo até a lista correta | | | |
+| Pedido concluído sem ajuda | | | |
+| Mediana de tempo até as opções | | | |
 | Escolha aderente | | | |
 | Relevância da verificação | | | |
 | Decisão com dados suficientes | | | |

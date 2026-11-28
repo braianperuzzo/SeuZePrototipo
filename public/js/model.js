@@ -1,207 +1,284 @@
 "use strict";
 
-(function () {
-  const categories = Object.freeze(["Hidráulica", "Eletricidade", "Pequenos reparos"]);
-  const regions = Object.freeze(["Centro", "Vila Nova"]);
-  const days = Object.freeze(["Hoje", "Amanhã"]);
-  const periods = Object.freeze(["Manhã", "Tarde"]);
-  const periodHours = Object.freeze({
-    Manhã: "8h às 12h",
-    Tarde: "13h às 18h",
-  });
-  const suggestions = Object.freeze({
-    Hidráulica: Object.freeze(["Torneira pingando", "Vazamento no sifão", "Troca de registro"]),
-    Eletricidade: Object.freeze(["Troca de luminária", "Tomada sem energia", "Troca de interruptor"]),
-    "Pequenos reparos": Object.freeze(["Instalação de prateleira", "Ajuste de dobradiça", "Fixação de suporte"]),
-  });
-  const commissionRate = 0.15;
-  const proPlanPrice = 39.90;
-  const descriptionLimit = 160;
+/*
+ * Modelo do pedido (seção 5). Funções puras: nunca alteram o pedido recebido.
+ * Transição inválida devolve o mesmo objeto.
+ */
+(function (root) {
+  const SeuZe = root.SeuZe || (root.SeuZe = {});
 
-  function professional(id, name, category, region, day, time, price, scope, enabled = true) {
-    const [hour, minute] = time.split("h").map(Number);
-    return Object.freeze({
-      id, name, category, region, day, time, price, scope, enabled,
-      period: hour < 12 ? "Manhã" : "Tarde",
-      timeInMinutes: hour * 60 + minute,
-      verification: "Identidade verificada (simulação)",
+  const ESTADOS = Object.freeze(["draft", "selected", "pending", "countered", "accepted", "declined", "reserved", "completed", "cancelled"]);
+  const FINAIS = Object.freeze(["completed", "cancelled"]);
+  const FORA_DE_ANDAMENTO = Object.freeze(["reserved", "completed", "cancelled"]);
+  const ENVIADOS = Object.freeze(["pending", "countered", "accepted"]);
+  const CAMPOS_PREFERENCIA = Object.freeze(["dia", "periodo", "depoisDe", "antesDe", "horario"]);
+  const CAMPOS_MATERIAIS = Object.freeze(["categoria", "tipo", "regiao", "urgencia", "profissionalId", ...CAMPOS_PREFERENCIA]);
+  const CAMPOS_HORARIO = Object.freeze(["dia", "periodo", "depoisDe", "antesDe", "horario"]);
+  const CAMPOS_LIVRES = Object.freeze(["problema", "problemaId", "contexto", "localizacaoCompartilhada", "fotos"]);
+
+  function preferenciaVazia() {
+    return { dia: null, periodo: null, depoisDe: null, antesDe: null, horario: null };
+  }
+
+  function congelar(pedido) {
+    Object.freeze(pedido.preferencia);
+    Object.freeze(pedido.fotos);
+    Object.freeze(pedido.recusas);
+    return Object.freeze(pedido);
+  }
+
+  function copiar(pedido, mudancas) {
+    return congelar({
+      ...pedido,
+      preferencia: { ...pedido.preferencia },
+      fotos: [...pedido.fotos],
+      recusas: [...pedido.recusas],
+      ...mudancas,
     });
   }
 
-  const professionals = Object.freeze([
-    professional("H00", "Nilo Vaz", "Hidráulica", "Centro", "Hoje", "13h30", 150,
-      "Diagnóstico e reparo hidráulico simples.", false),
-    professional("H01", "Joana Prado", "Hidráulica", "Centro", "Hoje", "14h", 175,
-      "Diagnóstico e pequenos reparos em torneiras, sifões e conexões acessíveis."),
-    professional("H02", "Rui Avelar", "Hidráulica", "Centro", "Hoje", "15h", 205,
-      "Diagnóstico e reparo em torneiras e registros acessíveis."),
-    professional("H03", "Lia Nunes", "Hidráulica", "Centro", "Hoje", "16h30", 190,
-      "Diagnóstico e pequenos reparos em torneiras, registros e pontos de água acessíveis."),
-    professional("H04", "Bento Reis", "Hidráulica", "Centro", "Hoje", "17h", 215,
-      "Diagnóstico e correção de vazamentos simples em pontos acessíveis."),
-    professional("E01", "Nina Valim", "Eletricidade", "Vila Nova", "Amanhã", "9h", 180,
-      "Diagnóstico inicial e instalação ou troca de luminárias, tomadas e interruptores."),
-    professional("E02", "Ivo Melo", "Eletricidade", "Vila Nova", "Amanhã", "10h30", 210,
-      "Diagnóstico e pequenos reparos em pontos elétricos e iluminação."),
-    professional("R01", "Dora Lima", "Pequenos reparos", "Centro", "Amanhã", "14h", 160,
-      "Instalação de prateleiras e suportes ou ajuste de dobradiças."),
-  ]);
-
-  const criteria = { category: categories, region: regions, day: days, period: periods };
-  const matchingFields = Object.keys(criteria);
-  const editableFields = [...matchingFields, "description", "photo"];
-  const editableStatuses = ["draft", "selected", "pending", "declined", "accepted", "cancelled"];
-  const selectableStatuses = ["draft", "selected", "declined"];
-
-  function createOrder(seed = {}) {
-    return updateOrder({
-      category: "",
-      description: "",
-      region: "",
-      day: "",
-      period: "",
-      photo: "",
-      status: "draft",
-      professionalId: null,
-      declinedIds: [],
-    }, seed);
+  function criarPedido(id, dados = {}) {
+    const base = {
+      id,
+      versao: 1,
+      categoria: null,
+      problema: "",
+      problemaId: null,
+      tipo: null,
+      contexto: null,
+      urgencia: null,
+      preferencia: preferenciaVazia(),
+      regiao: null,
+      localizacaoCompartilhada: false,
+      fotos: [],
+      profissionalId: null,
+      profissionalAnterior: null,
+      vaga: null,
+      vagaProposta: null,
+      remarcacao: false,
+      recusas: [],
+      motivoRecusa: null,
+      estimativa: null,
+      valorFinal: null,
+      avaliacao: null,
+      problemaRelatado: null,
+      estado: "draft",
+    };
+    const { preferencia, ...resto } = dados;
+    return congelar({ ...base, ...resto, preferencia: { ...base.preferencia, ...(preferencia || {}) }, fotos: [...(dados.fotos || [])], recusas: [...(dados.recusas || [])] });
   }
 
-  function validDescription(value) {
-    return typeof value === "string" && value.length <= descriptionLimit && value.trim() !== "";
-  }
-
-  function updateOrder(order, patch) {
-    if (!editableStatuses.includes(order.status)) return order;
-
-    const updated = { ...order };
-    for (const field of editableFields) {
-      if (!Object.hasOwn(patch, field)) continue;
-      const value = patch[field];
-      if (field === "description") {
-        if (!validDescription(value)) return order;
-        updated.description = value.trim();
-      } else if (field === "photo") {
-        if (value !== "" && value !== "torneira") return order;
-        updated.photo = value;
-      } else {
-        if (!criteria[field].includes(value)) return order;
-        updated[field] = value;
-      }
+  // Junta o patch ao pedido, sem regras de estado. Útil para simular o resultado.
+  function aplicarPatch(pedido, patch) {
+    const mudancas = {};
+    for (const campo of [...CAMPOS_LIVRES, "categoria", "tipo", "regiao", "urgencia", "profissionalId"]) {
+      if (Object.prototype.hasOwnProperty.call(patch, campo)) mudancas[campo] = patch[campo];
     }
-    if (updated.category !== "Hidráulica") updated.photo = "";
-
-    if (!editableFields.some((field) => updated[field] !== order[field])) return order;
-    return { ...updated, status: "draft", professionalId: null };
+    const preferencia = { ...pedido.preferencia, ...(patch.preferencia || {}) };
+    return copiar(pedido, { ...mudancas, preferencia, fotos: mudancas.fotos ? [...mudancas.fotos] : [...pedido.fotos] });
   }
 
-  function isOrderComplete(order) {
-    return validDescription(order.description)
-      && matchingFields.every((field) => criteria[field].includes(order[field]));
+  function camposAlterados(antes, depois) {
+    const materiais = [];
+    for (const campo of ["categoria", "tipo", "regiao", "urgencia", "profissionalId"]) {
+      if (antes[campo] !== depois[campo]) materiais.push(campo);
+    }
+    for (const campo of CAMPOS_PREFERENCIA) {
+      if (antes.preferencia[campo] !== depois.preferencia[campo]) materiais.push(campo);
+    }
+    const livres = CAMPOS_LIVRES.filter((campo) => (campo === "fotos"
+      ? antes.fotos.join("|") !== depois.fotos.join("|")
+      : antes[campo] !== depois[campo]));
+    return { materiais, livres };
   }
 
-  function findMatches(order) {
-    if (!isOrderComplete(order)) return [];
-
-    return professionals
-      .filter((entry) => entry.enabled
-        && !order.declinedIds.includes(entry.id)
-        && matchingFields.every((field) => entry[field] === order[field]))
-      .sort((first, second) => first.timeInMinutes - second.timeInMinutes
-        || first.id.localeCompare(second.id))
-      .slice(0, 3);
-  }
-
-  function getProfessional(id) {
-    return professionals.find((entry) => entry.id === id);
-  }
-
-  function selectProfessional(order, id) {
-    if (!selectableStatuses.includes(order.status)) return order;
-    if (order.status === "selected" && order.professionalId === id) return order;
-    if (!findMatches(order).some((entry) => entry.id === id)) return order;
-
-    return { ...order, status: "selected", professionalId: id };
-  }
-
-  function requestProfessional(order) {
-    if (order.status !== "selected") return order;
-    return { ...order, status: "pending" };
-  }
-
-  function respondToRequest(order, accepted) {
-    if (order.status !== "pending" || typeof accepted !== "boolean") return order;
-    if (accepted) return { ...order, status: "accepted" };
-
+  function semProfissional(extra = {}) {
     return {
-      ...order,
-      status: "declined",
-      declinedIds: [...order.declinedIds, order.professionalId],
+      estado: "draft", profissionalId: null, vaga: null, vagaProposta: null, estimativa: null, remarcacao: false, ...extra,
     };
   }
 
-  function simulateResponse(order) {
-    return respondToRequest(order, order.professionalId !== "H02");
+  /*
+   * Aplica uma alteração conforme a tabela da seção 5.5.
+   * Devolve { pedido, efeito, campos }, onde efeito é:
+   * "sem_mudanca", "bloqueado", "nao_material", "atualizado", "desfez_escolha",
+   * "invalidou" ou "requer_confirmacao".
+   */
+  function alterar(pedido, patch) {
+    const proposto = aplicarPatch(pedido, patch);
+    const { materiais, livres } = camposAlterados(pedido, proposto);
+    if (!materiais.length && !livres.length) return { pedido, efeito: "sem_mudanca", campos: [] };
+    if (FINAIS.includes(pedido.estado)) return { pedido, efeito: "bloqueado", campos: materiais.concat(livres) };
+    if (!materiais.length) return { pedido: proposto, efeito: "nao_material", campos: livres };
+    if (pedido.estado === "reserved") return { pedido, efeito: "requer_confirmacao", campos: materiais };
+
+    const versao = pedido.versao + 1;
+    if (pedido.estado === "draft") return { pedido: copiar(proposto, { versao }), efeito: "atualizado", campos: materiais };
+    if (pedido.estado === "selected" || pedido.estado === "declined") {
+      return { pedido: copiar(proposto, { versao, ...semProfissional() }), efeito: "desfez_escolha", campos: materiais };
+    }
+    return {
+      pedido: copiar(proposto, { versao, ...semProfissional({ profissionalAnterior: pedido.profissionalId }) }),
+      efeito: "invalidou",
+      campos: materiais,
+    };
   }
 
-  function confirmReservation(order) {
-    if (order.status !== "accepted") return order;
-    return { ...order, status: "reserved" };
+  // Só horário mudou? Então pode virar remarcação com o mesmo profissional.
+  function soHorario(campos) {
+    return campos.length > 0 && campos.every((campo) => CAMPOS_HORARIO.includes(campo));
   }
 
-  function completeOrder(order) {
-    if (order.status !== "reserved") return order;
-    return { ...order, status: "completed" };
+  /*
+   * Alteração confirmada de um pedido reservado.
+   * vagaMesmoProfissional: vaga do mesmo profissional compatível com a nova preferência, ou null.
+   */
+  function alterarReservado(pedido, patch, vagaMesmoProfissional) {
+    if (pedido.estado !== "reserved") return { pedido, efeito: "sem_mudanca", campos: [] };
+    const proposto = aplicarPatch(pedido, patch);
+    const { materiais } = camposAlterados(pedido, proposto);
+    if (!materiais.length) return { pedido, efeito: "sem_mudanca", campos: [] };
+    const versao = pedido.versao + 1;
+    if (soHorario(materiais) && vagaMesmoProfissional) {
+      return {
+        pedido: copiar(proposto, { versao, estado: "pending", vaga: vagaMesmoProfissional, vagaProposta: null, remarcacao: true }),
+        efeito: "remarcacao",
+        campos: materiais,
+      };
+    }
+    return {
+      pedido: copiar(proposto, { versao, ...semProfissional({ profissionalAnterior: pedido.profissionalId }) }),
+      efeito: "nova_busca",
+      campos: materiais,
+    };
   }
 
-  function cancelOrder(order) {
-    if (order.status === "completed" || order.status === "cancelled") return order;
-    if (order.status === "selected") return { ...order, status: "cancelled", professionalId: null };
-    return { ...order, status: "cancelled" };
+  function escolher(pedido, profissionalId, vaga, estimativa) {
+    if (!["draft", "declined"].includes(pedido.estado) || !profissionalId || !vaga) return pedido;
+    return copiar(pedido, { estado: "selected", profissionalId, vaga, estimativa, vagaProposta: null, remarcacao: false });
   }
 
-  function returnToOptions(order) {
-    if (!["selected", "declined", "cancelled"].includes(order.status)) return order;
-    return { ...order, status: "draft", professionalId: null };
+  function enviar(pedido) {
+    if (pedido.estado !== "selected") return pedido;
+    return copiar(pedido, { estado: "pending" });
   }
 
-  function createProfessionalDemo() {
-    const order = createOrder({
-      category: "Hidráulica",
-      description: "Torneira pingando",
-      region: "Centro",
-      day: "Hoje",
-      period: "Tarde",
-    });
-    return requestProfessional(selectProfessional(order, "H03"));
+  function verOutras(pedido) {
+    if (pedido.estado === "selected" || pedido.estado === "declined") return copiar(pedido, semProfissional());
+    if (pedido.estado === "countered") {
+      return copiar(pedido, { versao: pedido.versao + 1, ...semProfissional({ profissionalAnterior: pedido.profissionalId }) });
+    }
+    return pedido;
   }
 
-  const currency = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
-
-  function formatMoney(value) {
-    return currency.format(value);
+  // Troca de profissional a pedido do cliente. Em reserved, só com forcar (depois da confirmação).
+  function trocarProfissional(pedido, forcar = false) {
+    if (pedido.estado === "selected" || pedido.estado === "declined") return copiar(pedido, semProfissional());
+    if (ENVIADOS.includes(pedido.estado) || (forcar && pedido.estado === "reserved")) {
+      return copiar(pedido, { versao: pedido.versao + 1, ...semProfissional({ profissionalAnterior: pedido.profissionalId }) });
+    }
+    return pedido;
   }
 
-  function commission(price) {
-    return Math.round(price * commissionRate * 100) / 100;
+  function aceitar(pedido) {
+    if (pedido.estado !== "pending") return pedido;
+    return copiar(pedido, { estado: "accepted" });
   }
 
-  function earnedCommission(order) {
-    if (order.status !== "completed") return 0;
-    return commission(getProfessional(order.professionalId).price);
+  function recusar(pedido, motivo = null) {
+    if (pedido.estado !== "pending") return pedido;
+    return copiar(pedido, { estado: "declined", recusas: [...pedido.recusas, pedido.profissionalId], motivoRecusa: motivo });
+  }
+
+  function registrarMotivo(pedido, motivo) {
+    if (pedido.estado === "cancelled" || !pedido.recusas.length) return pedido;
+    return copiar(pedido, { motivoRecusa: motivo });
+  }
+
+  function proporHorario(pedido, vaga) {
+    if (pedido.estado !== "pending" || !vaga) return pedido;
+    return copiar(pedido, { estado: "countered", vagaProposta: vaga });
+  }
+
+  function aceitarProposta(pedido) {
+    if (pedido.estado !== "countered" || !pedido.vagaProposta) return pedido;
+    return copiar(pedido, { estado: "reserved", vaga: pedido.vagaProposta, vagaProposta: null });
+  }
+
+  function confirmar(pedido) {
+    if (pedido.estado !== "accepted") return pedido;
+    return copiar(pedido, { estado: "reserved" });
+  }
+
+  function valorValido(valor) {
+    return Number.isInteger(valor) && valor >= 50 && valor <= 2000;
+  }
+
+  function concluir(pedido, valorFinal) {
+    if (pedido.estado !== "reserved" || !valorValido(valorFinal)) return pedido;
+    return copiar(pedido, { estado: "completed", valorFinal });
+  }
+
+  function cancelar(pedido) {
+    if (FINAIS.includes(pedido.estado)) return pedido;
+    return copiar(pedido, { estado: "cancelled" });
+  }
+
+  function avaliar(pedido, nota) {
+    if (pedido.estado !== "completed" || pedido.avaliacao !== null || !Number.isInteger(nota) || nota < 1 || nota > 5) return pedido;
+    return copiar(pedido, { avaliacao: nota });
+  }
+
+  function relatarProblema(pedido, texto) {
+    const valor = String(texto ?? "").trim();
+    if (pedido.estado !== "completed" || !valor) return pedido;
+    return copiar(pedido, { problemaRelatado: valor });
+  }
+
+  function emAndamento(pedido) {
+    return Boolean(pedido) && !FORA_DE_ANDAMENTO.includes(pedido.estado);
+  }
+
+  function ativoOuReservado(pedido) {
+    return Boolean(pedido) && !FINAIS.includes(pedido.estado);
+  }
+
+  function centavos(valor) {
+    return Math.round((valor + Number.EPSILON) * 100);
+  }
+
+  // Única fonte de valores: estimativa, valor final, comissão e líquido.
+  function calcularValores(pedido, config) {
+    const estimativa = pedido.estimativa;
+    const valorFinal = pedido.valorFinal;
+    const base = valorFinal ?? estimativa;
+    if (base === null || base === undefined) return { estimativa, valorFinal, comissao: null, liquido: null };
+    const comissaoCentavos = centavos(base * config.COMISSAO);
+    return {
+      estimativa,
+      valorFinal,
+      comissao: comissaoCentavos / 100,
+      liquido: (centavos(base) - comissaoCentavos) / 100,
+    };
+  }
+
+  const numeroInteiro = new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 0, maximumFractionDigits: 0 });
+  const numeroCentavos = new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+  // Formatador único de moeda: "R$ 180" ou, com centavos, "R$ 180,00".
+  function formatarMoeda(valor, comCentavos = false) {
+    const usarCentavos = comCentavos || !Number.isInteger(valor);
+    return `R$ ${(usarCentavos ? numeroCentavos : numeroInteiro).format(valor)}`;
   }
 
   const model = {
-    categories, regions, days, periods, periodHours, suggestions, professionals,
-    commissionRate, proPlanPrice, descriptionLimit, createOrder, updateOrder, isOrderComplete, findMatches,
-    getProfessional, selectProfessional, requestProfessional, respondToRequest, simulateResponse,
-    confirmReservation, completeOrder, cancelOrder, returnToOptions, createProfessionalDemo,
-    formatMoney, commission, earnedCommission,
+    ESTADOS, FINAIS, FORA_DE_ANDAMENTO, ENVIADOS, CAMPOS_MATERIAIS, CAMPOS_PREFERENCIA, CAMPOS_HORARIO,
+    criarPedido, aplicarPatch, camposAlterados, alterar, alterarReservado, soHorario,
+    escolher, enviar, verOutras, trocarProfissional, aceitar, recusar, registrarMotivo, proporHorario, aceitarProposta,
+    confirmar, concluir, cancelar, avaliar, relatarProblema, valorValido,
+    emAndamento, ativoOuReservado, calcularValores, formatarMoeda,
   };
 
-  if (typeof module === "object" && module.exports) {
-    module.exports = model;
-  } else {
-    globalThis.SeuZeModel = model;
-  }
-})();
+  SeuZe.model = model;
+  if (typeof module === "object" && module.exports) module.exports = model;
+})(globalThis);

@@ -2,188 +2,189 @@
 
 const assert = require("node:assert/strict");
 const test = require("node:test");
+const config = require("../public/js/config.js");
 const model = require("../public/js/model.js");
 
-const hydraulic = {
-  category: "Hidráulica",
-  description: "Torneira pingando",
-  region: "Centro",
-  day: "Hoje",
-  period: "Tarde",
-};
+const vaga = { profissionalId: "h4", dia: "2026-12-03", hora: "14:00", inicio: 1, periodo: "tarde" };
+const outraVaga = { profissionalId: "h4", dia: "2026-12-04", hora: "09:00", inicio: 2, periodo: "manha" };
+const base = () => model.criarPedido("p1", { categoria: "hidraulica", problema: "Torneira pingando", tipo: "reparo", regiao: "centro", preferencia: { dia: "2026-12-03", periodo: "tarde" } });
 
-const electrical = {
-  category: "Eletricidade",
-  description: "Troca de luminária",
-  region: "Vila Nova",
-  day: "Amanhã",
-  period: "Manhã",
-};
-
-const repairs = {
-  category: "Pequenos reparos",
-  description: "Instalação de prateleira",
-  region: "Centro",
-  day: "Amanhã",
-  period: "Tarde",
-};
-
-function matchIds(order) {
-  return model.findMatches(order).map((professional) => professional.id);
+function noEstado(estado) {
+  let pedido = base();
+  if (estado === "draft") return pedido;
+  if (estado === "cancelled") return model.cancelar(pedido);
+  pedido = model.escolher(pedido, "h4", vaga, 190);
+  if (estado === "selected") return pedido;
+  pedido = model.enviar(pedido);
+  if (estado === "pending") return pedido;
+  if (estado === "declined") return model.recusar(pedido);
+  if (estado === "countered") return model.proporHorario(pedido, outraVaga);
+  pedido = model.aceitar(pedido);
+  if (estado === "accepted") return pedido;
+  pedido = model.confirmar(pedido);
+  if (estado === "reserved") return pedido;
+  return model.concluir(pedido, 190);
 }
 
-function requestLia(order = model.createOrder(hydraulic)) {
-  return model.requestProfessional(model.selectProfessional(order, "H03"));
+test("pedido nasce em draft, versão 1 e imutável", () => {
+  const pedido = base();
+  assert.equal(pedido.estado, "draft");
+  assert.equal(pedido.versao, 1);
+  assert.ok(Object.isFrozen(pedido));
+  assert.throws(() => { pedido.preferencia.dia = "x"; });
+});
+
+test("transições válidas", () => {
+  const escolhido = noEstado("selected");
+  assert.equal(escolhido.estado, "selected");
+  assert.equal(escolhido.profissionalId, "h4");
+  assert.equal(model.enviar(escolhido).estado, "pending");
+  assert.equal(model.verOutras(escolhido).estado, "draft");
+  const pendente = noEstado("pending");
+  assert.equal(model.aceitar(pendente).estado, "accepted");
+  assert.equal(model.recusar(pendente).estado, "declined");
+  assert.deepEqual(model.recusar(pendente).recusas, ["h4"]);
+  assert.equal(model.proporHorario(pendente, outraVaga).estado, "countered");
+  const contraproposta = noEstado("countered");
+  const reservadoPelaProposta = model.aceitarProposta(contraproposta);
+  assert.equal(reservadoPelaProposta.estado, "reserved");
+  assert.equal(reservadoPelaProposta.vaga, outraVaga);
+  assert.equal(model.verOutras(contraproposta).estado, "draft");
+  assert.equal(model.confirmar(noEstado("accepted")).estado, "reserved");
+  const recusado = noEstado("declined");
+  assert.equal(model.escolher(recusado, "h2", vaga, 175).estado, "selected");
+  assert.equal(model.verOutras(recusado).estado, "draft");
+  const concluido = model.concluir(noEstado("reserved"), 200);
+  assert.equal(concluido.estado, "completed");
+  assert.equal(concluido.valorFinal, 200);
+  for (const estado of ["draft", "selected", "pending", "countered", "accepted", "declined", "reserved"]) {
+    assert.equal(model.cancelar(noEstado(estado)).estado, "cancelled", estado);
+  }
+});
+
+test("transições inválidas devolvem o mesmo pedido", () => {
+  const casos = [
+    ["draft", (p) => model.enviar(p)], ["draft", (p) => model.aceitar(p)], ["draft", (p) => model.confirmar(p)],
+    ["selected", (p) => model.aceitar(p)], ["selected", (p) => model.confirmar(p)],
+    ["pending", (p) => model.confirmar(p)], ["pending", (p) => model.escolher(p, "h2", vaga, 1)],
+    ["accepted", (p) => model.aceitar(p)], ["accepted", (p) => model.concluir(p, 190)],
+    ["countered", (p) => model.confirmar(p)], ["reserved", (p) => model.aceitar(p)],
+    ["reserved", (p) => model.concluir(p, 20)], ["reserved", (p) => model.concluir(p, 2001)], ["reserved", (p) => model.concluir(p, 180.5)],
+    ["completed", (p) => model.cancelar(p)], ["cancelled", (p) => model.cancelar(p)], ["cancelled", (p) => model.escolher(p, "h2", vaga, 1)],
+    ["completed", (p) => model.avaliar(p, 6)], ["draft", (p) => model.avaliar(p, 5)],
+  ];
+  for (const [estado, acao] of casos) {
+    const pedido = noEstado(estado);
+    assert.equal(acao(pedido), pedido, `${estado}: ${acao}`);
+  }
+});
+
+test("avaliação e problema relatado só depois da conclusão", () => {
+  const concluido = noEstado("completed");
+  assert.equal(model.avaliar(concluido, 5).avaliacao, 5);
+  const avaliado = model.avaliar(concluido, 4);
+  assert.equal(model.avaliar(avaliado, 1), avaliado);
+  assert.equal(model.relatarProblema(concluido, "Ficou pingando").problemaRelatado, "Ficou pingando");
+});
+
+const materiais = {
+  categoria: { categoria: "eletricidade" },
+  tipo: { tipo: "instalacao" },
+  regiao: { regiao: "sul" },
+  dia: { preferencia: { dia: "2026-12-04" } },
+  periodo: { preferencia: { periodo: "manha" } },
+  horario: { preferencia: { horario: "16:00" } },
+  urgencia: { urgencia: "urgente" },
+};
+const esperado = {
+  draft: { efeito: "atualizado", estado: "draft" },
+  selected: { efeito: "desfez_escolha", estado: "draft" },
+  pending: { efeito: "invalidou", estado: "draft" },
+  countered: { efeito: "invalidou", estado: "draft" },
+  accepted: { efeito: "invalidou", estado: "draft" },
+  reserved: { efeito: "requer_confirmacao", estado: "reserved" },
+  completed: { efeito: "bloqueado", estado: "completed" },
+  cancelled: { efeito: "bloqueado", estado: "cancelled" },
+};
+
+for (const [campo, patch] of Object.entries(materiais)) {
+  test(`invalidação por ${campo} em cada estado (5.5)`, () => {
+    for (const [estado, resultado] of Object.entries(esperado)) {
+      const pedido = noEstado(estado);
+      const alteracao = model.alterar(pedido, patch);
+      assert.equal(alteracao.efeito, resultado.efeito, `${campo} em ${estado}`);
+      assert.equal(alteracao.pedido.estado, resultado.estado, `${campo} em ${estado}`);
+      const mudou = ["atualizado", "desfez_escolha", "invalidou"].includes(resultado.efeito);
+      assert.equal(alteracao.pedido.versao, pedido.versao + (mudou ? 1 : 0), `versão de ${campo} em ${estado}`);
+      if (mudou) assert.equal(alteracao.pedido.profissionalId, null);
+      if (resultado.efeito === "invalidou") assert.equal(alteracao.pedido.profissionalAnterior, "h4");
+      if (!mudou) assert.equal(alteracao.pedido, pedido);
+    }
+  });
 }
 
-test("hidráulica no Centro à tarde retorna Joana, Rui e Lia por horário", () => {
-  const order = model.createOrder(hydraulic);
-  const matches = model.findMatches(order);
-  assert.deepEqual(matches.map(({ name, time }) => [name, time]), [
-    ["Joana Prado", "14h"],
-    ["Rui Avelar", "15h"],
-    ["Lia Nunes", "16h30"],
-  ]);
-  assert.equal(model.selectProfessional(order, "H00"), order);
-  assert.equal(model.selectProfessional(order, "H04"), order);
-});
-
-test("a busca retorna duas opções de eletricidade e uma de pequenos reparos", () => {
-  assert.deepEqual(matchIds(model.createOrder(electrical)), ["E01", "E02"]);
-  assert.deepEqual(matchIds(model.createOrder(repairs)), ["R01"]);
-});
-
-test("corrigir apenas o dia recupera opções, mantendo os demais dados", () => {
-  const order = model.createOrder({ ...electrical, day: "Hoje" });
-  assert.deepEqual(matchIds(order), []);
-  const updated = model.updateOrder(order, { day: "Amanhã" });
-  assert.deepEqual(matchIds(updated), ["E01", "E02"]);
-  assert.deepEqual(updated, { ...order, day: "Amanhã" });
-  assert.deepEqual(matchIds(order), []);
-});
-
-test("dia, período, região e categoria são critérios independentes", () => {
-  const order = model.createOrder(hydraulic);
-  for (const change of [{ day: "Amanhã" }, { period: "Manhã" }, { region: "Vila Nova" }, { category: "Eletricidade" }]) {
-    assert.deepEqual(matchIds(model.updateOrder(order, change)), []);
+test("alteração não material não invalida nem muda a versão", () => {
+  for (const estado of ["draft", "selected", "pending", "accepted", "reserved"]) {
+    const pedido = noEstado(estado);
+    const foto = model.alterar(pedido, { fotos: ["img:torneira"] });
+    assert.equal(foto.efeito, "nao_material");
+    assert.equal(foto.pedido.estado, estado);
+    assert.equal(foto.pedido.versao, pedido.versao);
+    assert.deepEqual(foto.pedido.fotos, ["img:torneira"]);
+    const detalhe = model.alterar(pedido, { problema: "Torneira pingando na cozinha" });
+    assert.equal(detalhe.efeito, "nao_material");
+    assert.equal(detalhe.pedido.versao, pedido.versao);
   }
+  assert.equal(model.alterar(base(), { regiao: "centro" }).efeito, "sem_mudanca");
 });
 
-test("a descrição é obrigatória, não aceita espaços em branco e respeita o limite", () => {
-  const order = model.createOrder({ category: "Hidráulica" });
-  assert.equal(model.updateOrder(order, { description: "    " }), order);
-  assert.equal(model.updateOrder(order, { description: "x".repeat(161) }), order);
-  assert.equal(model.updateOrder(order, { description: " " + "x".repeat(160) }), order);
-  assert.equal(model.updateOrder(order, { description: "x".repeat(160) }).description.length, 160);
-  assert.equal(model.updateOrder(order, { description: "  Torneira pingando  " }).description, "Torneira pingando");
-  assert.equal(model.isOrderComplete(order), false);
-  assert.deepEqual(matchIds(order), []);
+test("reservado: remarcação só de horário com o mesmo profissional, senão nova busca", () => {
+  const reservado = noEstado("reserved");
+  const remarcado = model.alterarReservado(reservado, { preferencia: { dia: "2026-12-04", periodo: "manha" } }, outraVaga);
+  assert.equal(remarcado.efeito, "remarcacao");
+  assert.equal(remarcado.pedido.estado, "pending");
+  assert.equal(remarcado.pedido.versao, reservado.versao + 1);
+  assert.equal(remarcado.pedido.vaga, outraVaga);
+  assert.equal(remarcado.pedido.profissionalId, "h4");
+  assert.equal(remarcado.pedido.remarcacao, true);
+  assert.equal(model.confirmar(model.aceitar(remarcado.pedido)).estado, "reserved", "remarcação exige novo aceite e nova confirmação");
+
+  const semVaga = model.alterarReservado(reservado, { preferencia: { dia: "2026-12-04" } }, null);
+  assert.equal(semVaga.efeito, "nova_busca");
+  assert.equal(semVaga.pedido.estado, "draft");
+  const regiao = model.alterarReservado(reservado, { regiao: "sul" }, outraVaga);
+  assert.equal(regiao.efeito, "nova_busca");
+  assert.equal(regiao.pedido.profissionalId, null);
 });
 
-test("o pedido compartilhado mantém os dados e funciona com ou sem foto de exemplo", () => {
-  for (const photo of ["", "torneira"]) {
-    const created = model.createOrder({ ...hydraulic, photo });
-    const pending = requestLia(created);
-    assert.deepEqual(pending, { ...created, status: "pending", professionalId: "H03" });
-    assert.equal(pending.photo, photo);
-    assert.equal(model.getProfessional(pending.professionalId).price, 190);
-  }
-  const withPhoto = model.createOrder({ ...hydraulic, photo: "torneira" });
-  assert.equal(model.updateOrder(withPhoto, { photo: "https://example.org/photo" }), withPhoto);
-  assert.equal(model.updateOrder(withPhoto, { category: "Eletricidade" }).photo, "");
+test("troca de profissional incrementa a versão quando a solicitação já foi enviada", () => {
+  const pendente = noEstado("pending");
+  const trocado = model.trocarProfissional(pendente);
+  assert.equal(trocado.estado, "draft");
+  assert.equal(trocado.versao, pendente.versao + 1);
+  assert.equal(model.trocarProfissional(noEstado("selected")).versao, 1);
+  const reservado = noEstado("reserved");
+  assert.equal(model.trocarProfissional(reservado), reservado);
+  assert.equal(model.trocarProfissional(reservado, true).estado, "draft");
 });
 
-test("a resposta simulada de Rui é uma recusa e Bento aparece após a recusa", () => {
-  const order = model.createOrder(hydraulic);
-  const pending = model.requestProfessional(model.selectProfessional(order, "H02"));
-  const declined = model.simulateResponse(pending);
-  assert.equal(declined.status, "declined");
-  assert.equal(model.confirmReservation(declined), declined);
-  assert.deepEqual(matchIds(declined), ["H01", "H03", "H04"]);
-  const options = model.returnToOptions(declined);
-  assert.deepEqual(options, { ...order, declinedIds: ["H02"] });
-  assert.equal(model.selectProfessional(options, "H02"), options);
-  const changed = model.updateOrder(options, { description: "Vazamento no sifão" });
-  assert.deepEqual(matchIds(changed), ["H01", "H03", "H04"]);
-  assert.equal(model.selectProfessional(changed, "H04").status, "selected");
+test("valores: estimativa, valor final, comissão e líquido", () => {
+  const comValor = (estimativa, valorFinal = null) => model.calcularValores({ estimativa, valorFinal }, config);
+  assert.deepEqual(comValor(190, 190), { estimativa: 190, valorFinal: 190, comissao: 28.5, liquido: 161.5 });
+  assert.deepEqual(comValor(180, 180), { estimativa: 180, valorFinal: 180, comissao: 27, liquido: 153 });
+  assert.deepEqual(comValor(180, 200), { estimativa: 180, valorFinal: 200, comissao: 30, liquido: 170 });
+  assert.deepEqual(comValor(180), { estimativa: 180, valorFinal: null, comissao: 27, liquido: 153 });
+  assert.equal(comValor(1, 333).comissao, 49.95);
+  assert.equal(comValor(1, 333).liquido, 283.05);
+  assert.equal(comValor(1, 51).comissao, 7.65);
+  assert.equal(comValor(1, 77).comissao, 11.55);
+  assert.equal(model.calcularValores({ estimativa: 190, valorFinal: 190 }, { ...config, COMISSAO: 0.1 }).comissao, 19);
 });
 
-test("a decisão manual tem prioridade sobre o comportamento automático", () => {
-  const rui = model.requestProfessional(model.selectProfessional(model.createOrder(hydraulic), "H02"));
-  assert.equal(model.respondToRequest(rui, true).status, "accepted");
-  assert.equal(model.respondToRequest(requestLia(), false).status, "declined");
-  assert.equal(model.simulateResponse(requestLia()).status, "accepted");
-});
-
-test("uma edição invalida seleção, solicitação e aceite anteriores", () => {
-  const selected = model.selectProfessional(model.createOrder(hydraulic), "H03");
-  const pending = model.requestProfessional(selected);
-  const accepted = model.respondToRequest(pending, true);
-  for (const order of [selected, pending, accepted]) {
-    assert.equal(model.updateOrder(order, { period: "Tarde" }), order);
-    const edited = model.updateOrder(order, { period: "Manhã" });
-    assert.equal(edited.status, "draft");
-    assert.equal(edited.professionalId, null);
-    assert.equal(edited.description, hydraulic.description);
-    assert.equal(model.confirmReservation(edited), edited);
-    assert.equal(model.respondToRequest(edited, true), edited);
-  }
-});
-
-test("o aceite exige confirmação do cliente antes da conclusão", () => {
-  const pending = requestLia();
-  assert.equal(model.confirmReservation(pending), pending);
-  assert.equal(model.completeOrder(pending), pending);
-  const accepted = model.respondToRequest(pending, true);
-  assert.equal(accepted.status, "accepted");
-  assert.equal(model.completeOrder(accepted), accepted);
-  const reserved = model.confirmReservation(accepted);
-  assert.equal(reserved.status, "reserved");
-  assert.equal(model.updateOrder(reserved, { region: "Vila Nova" }), reserved);
-  assert.equal(model.earnedCommission(reserved), 0);
-  const completed = model.completeOrder(reserved);
-  assert.equal(completed.status, "completed");
-  assert.equal(model.cancelOrder(completed), completed);
-  assert.equal(model.commission(190), 28.50);
-  assert.equal(model.earnedCommission(completed), 28.50);
-});
-
-test("cancelar antes da conclusão não gera comissão e permite recomeçar com os dados preservados", () => {
-  const pending = requestLia();
-  const accepted = model.respondToRequest(pending, true);
-  const reserved = model.confirmReservation(accepted);
-  for (const order of [pending, accepted, reserved]) {
-    const cancelled = model.cancelOrder(order);
-    assert.equal(cancelled.status, "cancelled");
-    assert.equal(model.earnedCommission(cancelled), 0);
-    assert.equal(model.confirmReservation(cancelled), cancelled);
-    assert.equal(model.completeOrder(cancelled), cancelled);
-    assert.deepEqual(model.returnToOptions(cancelled), model.createOrder(hydraulic));
-  }
-});
-
-test("ações repetidas não alteram o pedido nem registram recusas adicionais", () => {
-  const pending = requestLia();
-  assert.equal(model.requestProfessional(pending), pending);
-  const declined = model.respondToRequest(pending, false);
-  assert.equal(model.respondToRequest(declined, false), declined);
-  assert.deepEqual(declined.declinedIds, ["H03"]);
-  const accepted = model.respondToRequest(pending, true);
-  assert.equal(model.respondToRequest(accepted, true), accepted);
-  const reserved = model.confirmReservation(accepted);
-  assert.equal(model.confirmReservation(reserved), reserved);
-  const completed = model.completeOrder(reserved);
-  assert.equal(model.completeOrder(completed), completed);
-  const cancelled = model.cancelOrder(reserved);
-  assert.equal(model.cancelOrder(cancelled), cancelled);
-});
-
-test("o cenário isolado de Lia é independente de outros pedidos e pode ser reiniciado", () => {
-  const isolated = model.createProfessionalDemo();
-  assert.deepEqual(isolated, requestLia());
-  const declined = model.respondToRequest(isolated, false);
-  assert.equal(declined.status, "declined");
-  assert.deepEqual(model.createProfessionalDemo(), isolated);
-  assert.deepEqual(model.createOrder().declinedIds, []);
-  assert.equal(model.createOrder().professionalId, null);
+test("formatador único de moeda pt-BR", () => {
+  assert.equal(model.formatarMoeda(180), "R$ 180");
+  assert.equal(model.formatarMoeda(180, true), "R$ 180,00");
+  assert.equal(model.formatarMoeda(28.5), "R$ 28,50");
+  assert.equal(model.formatarMoeda(1500, true), "R$ 1.500,00");
+  assert.equal(model.formatarMoeda(39.9), "R$ 39,90");
 });

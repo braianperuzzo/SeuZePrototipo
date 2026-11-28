@@ -1,0 +1,363 @@
+"use strict";
+
+/*
+ * Folhas inferiores e telas sobrepostas: lista, anexos, emojis, localização,
+ * galeria, prévia de foto, visualizador, confirmação e avisos.
+ */
+(function (root) {
+  const SeuZe = root.SeuZe;
+  const ui = SeuZe.ui;
+  const { el } = ui.mensagens;
+
+  const EMOJIS = ["😀", "😂", "😊", "😍", "🙂", "😉", "😅", "😎", "🤔", "😮", "😢", "😡", "🙏", "👍", "👏", "🙌", "💪", "❤️",
+    "🔧", "🔨", "🪛", "💡", "🚿", "🚰", "🏠", "✅", "❌", "⏰", "📅", "📍"];
+
+  let origemFoco = null;
+  let campoPadrao = null;
+  let temporizadorAviso = null;
+
+  function focar(alvo) {
+    const destino = alvo && alvo.isConnected && !alvo.disabled && alvo.offsetParent !== null ? alvo : campoPadrao;
+    if (destino) destino.focus({ preventScroll: true });
+  }
+
+  function prepararDialogo(dialogo) {
+    dialogo.addEventListener("click", (evento) => {
+      if (evento.target === dialogo) dialogo.close();
+    });
+    dialogo.addEventListener("close", () => {
+      const alvo = dialogo._origem;
+      dialogo._origem = null;
+      if (typeof dialogo._aoFechar === "function") {
+        const funcao = dialogo._aoFechar;
+        dialogo._aoFechar = null;
+        funcao();
+      }
+      if (!document.querySelector("dialog[open]")) focar(alvo);
+    });
+  }
+
+  function abrir(dialogo, conteudo, origem, focoInicial) {
+    if (dialogo.open) dialogo.close();
+    dialogo.replaceChildren(conteudo);
+    dialogo._origem = origem || document.activeElement;
+    dialogo.showModal();
+    const alvo = focoInicial || dialogo.querySelector("[data-foco-inicial]") || dialogo.querySelector("button, input, textarea");
+    if (alvo) alvo.focus({ preventScroll: true });
+  }
+
+  function botaoFechar(dialogo, rotulo = "Fechar") {
+    const botao = el("button", "icone-botao");
+    botao.type = "button";
+    botao.setAttribute("aria-label", rotulo);
+    ui.icone(botao, "fechar");
+    botao.addEventListener("click", () => dialogo.close());
+    return botao;
+  }
+
+  function estruturaFolha(dialogo, titulo) {
+    const caixa = el("div", "folha-conteudo");
+    const cabecalho = el("header", "folha-cabecalho");
+    cabecalho.appendChild(botaoFechar(dialogo));
+    const h2 = el("h2", "folha-titulo", titulo);
+    h2.id = `${dialogo.id}-titulo`;
+    cabecalho.appendChild(h2);
+    caixa.appendChild(cabecalho);
+    const corpo = el("div", "folha-corpo");
+    caixa.appendChild(corpo);
+    return { caixa, corpo };
+  }
+
+  function folha() {
+    return document.getElementById("folha");
+  }
+
+  // Lista interativa: seções, linhas com título e descrição, seleção única e botão Enviar.
+  function abrirLista(mensagem, aoEnviar, origem) {
+    const dialogo = folha();
+    const { caixa, corpo } = estruturaFolha(dialogo, mensagem.lista.titulo || mensagem.lista.rotulo);
+    const grupo = el("div", "lista-opcoes");
+    grupo.setAttribute("role", "radiogroup");
+    grupo.setAttribute("aria-label", mensagem.lista.titulo || mensagem.lista.rotulo);
+    const enviar = el("button", "botao-redondo botao-enviar-lista");
+    enviar.type = "button";
+    enviar.disabled = true;
+    enviar.setAttribute("aria-label", "Enviar");
+    ui.icone(enviar, "enviar");
+    let escolhida = null;
+    const nome = `linha-${mensagem.id}`;
+    for (const secao of mensagem.lista.secoes) {
+      if (secao.titulo) grupo.appendChild(el("h3", "lista-secao", secao.titulo));
+      for (const acaoId of secao.acoes) {
+        const acao = mensagem.acoes.find((item) => item.id === acaoId);
+        const rotulo = el("label", "linha-lista");
+        const textos = el("span", "linha-textos");
+        textos.appendChild(el("span", "linha-titulo", acao.titulo));
+        if (acao.descricao) textos.appendChild(el("span", "linha-descricao", acao.descricao));
+        const radio = el("input");
+        radio.type = "radio";
+        radio.name = nome;
+        radio.value = acao.id;
+        radio.addEventListener("change", () => {
+          escolhida = acao.id;
+          enviar.disabled = false;
+        });
+        rotulo.appendChild(textos);
+        rotulo.appendChild(radio);
+        grupo.appendChild(rotulo);
+      }
+    }
+    corpo.appendChild(grupo);
+    const rodape = el("div", "folha-rodape");
+    rodape.appendChild(enviar);
+    caixa.appendChild(rodape);
+    enviar.addEventListener("click", () => {
+      if (!escolhida) return;
+      dialogo._aoFechar = () => aoEnviar(escolhida);
+      dialogo._origem = null;
+      dialogo.close();
+    });
+    abrir(dialogo, caixa, origem, grupo.querySelector("input"));
+  }
+
+  function itemGrade(rotulo, icone, cor, aoTocar) {
+    const botao = el("button", "item-grade");
+    botao.type = "button";
+    const circulo = el("span", `circulo circulo-${cor}`);
+    ui.icone(circulo, icone);
+    botao.appendChild(circulo);
+    botao.appendChild(el("span", "item-rotulo", rotulo));
+    botao.addEventListener("click", aoTocar);
+    return botao;
+  }
+
+  // Folha de anexos em grade: Documento, Câmera, Galeria, Áudio, Localização, Contato.
+  function abrirAnexos(acoes, origem) {
+    const dialogo = folha();
+    const { caixa, corpo } = estruturaFolha(dialogo, "Anexar");
+    const grade = el("div", "grade-anexos");
+    const depois = (funcao) => () => {
+      dialogo._aoFechar = funcao;
+      dialogo._origem = null;
+      dialogo.close();
+    };
+    grade.appendChild(itemGrade("Documento", "documento", "roxo", depois(acoes.documento)));
+    grade.appendChild(itemGrade("Câmera", "camera", "rosa", depois(acoes.camera)));
+    grade.appendChild(itemGrade("Galeria", "galeria", "lilas", depois(acoes.galeria)));
+    grade.appendChild(itemGrade("Áudio", "audio", "laranja", depois(acoes.audio)));
+    grade.appendChild(itemGrade("Localização", "pin", "verde", depois(acoes.localizacao)));
+    grade.appendChild(itemGrade("Contato", "contato", "azul", depois(acoes.contato)));
+    corpo.appendChild(grade);
+    abrir(dialogo, caixa, origem);
+  }
+
+  function abrirEmojis(aoEscolher, origem) {
+    const dialogo = folha();
+    const { caixa, corpo } = estruturaFolha(dialogo, "Emojis");
+    const grade = el("div", "grade-emojis");
+    for (const emoji of EMOJIS) {
+      const botao = el("button", "emoji", emoji);
+      botao.type = "button";
+      botao.setAttribute("aria-label", `Inserir ${emoji}`);
+      botao.addEventListener("click", () => {
+        dialogo._aoFechar = () => aoEscolher(emoji);
+        dialogo.close();
+      });
+      grade.appendChild(botao);
+    }
+    corpo.appendChild(grade);
+    abrir(dialogo, caixa, origem);
+  }
+
+  function linhaOpcao(icone, titulo, descricao, aoTocar) {
+    const botao = el("button", "linha-opcao");
+    botao.type = "button";
+    const circulo = el("span", "circulo circulo-verde pequeno");
+    ui.icone(circulo, icone);
+    botao.appendChild(circulo);
+    const textos = el("span", "linha-textos");
+    textos.appendChild(el("span", "linha-titulo", titulo));
+    if (descricao) textos.appendChild(el("span", "linha-descricao", descricao));
+    botao.appendChild(textos);
+    botao.addEventListener("click", aoTocar);
+    return botao;
+  }
+
+  // Folha de localização: localização atual ou uma região de demonstração.
+  function abrirLocalizacao(acoes, origem) {
+    const dialogo = folha();
+    const { caixa, corpo } = estruturaFolha(dialogo, "Enviar localização");
+    const mapa = el("div", "folha-mapa");
+    ui.icone(mapa, "mapa");
+    corpo.appendChild(mapa);
+    corpo.appendChild(linhaOpcao("alvo", "Enviar sua localização atual", "O navegador vai pedir sua permissão", () => {
+      dialogo._aoFechar = acoes.aoAtual;
+      dialogo._origem = null;
+      dialogo.close();
+    }));
+    corpo.appendChild(el("h3", "lista-secao", "Regiões de demonstração"));
+    const catalogo = SeuZe.catalogo;
+    for (const id of catalogo.ordemRegioes) {
+      corpo.appendChild(linhaOpcao("pin", catalogo.regioes[id].nome, "Região de exemplo", () => {
+        dialogo._aoFechar = () => acoes.aoRegiao(id);
+        dialogo._origem = null;
+        dialogo.close();
+      }));
+    }
+    abrir(dialogo, caixa, origem);
+  }
+
+  // Galeria: 3 imagens de exemplo por categoria e "Escolher do aparelho".
+  function abrirGaleria(acoes, origem, categoriaPreferida) {
+    const dialogo = folha();
+    const { caixa, corpo } = estruturaFolha(dialogo, "Galeria");
+    const catalogo = SeuZe.catalogo;
+    const ordem = [...catalogo.ordemCategorias].sort((a, b) => (a === categoriaPreferida ? -1 : b === categoriaPreferida ? 1 : 0));
+    const aparelho = el("button", "linha-opcao");
+    aparelho.type = "button";
+    const circulo = el("span", "circulo circulo-lilas pequeno");
+    ui.icone(circulo, "galeria");
+    aparelho.appendChild(circulo);
+    aparelho.appendChild(el("span", "linha-titulo", "Escolher do aparelho"));
+    aparelho.addEventListener("click", () => {
+      dialogo._aoFechar = acoes.aoAparelho;
+      dialogo._origem = null;
+      dialogo.close();
+    });
+    corpo.appendChild(aparelho);
+    for (const categoria of ordem) {
+      corpo.appendChild(el("h3", "lista-secao", `Exemplos de ${catalogo.categorias[categoria].minuscula}`));
+      const grade = el("div", "grade-fotos");
+      for (const imagem of SeuZe.imagens.porCategoria(categoria)) {
+        const botao = el("button", "foto-exemplo");
+        botao.type = "button";
+        botao.setAttribute("aria-label", imagem.alt);
+        const img = el("img");
+        img.src = imagem.src;
+        img.alt = "";
+        img.width = 120;
+        img.height = 90;
+        botao.appendChild(img);
+        botao.addEventListener("click", () => {
+          dialogo._aoFechar = () => acoes.aoExemplo(imagem);
+          dialogo._origem = null;
+          dialogo.close();
+        });
+        grade.appendChild(botao);
+      }
+      corpo.appendChild(grade);
+    }
+    abrir(dialogo, caixa, origem);
+  }
+
+  // Prévia da foto em tela escura, com legenda, X para cancelar e enviar.
+  function previa(imagem, aoEnviar, aoCancelar) {
+    const dialogo = document.getElementById("previa");
+    const caixa = el("div", "previa-conteudo");
+    const topo = el("header", "previa-topo");
+    let enviada = false;
+    topo.appendChild(botaoFechar(dialogo, "Cancelar envio"));
+    caixa.appendChild(topo);
+    const img = el("img", "previa-imagem");
+    img.src = imagem.src;
+    img.alt = imagem.alt;
+    caixa.appendChild(img);
+    const rodape = el("form", "previa-rodape");
+    rodape.noValidate = true;
+    const rotulo = el("label", "sr-only", "Legenda");
+    rotulo.htmlFor = "previa-legenda";
+    const legenda = el("input", "previa-legenda");
+    legenda.id = "previa-legenda";
+    legenda.type = "text";
+    legenda.maxLength = 200;
+    legenda.placeholder = "Adicione uma legenda...";
+    legenda.autocomplete = "off";
+    legenda.dataset.focoInicial = "";
+    const enviar = el("button", "botao-redondo");
+    enviar.type = "submit";
+    enviar.setAttribute("aria-label", "Enviar foto");
+    ui.icone(enviar, "enviar");
+    rodape.appendChild(rotulo);
+    rodape.appendChild(legenda);
+    rodape.appendChild(enviar);
+    rodape.addEventListener("submit", (evento) => {
+      evento.preventDefault();
+      enviada = true;
+      const texto = legenda.value.trim();
+      dialogo._aoFechar = () => aoEnviar(texto);
+      dialogo._origem = null;
+      dialogo.close();
+    });
+    caixa.appendChild(rodape);
+    abrir(dialogo, caixa, null, legenda);
+    dialogo._aoFechar = () => { if (!enviada && aoCancelar) aoCancelar(); };
+  }
+
+  function visualizar(src, alt, origem) {
+    const dialogo = document.getElementById("visualizador");
+    const caixa = el("div", "previa-conteudo");
+    const topo = el("header", "previa-topo");
+    topo.appendChild(botaoFechar(dialogo, "Fechar imagem"));
+    caixa.appendChild(topo);
+    const img = el("img", "visualizador-imagem");
+    img.src = src;
+    img.alt = alt;
+    caixa.appendChild(img);
+    abrir(dialogo, caixa, origem);
+  }
+
+  function confirmar({ titulo, texto, confirmar: rotulo, aoConfirmar }, origem) {
+    const dialogo = document.getElementById("confirmar");
+    const caixa = el("div", "dialogo-conteudo");
+    const h2 = el("h2", "dialogo-titulo", titulo);
+    h2.id = "confirmar-titulo";
+    caixa.appendChild(h2);
+    caixa.appendChild(el("p", "dialogo-texto", texto));
+    const botoes = el("div", "dialogo-botoes");
+    const cancelar = el("button", "botao-texto", "Cancelar");
+    cancelar.type = "button";
+    cancelar.dataset.focoInicial = "";
+    cancelar.addEventListener("click", () => dialogo.close());
+    const ok = el("button", "botao-texto", rotulo);
+    ok.type = "button";
+    ok.addEventListener("click", () => {
+      dialogo._aoFechar = aoConfirmar;
+      dialogo._origem = null;
+      dialogo.close();
+    });
+    botoes.appendChild(cancelar);
+    botoes.appendChild(ok);
+    caixa.appendChild(botoes);
+    abrir(dialogo, caixa, origem, cancelar);
+  }
+
+  function aviso(texto) {
+    const barra = document.getElementById("aviso");
+    barra.textContent = "";
+    barra.classList.remove("visivel");
+    window.clearTimeout(temporizadorAviso);
+    window.requestAnimationFrame(() => {
+      barra.textContent = texto;
+      barra.classList.add("visivel");
+    });
+    temporizadorAviso = window.setTimeout(() => barra.classList.remove("visivel"), 3200);
+  }
+
+  function fecharTudo() {
+    for (const dialogo of document.querySelectorAll("dialog[open]")) {
+      dialogo._aoFechar = null;
+      dialogo._origem = null;
+      dialogo.close();
+    }
+  }
+
+  function iniciar(campo) {
+    campoPadrao = campo;
+    for (const dialogo of document.querySelectorAll("dialog")) prepararDialogo(dialogo);
+  }
+
+  ui.folhas = {
+    EMOJIS, iniciar, abrir, estruturaFolha, botaoFechar, abrirLista, abrirAnexos, abrirEmojis, abrirLocalizacao, abrirGaleria,
+    previa, visualizar, confirmar, aviso, fecharTudo, focar,
+  };
+})(globalThis);

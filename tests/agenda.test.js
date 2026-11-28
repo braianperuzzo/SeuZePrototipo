@@ -1,0 +1,212 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const config = require("../public/js/config.js");
+const clock = require("../public/js/clock.js");
+const catalogo = require("../public/js/data/catalogo.js");
+const profissionais = require("../public/js/data/profissionais.js");
+const agenda = require("../public/js/agenda.js");
+const model = require("../public/js/model.js");
+
+const em = (texto) => clock.interpretarRelogio(texto);
+const lista = profissionais.lista;
+const contexto = (agora, extra = {}) => ({ agora, config, profissionais: lista, catalogo, ...extra });
+const pedido = (dados) => model.criarPedido("p1", dados);
+const categorias = catalogo.ordemCategorias;
+const regioes = catalogo.ordemRegioes;
+
+function nomes(opcoes) {
+  return opcoes.map((opcao) => profissionais.porId(opcao.profissionalId).nome);
+}
+
+test("dados: 18 ativos e 1 inativo, 6 por categoria, 3 por região e categoria", () => {
+  assert.equal(lista.filter((item) => item.ativo).length, 18);
+  assert.deepEqual(lista.filter((item) => !item.ativo).map((item) => item.nome), ["Nilo Vaz"]);
+  for (const categoria of categorias) {
+    const ativos = lista.filter((item) => item.ativo && item.categoria === categoria);
+    assert.equal(ativos.length, 6);
+    for (const regiao of regioes) assert.equal(ativos.filter((item) => item.regioes.includes(regiao)).length, 3, `${categoria} ${regiao}`);
+  }
+  const precos = lista.filter((item) => item.ativo).map((item) => item.precoReferencia);
+  assert.ok(precos.every((valor) => Number.isInteger(valor) && valor >= 150 && valor <= 230));
+  const media = precos.reduce((soma, valor) => soma + valor, 0) / precos.length;
+  assert.ok(Math.abs(media - 190) <= 5, `média ${media}`);
+  for (const item of lista) {
+    assert.ok(item.avaliacaoSimulada >= 4.5 && item.avaliacaoSimulada <= 4.9);
+    assert.ok(item.servicosSimulados >= 20 && item.servicosSimulados <= 120);
+    assert.equal(item.regioes.length, 2);
+  }
+  const respostas = (resposta) => lista.filter((item) => item.respostaSimulada === resposta).map((item) => item.nome);
+  assert.deepEqual(respostas("recusa"), ["Rui Avelar", "Ivo Melo", "Hugo Paiva"]);
+  assert.deepEqual(respostas("outro_horario"), ["Bento Reis", "Davi Lacerda", "Sara Toledo"]);
+});
+
+test("agenda semanal: manhã e tarde nos dias úteis, sábado reduzido, domingo vazio", () => {
+  for (const item of lista.filter((pessoa) => pessoa.ativo)) {
+    for (let dia = 1; dia <= 5; dia += 1) {
+      const horarios = item.agenda[dia].map(clock.minutos);
+      assert.ok(horarios.some((valor) => valor >= 480 && valor <= 660), `${item.nome} manhã ${dia}`);
+      assert.ok(horarios.some((valor) => valor >= 810 && valor <= 1020), `${item.nome} tarde ${dia}`);
+    }
+    assert.equal(item.agenda[0].length, 0);
+  }
+  for (const categoria of categorias) {
+    const ativos = lista.filter((item) => item.ativo && item.categoria === categoria);
+    const manha = ativos.filter((item) => item.agenda[6].some((hora) => clock.minutos(hora) < 720));
+    const tarde = ativos.filter((item) => item.agenda[6].some((hora) => clock.minutos(hora) >= 780));
+    assert.equal(manha.length, 3, categoria);
+    assert.equal(tarde.length, 1, categoria);
+  }
+  const variacao = new Set(lista.map((item) => item.agenda[2].join()));
+  assert.ok(variacao.size > 10, "horários variam entre profissionais");
+});
+
+for (const momento of ["2026-12-01T07:00", "2026-12-01T11:55", "2026-12-01T16:00", "2026-12-01T21:30", "2026-12-05T10:00", "2026-12-06T15:00"]) {
+  test(`nenhuma vaga antes de agora + antecedência (${momento})`, () => {
+    const agora = em(momento);
+    for (const item of lista) {
+      const vagas = agenda.gerarVagas(item, agora, config);
+      assert.ok(vagas.every((vaga) => vaga.inicio >= agora + 90 * clock.MINUTO));
+      assert.ok(vagas.every((vaga) => vaga.inicio < agora + 8 * clock.DIA));
+      assert.ok(vagas.every((vaga) => vaga.periodo === "manha" || vaga.periodo === "tarde"));
+    }
+  });
+}
+
+test("antecedência configurável: 0 e 180 minutos mudam o resultado", () => {
+  const agora = em("2026-12-01T09:00");
+  const ana = profissionais.porId("h1");
+  const padrao = agenda.gerarVagas(ana, agora, config).filter((vaga) => vaga.dia === "2026-12-01");
+  const zero = agenda.gerarVagas(ana, agora, { ...config, ANTECEDENCIA_MINIMA_MIN: 0 }).filter((vaga) => vaga.dia === "2026-12-01");
+  const longa = agenda.gerarVagas(ana, agora, { ...config, ANTECEDENCIA_MINIMA_MIN: 180 }).filter((vaga) => vaga.dia === "2026-12-01");
+  assert.ok(zero.length > padrao.length || zero.length >= padrao.length);
+  assert.ok(longa.length <= padrao.length);
+  assert.ok(zero.every((vaga) => vaga.inicio >= agora));
+  assert.ok(longa.every((vaga) => vaga.inicio >= agora + 180 * clock.MINUTO));
+  const todas = (minutos) => lista.reduce((soma, item) => soma + agenda.gerarVagas(item, agora, { ...config, ANTECEDENCIA_MINIMA_MIN: minutos }).length, 0);
+  assert.ok(todas(0) > todas(90));
+  assert.ok(todas(90) > todas(180));
+});
+
+test("metas de cobertura: qualquer dia útil às 07:00", () => {
+  for (const inicio of ["2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"]) {
+    const agora = clock.dataDaChave(inicio, "07:00");
+    const dias = Array.from({ length: 7 }, (_, indice) => clock.somarDias(inicio, indice));
+    const uteis = dias.filter((dia) => clock.diaDaSemana(dia) >= 1 && clock.diaDaSemana(dia) <= 5);
+    assert.equal(uteis.length, 5);
+    const sabado = dias.find((dia) => clock.diaDaSemana(dia) === 6);
+    const domingo = dias.find((dia) => clock.diaDaSemana(dia) === 0);
+    for (const categoria of categorias) {
+      for (const regiao of regioes) {
+        for (const dia of uteis) {
+          for (const periodo of ["manha", "tarde"]) {
+            const opcoes = agenda.buscar(pedido({ categoria, regiao, preferencia: { dia, periodo } }), contexto(agora));
+            assert.ok(opcoes.length >= 2, `${inicio}: ${categoria} ${regiao} ${dia} ${periodo} = ${opcoes.length}`);
+          }
+        }
+        assert.ok(agenda.buscar(pedido({ categoria, regiao, preferencia: { dia: sabado, periodo: "manha" } }), contexto(agora)).length >= 1);
+        for (const periodo of ["manha", "tarde"]) {
+          assert.equal(agenda.buscar(pedido({ categoria, regiao, preferencia: { dia: domingo, periodo } }), contexto(agora)).length, 0);
+        }
+      }
+    }
+  }
+});
+
+test("ausência só nos casos previstos: domingo, fora dos períodos e horário exato", () => {
+  const agora = em("2026-12-02T10:00");
+  const base = { categoria: "hidraulica", regiao: "sul" };
+  assert.equal(agenda.buscar(pedido({ ...base, preferencia: { dia: "2026-12-06" } }), contexto(agora)).length, 0);
+  assert.equal(agenda.buscar(pedido({ ...base, preferencia: { dia: "2026-12-03", depoisDe: "18:00" } }), contexto(agora)).length, 0);
+  assert.equal(agenda.buscar(pedido({ ...base, preferencia: { dia: "2026-12-03", periodo: "noite" } }), contexto(agora)).length, 0);
+  assert.equal(agenda.buscar(pedido({ ...base, preferencia: { dia: "2026-12-03", horario: "12:30" } }), contexto(agora)).length, 0);
+  assert.ok(agenda.buscar(pedido({ ...base, preferencia: { dia: "2026-12-03", depoisDe: "16:00" } }), contexto(agora)).length >= 2);
+  assert.ok(agenda.buscar(pedido({ ...base, preferencia: { dia: "2026-12-03", antesDe: "10:00" } }), contexto(agora)).length >= 2);
+  assert.ok(agenda.buscar(pedido({ ...base, preferencia: {} }), contexto(agora)).length >= 2);
+});
+
+test("seleção: inativo nunca aparece e o máximo é 3", () => {
+  const agora = em("2026-12-01T07:00");
+  for (const regiao of regioes) {
+    for (const categoria of categorias) {
+      const opcoes = agenda.buscar(pedido({ categoria, regiao }), contexto(agora));
+      assert.ok(opcoes.length <= 3);
+      assert.ok(!opcoes.some((opcao) => opcao.profissionalId === "h0"));
+    }
+  }
+  assert.equal(agenda.buscar(pedido({ categoria: "hidraulica", regiao: "centro" }), contexto(agora, { config: { ...config, MAX_OPCOES: 2 } })).length, 2);
+});
+
+test("seleção: especialidade compatível vem primeiro", () => {
+  const agora = em("2026-12-02T10:00");
+  const opcoes = agenda.buscar(pedido({ categoria: "hidraulica", regiao: "norte", problemaId: "entupimento", preferencia: { dia: "2026-12-03", periodo: "tarde" } }), contexto(agora));
+  const com = opcoes.map((opcao) => profissionais.porId(opcao.profissionalId).especialidades.includes("entupimentos"));
+  assert.deepEqual(com, [...com].sort((a, b) => Number(b) - Number(a)));
+  assert.ok(com[0]);
+  assert.ok(com.includes(false), "o cenário mistura quem tem e quem não tem a especialidade");
+});
+
+test("seleção: urgente pelo horário mais cedo em qualquer período", () => {
+  const agora = em("2026-12-01T21:30");
+  const opcoes = agenda.buscar(pedido({ categoria: "hidraulica", regiao: "sul", urgencia: "urgente", preferencia: { dia: "2026-12-04", periodo: "tarde" } }), contexto(agora));
+  assert.equal(opcoes.length, 3);
+  const inicios = opcoes.map((opcao) => opcao.vaga.inicio);
+  assert.deepEqual(inicios, [...inicios].sort((a, b) => a - b));
+  assert.equal(opcoes[0].vaga.dia, "2026-12-02");
+  assert.match(opcoes[0].motivo, /horário mais cedo/);
+});
+
+test("seleção: depoisDe, antesDe e horário preferido", () => {
+  const agora = em("2026-12-02T10:00");
+  const depois = agenda.buscar(pedido({ categoria: "eletricidade", regiao: "centro", preferencia: { dia: "2026-12-03", depoisDe: "16:00" } }), contexto(agora));
+  assert.ok(depois.length >= 2 && depois.every((opcao) => clock.minutos(opcao.vaga.hora) >= 960));
+  const antes = agenda.buscar(pedido({ categoria: "eletricidade", regiao: "centro", preferencia: { dia: "2026-12-03", antesDe: "10:00" } }), contexto(agora));
+  assert.ok(antes.length >= 2 && antes.every((opcao) => clock.minutos(opcao.vaga.hora) < 600));
+  const exato = agenda.buscar(pedido({ categoria: "eletricidade", regiao: "centro", preferencia: { horario: "16:00" } }), contexto(agora));
+  assert.ok(exato.every((opcao) => opcao.vaga.hora === "16:00"));
+});
+
+test("seleção: mais barato ordena pela estimativa e recusas ficam de fora", () => {
+  const agora = em("2026-12-02T10:00");
+  const base = pedido({ categoria: "hidraulica", regiao: "sul", preferencia: { dia: "2026-12-03", periodo: "tarde" } });
+  assert.deepEqual(nomes(agenda.buscar(base, contexto(agora))).sort(), ["Ana Ribeiro", "Bento Reis", "Rui Avelar"]);
+  const barato = agenda.buscar(base, contexto(agora, { ordem: "preco" }));
+  const precos = barato.map((opcao) => opcao.estimativa);
+  assert.deepEqual(precos, [...precos].sort((a, b) => a - b));
+  const semRui = agenda.buscar(model.criarPedido("p1", { ...base, recusas: ["h3"] }), contexto(agora));
+  assert.deepEqual(nomes(semRui).sort(), ["Ana Ribeiro", "Bento Reis"]);
+});
+
+test("seleção: o Plano Pro não influencia a ordem", () => {
+  const agora = em("2026-12-02T10:00");
+  const base = pedido({ categoria: "reparos", regiao: "leste", preferencia: { dia: "2026-12-03" } });
+  const comPro = lista.map((item) => ({ ...item, planoPro: item.id === "r6" }));
+  assert.deepEqual(agenda.buscar(base, contexto(agora)), agenda.buscar(base, contexto(agora, { profissionais: comPro })));
+});
+
+test("motivo curto e alternativas reais quando não há opção", () => {
+  const agora = em("2026-12-02T10:00");
+  const [primeira] = agenda.buscar(pedido({ categoria: "hidraulica", regiao: "sul", preferencia: { dia: "2026-12-03", periodo: "tarde" } }), contexto(agora));
+  assert.equal(primeira.motivo, "Atende a Zona Sul e tem horário amanhã à tarde.");
+
+  const domingo = em("2026-12-06T10:00");
+  const vazio = pedido({ categoria: "eletricidade", regiao: "centro", preferencia: { dia: "2026-12-06", periodo: "tarde" } });
+  assert.equal(agenda.buscar(vazio, contexto(domingo)).length, 0);
+  const alternativas = agenda.alternativas(vazio, contexto(domingo));
+  assert.ok(alternativas.length >= 2 && alternativas.length <= 3);
+  for (const alternativa of alternativas) {
+    const opcoes = agenda.buscar(model.criarPedido("p2", { ...vazio, preferencia: { dia: alternativa.dia, periodo: alternativa.periodo } }), contexto(domingo));
+    assert.ok(opcoes.length >= 1, alternativa.titulo);
+    assert.ok(alternativa.titulo.length <= 20);
+  }
+  assert.equal(alternativas[0].titulo, "Amanhã à tarde");
+});
+
+test("dias com vaga para a lista Escolher dia", () => {
+  const sabado = em("2026-12-05T10:00");
+  const dias = agenda.diasComVaga(pedido({ categoria: "hidraulica", regiao: "centro" }), contexto(sabado));
+  assert.ok(dias.length <= 6);
+  assert.ok(!dias.some((item) => clock.diaDaSemana(item.dia) === 0), "domingo não aparece");
+  assert.ok(dias.every((item) => item.periodos.length >= 1));
+});

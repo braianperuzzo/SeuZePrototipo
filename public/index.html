@@ -2,32 +2,95 @@
 <html lang="pt-BR">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
-  <meta name="theme-color" content="#ffffff">
-  <meta name="description" content="Experimente como contratar um reparo residencial em uma conversa com o Seu Zé.">
-  <title>Seu Zé | Reparos residenciais</title>
-  <link rel="icon" href="assets/marca.png" type="image/png">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0b141a" media="(prefers-color-scheme: dark)">
+  <meta name="description" content="Protótipo acadêmico do Seu Zé: contratar reparos residenciais em uma conversa. Dados fictícios.">
+  <title>Seu Zé | Protótipo de conversa</title>
+  <link rel="icon" href="assets/avatar/avatar-192.png" type="image/png">
   <link rel="stylesheet" href="css/styles.css">
+  <script defer src="js/config.js"></script>
+  <script defer src="js/clock.js"></script>
+  <script defer src="js/data/catalogo.js"></script>
+  <script defer src="js/data/profissionais.js"></script>
+  <script defer src="js/data/imagens.js"></script>
+  <script defer src="js/agenda.js"></script>
   <script defer src="js/model.js"></script>
-  <script defer src="js/replies.js"></script>
+  <script defer src="js/nlu.js"></script>
+  <script defer src="js/dialog.js"></script>
+  <script defer src="js/cenarios.js"></script>
+  <script defer src="js/store.js"></script>
+  <script defer src="js/ui/icones.js"></script>
+  <script defer src="js/ui/mensagens.js"></script>
+  <script defer src="js/ui/folhas.js"></script>
+  <script defer src="js/ui/telas.js"></script>
+  <script defer src="js/ui/demo.js"></script>
+  <script defer src="js/versao.js"></script>
   <script defer src="js/app.js"></script>
 </head>
 <body>
-  <header class="demo-controls container" aria-label="Controles da simulação acadêmica">
-    <div class="role-switch" role="group" aria-label="Perspectiva da conversa">
-      <button type="button" class="role-tab" data-action="client" aria-pressed="true">Cliente</button>
-      <button type="button" class="role-tab" data-action="professional" aria-pressed="false">Profissional</button>
-    </div>
-    <div class="header-actions">
-      <button class="button quiet scenarios-button" type="button" data-action="open-scenarios" aria-label="Cenários de demonstração" title="Cenários de demonstração">Cenários</button>
-      <button class="button quiet reset-button" type="button" data-action="reset" aria-label="Reiniciar simulação" title="Reiniciar simulação">Reiniciar</button>
-    </div>
-  </header>
-  <main id="app" class="container"></main>
-  <dialog id="scenarios" aria-labelledby="scenarios-title"></dialog>
-  <dialog id="professional-options" aria-labelledby="options-title"></dialog>
-  <dialog id="conversation-list" aria-labelledby="conversation-list-title"></dialog>
-  <dialog id="business-profile" aria-labelledby="business-profile-title"></dialog>
-  <noscript><p class="container">Ative o JavaScript do navegador para explorar a simulação do Seu Zé.</p></noscript>
+  <div class="demo-barra" id="demo-barra" role="region" aria-label="Controles de demonstração"></div>
+
+  <div class="moldura" id="moldura">
+    <section class="tela tela-conversa" id="tela-conversa" aria-label="Conversa com Seu Zé">
+      <header class="cabecalho">
+        <button class="icone-botao" type="button" data-acao="voltar" aria-label="Voltar para as conversas"></button>
+        <button class="contato" type="button" data-acao="perfil" aria-label="Dados de Seu Zé">
+          <img class="avatar-ze avatar-cabecalho" src="assets/avatar/monograma.svg" alt="" width="40" height="40">
+          <span class="contato-texto">
+            <span class="contato-nome">Seu Zé</span>
+            <span class="contato-status" id="contato-status">Conta comercial</span>
+          </span>
+        </button>
+        <button class="icone-botao" type="button" data-acao="video" aria-label="Chamada de vídeo"></button>
+        <button class="icone-botao" type="button" data-acao="ligar" aria-label="Ligar"></button>
+        <button class="icone-botao" type="button" data-acao="menu" aria-label="Mais opções" aria-haspopup="menu" aria-expanded="false" aria-controls="menu"></button>
+      </header>
+      <div class="menu" id="menu" role="menu" hidden>
+        <button type="button" role="menuitem" data-acao="menu-dados">Dados da empresa</button>
+        <button type="button" role="menuitem" data-acao="menu-pesquisar">Pesquisar</button>
+        <button type="button" role="menuitem" data-acao="menu-limpar">Limpar conversa</button>
+      </div>
+
+      <div class="area-mensagens">
+        <h1 class="sr-only">Conversa com Seu Zé</h1>
+        <div class="mensagens" id="mensagens" role="log" aria-live="polite" aria-relevant="additions" aria-label="Mensagens" tabindex="0"></div>
+        <button class="ir-fim" type="button" data-acao="ir-fim" aria-label="Ir para a última mensagem" hidden><span class="ir-fim-contador" id="ir-fim-contador" hidden></span></button>
+      </div>
+
+      <form class="compositor" id="compositor" novalidate>
+        <div class="pilula">
+          <button class="icone-botao pequeno" type="button" data-acao="emoji" aria-label="Emojis"></button>
+          <label class="sr-only" for="campo">Mensagem</label>
+          <textarea id="campo" rows="1" maxlength="1000" placeholder="Mensagem" enterkeyhint="send" autocomplete="off"></textarea>
+          <button class="icone-botao pequeno" type="button" data-acao="anexo" aria-label="Anexar"></button>
+          <button class="icone-botao pequeno" type="button" data-acao="camera" aria-label="Câmera"></button>
+        </div>
+        <button class="botao-enviar" id="botao-enviar" type="button" data-acao="enviar" aria-label="Mensagem de voz"></button>
+      </form>
+    </section>
+
+    <section class="tela tela-lista" id="tela-lista" aria-label="Conversas" hidden>
+      <header class="cabecalho cabecalho-lista">
+        <h2 class="titulo-lista">Conversas</h2>
+      </header>
+      <div class="lista-conversas" id="lista-conversas"></div>
+    </section>
+
+    <div class="aviso" id="aviso" role="status" aria-live="polite"></div>
+  </div>
+
+  <button class="demo-flutuante" type="button" data-acao="demo-abrir" aria-label="Abrir controles de demonstração">Demo</button>
+
+  <dialog class="folha" id="folha" aria-labelledby="folha-titulo"></dialog>
+  <dialog class="tela-cheia perfil" id="perfil" aria-labelledby="perfil-titulo"></dialog>
+  <dialog class="tela-cheia escura" id="previa" aria-label="Prévia da foto"></dialog>
+  <dialog class="tela-cheia escura" id="visualizador" aria-label="Visualizar imagem"></dialog>
+  <dialog class="folha" id="demo-folha" aria-labelledby="demo-folha-titulo"></dialog>
+  <dialog class="dialogo" id="confirmar" aria-labelledby="confirmar-titulo"></dialog>
+  <input class="sr-only" type="file" id="arquivo" accept="image/*" tabindex="-1" aria-hidden="true">
+
+  <noscript><p class="sem-script">Ative o JavaScript do navegador para usar a demonstração do Seu Zé.</p></noscript>
 </body>
 </html>
