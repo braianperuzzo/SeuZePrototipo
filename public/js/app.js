@@ -1,9 +1,12 @@
 "use strict";
 
 const model = globalThis.SeuZeModel;
+const replies = globalThis.SeuZeReplies;
 const app = document.querySelector("#app");
 const scenarios = document.querySelector("#scenarios");
 const professionalOptions = document.querySelector("#professional-options");
+const conversationList = document.querySelector("#conversation-list");
+const businessProfile = document.querySelector("#business-profile");
 
 const pictures = {
   torneira: '<img class="example-photo" src="assets/torneira.webp" width="680" height="453" alt="Foto de exemplo: gota na ponta de uma torneira">',
@@ -19,9 +22,7 @@ const icons = {
   clock: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>',
   pin: '<path d="M18 10c0 4-6 9-6 9s-6-5-6-9a6 6 0 1 1 12 0Z"/><circle cx="12" cy="10" r="2"/>',
   shield: '<path d="M12 3 5 6v5c0 4 2 7 7 10 5-3 7-6 7-10V6l-7-3Zm-3 9 2 2 4-4"/>',
-  drop: '<path d="M12 3c3 5 6 8 6 12a6 6 0 0 1-12 0c0-4 3-7 6-12Z"/>',
-  bolt: '<path d="m13 3-8 11h6l-1 7 9-11h-7l1-7Z"/>',
-  tool: '<path d="M20 4a5 5 0 0 1-6 6l-7 8a2 2 0 0 1-3-3l8-7a5 5 0 0 1 6-6l-3 3 2 2z"/>',
+  attach: '<path d="M8 14.5 14.7 7.8a2 2 0 0 1 2.8 2.8l-8.2 8.2a3.6 3.6 0 1 1-5.1-5.1l8.4-8.4a5 5 0 1 1 7.1 7.1l-7.4 7.4"/>',
   image: '<rect x="4" y="5" width="16" height="14" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="m20 16-5-5-7 8"/>',
   send: '<path d="m4 5 16 7-16 7 3-7-3-7Zm3 7h13"/>',
   list: '<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>',
@@ -34,14 +35,13 @@ function icon(name) {
 const fields = {
   category: { label: "Categoria", edit: "categoria", prompt: "Que tipo de serviço você precisa?", options: model.categories },
   description: { label: "Descrição", edit: "descrição", prompt: "Me conta o que precisa ser feito?" },
-  photo: { label: "Foto de exemplo", edit: "foto", prompt: "Quer incluir uma foto de exemplo?" },
+  photo: { label: "Foto de exemplo", edit: "foto", prompt: "Se puder, me manda uma foto do problema. Ela pode ajudar o profissional a entender melhor o serviço." },
   region: { label: "Região", edit: "região", prompt: "Em qual região você precisa do atendimento?", options: model.regions },
   day: { label: "Dia", edit: "dia", prompt: "Qual dia funciona melhor para você?", options: model.days },
   period: { label: "Período", edit: "período", prompt: "Em qual período você pode receber o profissional?", options: model.periods },
 };
 const steps = ["category", "description", "photo", "region", "day", "period"];
 const greeting = "Oi! Eu sou o Seu Zé 👋 Posso te ajudar a encontrar um profissional para um reparo em casa.";
-const categoryIcons = ["drop", "bolt", "tool"];
 const professionalReplies = ["Aceitar pedido", "Recusar pedido"];
 const statusLabels = {
   selected: "Profissional selecionado",
@@ -56,10 +56,9 @@ const statusLabels = {
 let order = model.createOrder();
 let view = "client";
 let editing = "";
-let editingOrder = false;
 let showingMatches = false;
 let photoAnswered = false;
-let clientMessages = [{ content: greeting }];
+let clientMessages = [];
 let professionalMessages = [];
 let replyTimer;
 
@@ -80,12 +79,11 @@ function fieldValue(field) {
   return order[field];
 }
 
-function recap({ editable = false, photo = false } = {}) {
+function recap({ photo = false } = {}) {
   const list = ["category", "description", "region", "day", "period"];
-  if (order.category === "Hidráulica" && (editable || order.photo)) list.push("photo");
+  if (order.category === "Hidráulica" && order.photo) list.push("photo");
   return `<ul class="recap">${list.map((field) => `<li class="recap-row">
     <div><span class="recap-label">${fields[field].label}</span><span class="recap-value">${escapeText(fieldValue(field))}</span></div>
-    ${editable ? button("Editar", "edit", { style: "text-button", value: field, accessible: `Editar ${fields[field].edit}` }) : ""}
   </li>`).join("")}</ul>${photo && order.photo ? pictures[order.photo] : ""}`;
 }
 
@@ -94,17 +92,18 @@ function clock(index) {
   return `${String(Math.floor(minutes / 60) % 24).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 }
 
-function messageMeta(index, outgoing = false) {
+function messageMeta(index, outgoing = false, sending = false) {
   const time = clock(index);
-  return `<span class="message-meta"><time datetime="${time}">${time}</time>${outgoing ? '<span class="ticks" aria-hidden="true">✓✓</span>' : ""}</span>`;
+  return `<span class="message-meta"><time datetime="${time}">${time}</time>${outgoing ? `<span class="ticks${sending ? ' sending' : ''}" aria-hidden="true">${sending ? '✓' : '✓✓'}</span>` : ""}</span>`;
 }
 
-function bubble({ content, outgoing, offer }, index) {
+function bubble({ content, outgoing, offer, image }, index, sending = false) {
   if (offer) return professionCard(offer, index, true);
-  return `<div class="bubble ${outgoing ? "from-client" : "from-ze"}"><span class="sr-only">${outgoing ? "Você: " : "Seu Zé: "}</span><p>${escapeText(content)}</p>${messageMeta(index, outgoing)}</div>`;
+  return `<div class="bubble ${outgoing ? "from-client" : "from-ze"}"><span class="sr-only">${outgoing ? "Você: " : "Seu Zé: "}</span>${image ? pictures[image] : ""}<p>${escapeText(content)}</p>${messageMeta(index, outgoing, sending)}</div>`;
 }
 
 function nextField() {
+  if (order.status === "cancelled") return undefined;
   return steps.find((field) => field === "photo"
     ? order.category === "Hidráulica" && !photoAnswered
     : !order[field]);
@@ -116,22 +115,21 @@ function addMessage(content, outgoing = false, messages = clientMessages) {
 
 function fieldForm(field) {
   if (field === "description") {
+    if (editing) return '<p class="muted">Envie a descrição atualizada.</p>';
     return `<p class="muted">Digite uma mensagem ou toque numa sugestão.</p>
       <div class="chips">${model.suggestions[order.category].map((suggestion) => button(suggestion, "answer", { style: "chip", value: suggestion })).join("")}</div>`;
   }
   if (field === "photo") {
-    return `<p class="muted">Opcional. Você pode usar a imagem abaixo para experimentar como o pedido chega ao profissional.</p>
-      ${pictures.torneira}
-      <div class="actions">${button("Usar foto de exemplo", "answer", { value: "torneira", glyph: "image" })}
-      ${button("Continuar sem foto", "answer", { value: "" })}</div>`;
+    return `<p class="muted">Toque no clipe para enviar uma imagem simulada.</p>
+      <div class="chips">${button("Continuar sem foto", "answer", { style: "chip", value: "" })}</div>`;
   }
 
   const hint = field === "category" && editing && order.photo
     ? '<p class="muted">Ao mudar de categoria, a foto de torneira será removida do pedido.</p>' : "";
-  return `${hint}<div class="chips">${fields[field].options.map((option, index) => button(
+  return `${hint}<div class="chips">${fields[field].options.map((option) => button(
     field === "period" ? `${option} · ${model.periodHours[option]}` : option,
     "answer",
-    { style: "chip", value: option, glyph: field === "category" ? categoryIcons[index] : undefined },
+    { style: "chip", value: option },
   )).join("")}</div>`;
 }
 
@@ -144,26 +142,22 @@ function wizard(field) {
   if (editing) {
     const warning = ["selected", "pending", "accepted"].includes(order.status)
       ? '<p class="muted">Se você alterar a informação, a seleção e a resposta anteriores serão descartadas.</p>' : "";
-    return activeBlock(`Editar ${fields[field].edit}`, `${warning}${fieldForm(field)}<div class="actions">${button("Voltar sem alterar", "cancel-edit", { style: "text-button", glyph: "back" })}</div>`);
+    const back = field === "category"
+      ? '<p class="muted">Digite “voltar” para sair da edição.</p>'
+      : requestActions(button("Voltar sem alterar", "cancel-edit"));
+    return activeBlock(`Editar ${fields[field].edit}`, `${warning}${fieldForm(field)}${back}`);
   }
   return activeBlock(fields[field].prompt, fieldForm(field), "question-bubble");
 }
 
 function professionCard(person, sequence, past = false) {
-  const initials = person.name.split(" ").map((part) => part[0]).join("");
   const nameTag = past ? "p" : "h3";
   return `<article class="${past ? "past-offer" : "person-card"} bubble">
-    <div class="person-top">
-      <span class="initials" aria-hidden="true">${initials}</span>
-      <div><${nameTag} class="person-name">${person.name}</${nameTag}><p class="person-category">${person.category}</p></div>
-      <strong class="person-price">${model.formatMoney(person.price)}</strong>
-    </div>
-    <div class="card-details">
-      <span>${icon("pin")} ${person.region}</span><span>${icon("clock")} ${person.day}, ${person.time}</span>
-    </div>
-    <p>${person.scope}</p>
-    <p class="compatibility">Atende à categoria e à região no dia e período solicitados.</p>
-    <span class="verification">${icon("shield")} ${person.verification}</span>
+    <${nameTag} class="person-name">${person.name}</${nameTag}>
+    <p>${person.category} · ${person.region}</p>
+    <p>${person.day}, ${person.time} · <strong>${model.formatMoney(person.price)}</strong></p>
+    <p class="offer-scope">${person.scope}</p>
+    <p class="muted">${person.verification}. Categoria, região, dia e período compatíveis.</p>
     ${messageMeta(sequence)}
   </article>`;
 }
@@ -173,7 +167,7 @@ function searchResult() {
   const editActions = ["region", "day", "period"].map((field) => button(`Editar ${fields[field].edit}`, "edit", { value: field })).join("");
   if (!matches.length) {
     return activeBlock("Nenhum profissional disponível", `<p class="muted">Não encontrei ofertas para ${order.category} em ${order.region}, ${order.day.toLowerCase()} de ${order.period.toLowerCase()}. Você pode testar outra região, dia ou período.</p>
-      <div class="actions">${editActions}</div><div class="actions">${button("Revisar pedido", "review", { style: "text-button", glyph: "back" })}</div>`);
+      <div class="actions">${editActions}</div>`);
   }
 
   const heading = matches.length === 1 ? "Encontrei 1 profissional" : `Encontrei ${matches.length} profissionais`;
@@ -213,16 +207,16 @@ function requestActions(...items) {
 
 function clientStatus() {
   const person = model.getProfessional(order.professionalId);
-  const choices = button("Voltar às opções", "options", { glyph: "back" });
+  const choices = button(model.isOrderComplete(order) ? "Voltar às opções" : "Continuar pedido", "options");
   const cancel = button("Cancelar pedido", "cancel-order", { style: "text-button danger" });
-  const revise = button("Editar informações", "edit-current", { style: "text-button" });
+  const revise = button("Editar informações", "edit-current");
   let content;
 
   switch (order.status) {
     case "selected":
       content = `${conditions(person)}<p>Vou enviar seu pedido. A reserva só acontece depois do aceite e da sua confirmação.</p>
         ${requestActions(button("Solicitar profissional", "request", { style: "primary", glyph: "arrow" }), choices)}
-        ${requestActions(revise, cancel)}`;
+        ${requestActions(revise)}`;
       break;
     case "pending":
       content = `<p>Enviei seu pedido para <strong>${person.name}</strong>. A reserva depende da resposta do profissional e da sua confirmação.</p>
@@ -250,7 +244,7 @@ function clientStatus() {
       content = `<p>O atendimento com <strong>${person.name}</strong> foi concluído na simulação. Nenhuma cobrança real ocorreu.</p>`;
       break;
     case "cancelled":
-      content = `<p>O pedido foi cancelado. Nenhuma cobrança ou comissão foi gerada.</p>${requestActions(choices, revise)}`;
+      content = `<p>O pedido foi cancelado. Nenhuma cobrança ou comissão foi gerada.</p>${requestActions(choices)}`;
       break;
   }
 
@@ -260,16 +254,17 @@ function clientStatus() {
 function client() {
   const field = editing || nextField();
   let content;
+  if (!clientMessages.length) {
+    return "";
+  }
   if (field) {
     content = wizard(field);
-  } else if (editingOrder) {
-    content = activeBlock("Editar informações do pedido", `<p class="muted">Escolha a informação que deseja alterar.</p>${recap({ editable: true, photo: true })}${requestActions(button("Voltar ao pedido", "close-order-editor", { style: "text-button", glyph: "back" }))}`);
   } else if (order.status !== "draft") {
     content = clientStatus();
   } else if (showingMatches) {
     content = searchResult();
   } else {
-    content = activeBlock("Confira seu pedido", `<p class="muted">Você pode corrigir qualquer informação antes de buscar.</p>${recap({ editable: true, photo: true })}${requestActions(button("Buscar profissionais", "search", { style: "primary", glyph: "arrow" }), button("Cancelar pedido", "cancel-order", { style: "text-button danger" }))}`);
+    content = activeBlock("Confira seu pedido", `<p class="muted">Você pode corrigir qualquer informação antes de buscar.</p>${recap({ photo: true })}${requestActions(button("Buscar profissionais", "search", { style: "primary" }), button("Editar informações", "edit-current"), button("Cancelar pedido", "cancel-order", { style: "text-button danger" }))}`);
   }
   return content;
 }
@@ -319,18 +314,16 @@ function professional() {
 function composer() {
   const field = view === "client" ? editing || nextField() : "";
   const isDescription = field === "description";
-  const canType = Boolean(fields[field]?.options || isDescription || (view === "professional" && order.status === "pending"));
   const value = isDescription && editing ? order.description : "";
-  const limit = isDescription ? model.descriptionLimit : 40;
-  const placeholder = canType ? "Digite uma mensagem" : "Use as opções na conversa";
   return `<form class="message-composer" novalidate>
     <div class="composer-row">
       <div class="composer-input">
         <label class="sr-only" for="description">${isDescription ? "Descreva o que precisa" : "Digite uma mensagem"}</label>
-        <textarea id="description" name="description" rows="1" maxlength="${limit}" placeholder="${placeholder}" aria-describedby="${isDescription ? "description-count " : ""}description-error"${canType ? "" : " disabled"}>${escapeText(value)}</textarea>
-        ${isDescription ? `<small id="description-count">${value.length}/${limit}</small>` : ""}
+        <textarea id="description" name="description" rows="1" maxlength="${model.descriptionLimit}" placeholder="Mensagem"${isDescription ? ' aria-describedby="description-count"' : ""}>${escapeText(value)}</textarea>
+        ${isDescription ? `<small id="description-count">${value.length}/${model.descriptionLimit}</small>` : ""}
+        ${field === "photo" ? button("", "open-attachment", { style: "attach-button", glyph: "attach", accessible: "Anexar imagem" }) : ""}
       </div>
-      <button class="send-button" type="submit" aria-label="${isDescription ? "Enviar descrição" : "Enviar mensagem"}" title="Enviar mensagem"${canType ? "" : " disabled"}>${icon("send")}</button>
+      <button class="send-button" type="submit" aria-label="${isDescription ? "Enviar descrição" : "Enviar mensagem"}" title="Enviar mensagem">${icon("send")}</button>
     </div>
     <p class="input-error" id="description-error" role="alert" hidden></p>
   </form>`;
@@ -339,24 +332,28 @@ function composer() {
 function conversation() {
   const isClient = view === "client";
   const messages = isClient ? clientMessages : professionalMessages;
+  const active = isClient ? client() : professional();
   return `<section class="chat-shell" aria-label="Conversa com o Seu Zé">
     <header class="chat-header">
-      <img src="assets/marca.png" alt="" width="44" height="44">
-      <div><h1>Seu Zé</h1><p class="contact-subtitle">${isClient ? "Atendimento residencial" : "Pedidos de atendimento"}</p>
-        <p class="typing-status" role="status" hidden>Digitando<span class="typing-dots" aria-hidden="true">…</span></p></div>
+      <h1 class="sr-only">Seu Zé</h1>
+      <button class="contact-button" type="button" data-action="open-profile" aria-label="Perfil de Seu Zé, Conta comercial">
+        <img src="assets/marca.png" alt="" width="38" height="38">
+        <span><strong>Seu Zé</strong><small class="contact-subtitle">Conta comercial</small>
+          <small class="typing-status" role="status" hidden>Digitando<span class="typing-dots" aria-hidden="true">…</span></small></span>
+      </button>
     </header>
     <div class="chat-body" tabindex="0" role="region" aria-label="${isClient ? "Mensagens do atendimento" : "Mensagens do profissional"}">
-      <div class="chat-thread">
-        <p class="day-label">Hoje</p>
-        ${messages.map(bubble).join("")}
-        ${isClient ? client() : professional()}
+      <div class="chat-thread" data-count="${messages.length}">
+        ${active ? '<p class="day-label">Hoje</p>' : ""}
+        ${messages.map((message, index) => bubble(message, index)).join("")}
+        ${active}
       </div>
     </div>
     ${composer()}
   </section>`;
 }
 
-function render(moveFocus = true) {
+function render(moveFocus = true, keepComposerFocus = false) {
   app.innerHTML = conversation();
   resizeComposer(app.querySelector("#description"));
   document.querySelectorAll(".role-tab").forEach((control) => {
@@ -364,20 +361,37 @@ function render(moveFocus = true) {
   });
   const chat = app.querySelector(".chat-body");
   const active = app.querySelector("#active-step");
-  const gap = active.offsetHeight < chat.clientHeight * 0.72 ? 105 : 14;
-  chat.scrollTop = Math.max(0, active.getBoundingClientRect().top - chat.getBoundingClientRect().top - gap);
-  if (moveFocus) app.querySelector("#step-title").focus({ preventScroll: true });
+  if (active) {
+    const gap = active.offsetHeight < chat.clientHeight * 0.72 ? 105 : 14;
+    chat.scrollTop = Math.max(0, active.getBoundingClientRect().top - chat.getBoundingClientRect().top - gap);
+  }
+  if (moveFocus) {
+    const target = keepComposerFocus ? "#description" : "#step-title, #description";
+    app.querySelector(target).focus({ preventScroll: true });
+  }
 }
 
 function renderReply() {
+  const keepComposerFocus = document.activeElement?.id === "description";
   app.querySelector(".contact-subtitle").hidden = true;
   app.querySelector(".typing-status").hidden = false;
-  app.querySelector(".chat-thread").inert = true;
-  app.querySelector(".message-composer").inert = true;
+  const thread = app.querySelector(".chat-thread");
+  const messages = view === "client" ? clientMessages : professionalMessages;
+  const latest = messages.findLastIndex((message, index) => index >= Number(thread.dataset.count) && message.outgoing);
+  if (latest >= 0) thread.insertAdjacentHTML("beforeend", bubble(messages[latest], latest, true));
+  thread.inert = true;
   replyTimer = window.setTimeout(() => {
+    const composer = app.querySelector("#description");
+    const draft = composer.value;
+    const keepFocus = keepComposerFocus || document.activeElement === composer;
     replyTimer = undefined;
-    render();
-  }, 180);
+    render(true, keepFocus);
+    if (draft) {
+      const updatedComposer = app.querySelector("#description");
+      updatedComposer.value = draft;
+      updatedComposer.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  }, 235);
 }
 
 function openOptions() {
@@ -414,7 +428,6 @@ function loadScenario(id) {
   if (scenarios.open) scenarios.close();
   photoAnswered = true;
   editing = "";
-  editingOrder = false;
   showingMatches = id === "no-match";
   view = id === "professional" ? "professional" : "client";
   order = model.createOrder(demoOrder);
@@ -438,15 +451,13 @@ function loadScenario(id) {
   if (id === "no-match") addMessage("Buscar profissionais", true);
 }
 
-function answer(value) {
+function answer(value, typed, additional = {}) {
   const field = editing || nextField();
   if (!field) return;
-  const updated = model.updateOrder(order, { [field]: value });
+  const updated = model.updateOrder(order, { [field]: value, ...additional });
 
   if (field === "photo") photoAnswered = true;
-  if (!editing) {
-    addMessage(fields[field].prompt);
-  }
+  if (!editing) addMessage(fields[field].prompt);
 
   if (updated !== order) {
     if (showingMatches && order.status === "draft") rememberResults();
@@ -456,10 +467,12 @@ function answer(value) {
     }
     order = updated;
     showingMatches = false;
-    if (editing) addMessage(`Quero corrigir ${fields[field].edit}: ${fieldValue(field)}`, true);
-    editingOrder = false;
   }
-  if (!editing) addMessage(fieldValue(field), true);
+  if (field === "photo" && order.photo && value === "torneira") {
+    clientMessages.push({ content: "Foto simulada", outgoing: true, image: order.photo });
+  } else {
+    addMessage(typed || (editing ? `Quero corrigir ${fields[field].edit}: ${fieldValue(field)}` : fieldValue(field)), true);
+  }
   editing = "";
 }
 
@@ -474,30 +487,56 @@ function openProfessionalThread(person) {
   professionalMessages = [{ content: `Olá, ${person.name}! Tenho um pedido de atendimento para você.` }];
 }
 
-function respond(accepted) {
+function respond(accepted, typed) {
   const next = accepted === undefined ? model.simulateResponse(order) : model.respondToRequest(order, accepted);
   if (!updateStatus(next)) return;
+  if (accepted === undefined) addMessage(typed || "Ver resposta simulada", true);
   const person = model.getProfessional(order.professionalId);
   const acceptedOrder = order.status === "accepted";
   addMessage(`Pedido enviado a ${person.name}. Aguardando resposta.`);
-  addMessage(acceptedOrder ? "Aceito o pedido." : "Recuso o pedido.", true, professionalMessages);
+  addMessage((accepted !== undefined && typed) || (acceptedOrder ? "Aceito o pedido." : "Recuso o pedido."), true, professionalMessages);
 }
 
 function reset() {
   view = "client";
   order = model.createOrder();
   editing = "";
-  editingOrder = false;
   photoAnswered = false;
   showingMatches = false;
-  clientMessages = [{ content: greeting }];
+  clientMessages = [];
   professionalMessages = [];
 }
 
-document.addEventListener("click", (event) => {
-  const control = event.target.closest("[data-action]");
-  if (!control) return;
-  const { action, value } = control.dataset;
+function openProfile() {
+  businessProfile.innerHTML = `<div class="profile-screen">
+    <header class="profile-header">${button("Voltar à conversa", "close-profile", { style: "quiet", glyph: "back" })}</header>
+    <div class="profile-identity"><img src="assets/marca.png" alt="" width="82" height="82">
+    <h2 id="business-profile-title">Seu Zé</h2><p>Serviços residenciais</p></div>
+    <div class="profile-details">
+      <p>Ajudo você a encontrar profissionais para serviços de hidráulica, eletricidade e pequenos reparos em casa.</p>
+      <p>O atendimento acontece por mensagens.</p>
+    </div>
+    <p class="profile-notice">Protótipo acadêmico · Dados fictícios · Nenhuma contratação real.</p>
+  </div>`;
+  businessProfile.showModal();
+}
+
+function openConversationList(type) {
+  const isPhoto = type === "attachment";
+  const title = isPhoto ? "Anexar imagem" : "Editar informações";
+  const items = isPhoto
+    ? button("Enviar foto simulada", "send-attachment")
+    : steps.filter((field) => field !== "photo" || order.category === "Hidráulica")
+      .map((field) => button(`Editar ${fields[field].edit}`, "edit", { value: field })).join("");
+  conversationList.innerHTML = `<div class="dialog-content">
+    <div class="dialog-header"><h2 id="conversation-list-title">${title}</h2>${button("Fechar", "close-list", { style: "quiet", glyph: "close" })}</div>
+    ${isPhoto ? '<p class="muted">Imagem local para a demonstração.</p>' : ""}
+    <div class="option-list">${items}</div>
+  </div>`;
+  conversationList.showModal();
+}
+
+function applyAction(action, value, typed) {
   if (replyTimer !== undefined) {
     if (action !== "reset") return;
     window.clearTimeout(replyTimer);
@@ -510,7 +549,6 @@ document.addEventListener("click", (event) => {
       if (view === action) return;
       view = action;
       editing = "";
-      editingOrder = false;
       break;
     case "reset":
       reset();
@@ -520,6 +558,23 @@ document.addEventListener("click", (event) => {
       return;
     case "close-scenarios":
       scenarios.close();
+      return;
+    case "open-profile":
+      openProfile();
+      return;
+    case "close-profile":
+      businessProfile.close();
+      return;
+    case "open-attachment":
+      openConversationList("attachment");
+      return;
+    case "close-list":
+      conversationList.close();
+      return;
+    case "send-attachment":
+      conversationList.close();
+      answer("torneira");
+      renderReply();
       return;
     case "open-options":
       openOptions();
@@ -531,9 +586,10 @@ document.addEventListener("click", (event) => {
       loadScenario(value);
       break;
     case "answer":
-      answer(value);
+      answer(value, typed);
       break;
     case "edit":
+      if (conversationList.open) conversationList.close();
       editing = value;
       break;
     case "cancel-edit":
@@ -544,13 +600,10 @@ document.addEventListener("click", (event) => {
       showingMatches = false;
       break;
     case "edit-current":
-      editingOrder = true;
-      break;
-    case "close-order-editor":
-      editingOrder = false;
-      break;
+      openConversationList("edit");
+      return;
     case "search":
-      addMessage("Buscar profissionais", true);
+      addMessage(typed || "Buscar profissionais", true);
       showingMatches = true;
       break;
     case "select": {
@@ -558,9 +611,9 @@ document.addEventListener("click", (event) => {
       const selected = model.selectProfessional(order, value);
       if (selected !== order) {
         rememberResults();
-        updateStatus(selected, `Quero atendimento com ${person.name}.`);
+        updateStatus(selected, typed || `Quero atendimento com ${person.name}.`);
       }
-      professionalOptions.close();
+      if (professionalOptions.open) professionalOptions.close();
       break;
     }
     case "request": {
@@ -568,23 +621,23 @@ document.addEventListener("click", (event) => {
       if (requested !== order) {
         const person = model.getProfessional(order.professionalId);
         addMessage(`${person.name} pode atender ${person.day.toLowerCase()} às ${person.time}. Mão de obra ilustrativa: ${model.formatMoney(person.price)}.`);
-        updateStatus(requested, "Pode enviar o pedido.");
+        updateStatus(requested, typed || "Pode enviar o pedido.");
         openProfessionalThread(person);
       }
       break;
     }
     case "auto":
-      respond();
+      respond(undefined, typed);
       break;
     case "accept":
     case "decline":
-      respond(action === "accept");
+      respond(action === "accept", typed);
       break;
     case "confirm": {
       const reserved = model.confirmReservation(order);
       if (reserved !== order) {
         addMessage(`${model.getProfessional(order.professionalId).name} aceitou o pedido.`);
-        updateStatus(reserved, "Confirmo a reserva.");
+        updateStatus(reserved, typed || "Confirmo a reserva.");
       }
       break;
     }
@@ -592,21 +645,23 @@ document.addEventListener("click", (event) => {
       const completed = model.completeOrder(order);
       if (completed !== order) {
         addMessage("Reserva simulada confirmada.");
-        updateStatus(completed, "O serviço foi concluído.");
+        updateStatus(completed, typed || "O serviço foi concluído.");
       }
       break;
     }
     case "cancel-order":
-      updateStatus(model.cancelOrder(order), "Quero cancelar o pedido.");
+      if (showingMatches && order.status === "draft") rememberResults();
+      updateStatus(model.cancelOrder(order), typed || "Quero cancelar o pedido.");
+      editing = "";
       break;
     case "options": {
       const previous = order;
-      if (updateStatus(model.returnToOptions(order), "Quero ver as opções.")) {
+      if (updateStatus(model.returnToOptions(order), typed || "Quero ver as opções.")) {
         if (previous.status === "declined") {
           const person = model.getProfessional(previous.professionalId);
           clientMessages.splice(-1, 0, { content: `${person.name} recusou a solicitação.` });
         }
-        showingMatches = true;
+        showingMatches = model.isOrderComplete(order);
       }
       break;
     }
@@ -615,6 +670,11 @@ document.addEventListener("click", (event) => {
   }
   if (["answer", "search", "select", "request", "auto", "accept", "decline", "confirm", "complete", "cancel-order", "options"].includes(action)) renderReply();
   else render();
+}
+
+document.addEventListener("click", (event) => {
+  const control = event.target.closest("[data-action]");
+  if (control) applyAction(control.dataset.action, control.dataset.value);
 });
 
 function resizeComposer(input) {
@@ -637,8 +697,140 @@ app.addEventListener("keydown", (event) => {
   event.target.form.requestSubmit();
 });
 
-function normalizeReply(value) {
-  return value.normalize("NFD").replace(/\p{Diacritic}/gu, "").trim().toLowerCase();
+function clarify(message, response) {
+  const messages = view === "client" ? clientMessages : professionalMessages;
+  addMessage(message, true, messages);
+  addMessage(response, false, messages);
+  renderReply();
+}
+
+function receiveProfessional(message, text) {
+  if (order.status === "pending") {
+    if (/\b(recuso|recusar|nao (?:posso|consigo|vou poder)|nao aceito)\b/.test(text)) {
+      applyAction("decline", undefined, message);
+      return;
+    }
+    if (/\b(aceito|aceitar|posso atender|consigo atender)\b/.test(text)) {
+      applyAction("accept", undefined, message);
+      return;
+    }
+    clarify(message, "Você consegue atender? Pode responder “aceito” ou “recuso”.");
+    return;
+  }
+  clarify(message, "Por aqui você pode responder quando receber uma nova solicitação.");
+}
+
+function beginConversation(message, intent) {
+  addMessage(message, true);
+  addMessage(intent === "human"
+    ? "Esta simulação não encaminha mensagens a um atendente. Posso guiar você na busca por um profissional."
+    : greeting);
+  const service = replies.serviceIntent(message);
+  if (service) {
+    order = model.updateOrder(order, { category: service.category });
+    addMessage(`Vou buscar ajuda para ${service.category.toLowerCase()}.`);
+    if (service.hasDescription) order = model.updateOrder(order, { description: message });
+  }
+  renderReply();
+}
+
+function pendingClientAction(text) {
+  if (/^nao\b/.test(text)) return undefined;
+  switch (order.status) {
+    case "selected":
+      if (/^(sim|pode enviar|enviar|solicitar|quero solicitar)( |$)/.test(text)) return "request";
+      break;
+    case "pending":
+      if (/^(ver|simular|mostrar) (?:a )?resposta/.test(text)) return "auto";
+      break;
+    case "accepted":
+      if (/^(sim|confirmo|confirmar|reservar|pode reservar)( |$)/.test(text)) return "confirm";
+      break;
+    case "reserved":
+      if (/\b(conclui|concluir|conclusao|finalizar|finalizado|terminou)\b/.test(text)) return "complete";
+      break;
+    case "declined":
+    case "cancelled":
+      if (/\b(outra|outro|opcoes|continuar|retomar)\b/.test(text)) return "options";
+      break;
+    case "draft":
+      if (!showingMatches && /^(sim|buscar|procurar|pesquisar|confirmar pedido)( |$)/.test(text)) return "search";
+      break;
+  }
+  return undefined;
+}
+
+function receiveClient(message, text, intent) {
+  if (!clientMessages.length) {
+    beginConversation(message, intent);
+    return;
+  }
+  if (intent === "human") {
+    clarify(message, "Esta simulação não encaminha mensagens a um atendente. Posso continuar ajudando com o pedido por aqui.");
+    return;
+  }
+  if (intent === "cancel") {
+    if (order.status === "cancelled" || order.status === "completed") {
+      clarify(message, order.status === "cancelled" ? "Seu pedido já foi cancelado." : "O serviço já foi concluído na simulação.");
+    } else {
+      applyAction("cancel-order", undefined, message);
+    }
+    return;
+  }
+  if (editing && /^(voltar|cancelar edicao|voltar sem alterar)$/.test(text)) {
+    applyAction("cancel-edit");
+    return;
+  }
+
+  const field = editing || nextField();
+  if (field) {
+    const service = field === "category" ? replies.serviceIntent(message) : null;
+    const when = ["day", "period"].includes(field) ? replies.availability(message) : {};
+    const option = fields[field].options?.find((name) => replies.normalize(name) === text);
+    const region = field === "region" && model.regions.find((name) => ` ${text} `.includes(` ${replies.normalize(name)} `));
+    const choice = option || region || (field === "category" ? service?.category : when[field]);
+    if (field === "description") {
+      answer(message, message);
+    } else if (field === "category" && service?.hasDescription && !editing) {
+      answer(service.category, message, { description: message });
+    } else if (field === "photo" && intent === "skipPhoto") {
+      answer("", message);
+    } else if (choice) {
+      answer(choice, message, !editing && ["day", "period"].includes(field) ? when : {});
+    } else {
+      const options = fields[field].options;
+      clarify(message, options
+        ? `Não entendi dessa vez. Pode digitar ou escolher uma destas opções: ${options.join(", ")}?`
+        : "Se preferir, pode responder “sem foto” e a gente continua.");
+      return;
+    }
+    renderReply();
+    return;
+  }
+
+  if (showingMatches && order.status === "draft" && !/^nao\b/.test(text)) {
+    const person = model.findMatches(order).find(({ name }) => {
+      const full = replies.normalize(name);
+      return ` ${text} `.includes(` ${full} `) || ` ${text} `.includes(` ${full.split(" ")[0]} `);
+    });
+    if (person) {
+      applyAction("select", person.id, message);
+      return;
+    }
+  }
+
+  const editMatch = /^(?:quero )?(?:corrigir|mudar|trocar|editar|alterar) (?:o |a )?(categoria|descricao|regiao|dia|periodo|foto)$/.exec(text);
+  if (editMatch && !["reserved", "completed", "cancelled"].includes(order.status)) {
+    const fieldToEdit = steps.find((key) => replies.normalize(fields[key].edit) === editMatch[1]);
+    if (fieldToEdit !== "photo" || order.category === "Hidráulica") {
+      addMessage(message, true);
+      applyAction("edit", fieldToEdit);
+      return;
+    }
+  }
+  const action = pendingClientAction(text);
+  if (action) applyAction(action, undefined, message);
+  else clarify(message, "Não entendi dessa vez. Você pode usar uma das opções da mensagem para continuar.");
 }
 
 app.addEventListener("submit", (event) => {
@@ -646,32 +838,21 @@ app.addEventListener("submit", (event) => {
   event.preventDefault();
   if (replyTimer !== undefined) return;
   const input = event.target.elements.description;
-  if (input.disabled) return;
-  const isProfessional = view === "professional";
-  const field = isProfessional ? "" : editing || nextField();
-  let value = input.value.trim();
-  let message = "";
-  if (!value) {
-    message = field === "description" ? "Escreva uma descrição para continuar." : "Digite uma resposta ou escolha uma das opções.";
-  } else if (field === "description") {
-    if (input.value.length > model.descriptionLimit) message = "Use até 160 caracteres.";
-  } else {
-    const options = isProfessional ? professionalReplies : fields[field].options;
-    value = options.find((option) => normalizeReply(option) === normalizeReply(value));
-    if (!value) message = `Escolha ou digite uma das opções: ${options.join(", ")}.`;
-  }
-
-  if (message) {
+  const message = input.value.trim();
+  if (!message || input.value.length > model.descriptionLimit) {
     const error = app.querySelector("#description-error");
-    error.textContent = message;
+    const isDescription = view === "client" && (editing || nextField()) === "description";
+    error.textContent = !message ? (isDescription ? "Escreva uma descrição para continuar." : "Digite uma mensagem para enviar.") : "Use até 160 caracteres.";
     error.hidden = false;
     input.setAttribute("aria-invalid", "true");
     input.focus();
     return;
   }
-  if (isProfessional) respond(value === professionalReplies[0]);
-  else answer(value);
-  renderReply();
+  const text = replies.normalize(message);
+  input.value = "";
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  if (view === "professional") receiveProfessional(message, text);
+  else receiveClient(message, text, replies.commonIntent(message));
 });
 
 document.querySelector(".scenarios-button").insertAdjacentHTML("afterbegin", icon("layers"));
