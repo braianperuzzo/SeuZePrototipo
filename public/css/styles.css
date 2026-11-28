@@ -749,7 +749,7 @@ dialog::backdrop { background: rgba(11, 20, 26, 0.45); }
     --demo-fundo: #111b21;
     --demo-texto: #d1d7db;
     --demo-borda: #2a3942;
-    --exterior: #0b141a;
+    --exterior: #1d282f;
   }
   .linha-saida .meta, .linha-saida .tiques { color: #a2b8b1; }
   .linha-saida .tiques.status-lida { color: var(--wa-tique-lido); }
