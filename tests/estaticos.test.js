@@ -1,0 +1,141 @@
+"use strict";
+
+/*
+ * Testes estáticos (seções 10.4 e 12.5): segurança, privacidade, CSP,
+ * relógio centralizado, textos sem travessão longo e controles com ação.
+ */
+const assert = require("node:assert/strict");
+const { readFileSync, readdirSync, statSync } = require("node:fs");
+const { join, relative, resolve } = require("node:path");
+const test = require("node:test");
+
+const raiz = resolve(__dirname, "..");
+const publico = join(raiz, "public");
+
+function arquivos(pasta, filtro) {
+  const lista = [];
+  for (const nome of readdirSync(pasta)) {
+    const caminho = join(pasta, nome);
+    if (statSync(caminho).isDirectory()) lista.push(...arquivos(caminho, filtro));
+    else if (filtro(caminho)) lista.push(caminho);
+  }
+  return lista;
+}
+
+const scripts = arquivos(join(publico, "js"), (caminho) => caminho.endsWith(".js"));
+const ler = (caminho) => readFileSync(caminho, "utf8");
+const nome = (caminho) => relative(raiz, caminho).replace(/\\/g, "/");
+const html = ler(join(publico, "index.html"));
+
+// Remove comentários e strings para analisar só o código.
+function semComentarios(codigo) {
+  return codigo.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:\\])\/\/.*$/gm, "$1");
+}
+
+test("sem módulos ES: nem import/export nem type=module", () => {
+  for (const arquivo of scripts) {
+    const codigo = semComentarios(ler(arquivo));
+    assert.doesNotMatch(codigo, /^\s*(import|export)\s/m, nome(arquivo));
+  }
+  assert.doesNotMatch(html, /type=["']module["']/);
+  const tags = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)];
+  assert.ok(tags.length > 5);
+  for (const [, atributos, corpo] of tags) {
+    assert.match(atributos, /\sdefer\b/, "scripts clássicos com defer");
+    assert.match(atributos, /\ssrc=/, "sem script inline");
+    assert.equal(corpo.trim(), "");
+  }
+});
+
+test("nenhuma API de rede ou armazenamento", () => {
+  const proibidos = [/\bfetch\s*\(/, /XMLHttpRequest/, /\bWebSocket\b/, /sendBeacon/, /localStorage/, /sessionStorage/, /indexedDB/i, /document\.cookie/, /\bEventSource\b/];
+  for (const arquivo of scripts) {
+    const codigo = semComentarios(ler(arquivo));
+    for (const padrao of proibidos) assert.doesNotMatch(codigo, padrao, `${nome(arquivo)}: ${padrao}`);
+  }
+});
+
+test("data e hora só pelo relógio: nada de new Date() vazio ou Date.now() fora de clock.js", () => {
+  for (const arquivo of scripts) {
+    if (arquivo.endsWith(`${join("js", "clock.js")}`)) continue;
+    const codigo = semComentarios(ler(arquivo));
+    assert.doesNotMatch(codigo, /new\s+Date\s*\(\s*\)/, nome(arquivo));
+    assert.doesNotMatch(codigo, /Date\.now\s*\(/, nome(arquivo));
+  }
+  assert.doesNotMatch(semComentarios(ler(join(publico, "js", "app.js"))), /function clock\(/, "clock(index) da v1 removida");
+});
+
+test("innerHTML só recebe constantes (ícones SVG)", () => {
+  for (const arquivo of scripts) {
+    const codigo = semComentarios(ler(arquivo));
+    for (const [, valor] of codigo.matchAll(/\.innerHTML\s*=\s*([^;]+);/g)) {
+      const constante = /^ICONES\[[^\]]+\]$/.test(valor.trim()) || /^(["'])[^"'`$]*\1$/.test(valor.trim());
+      assert.ok(constante, `${nome(arquivo)}: innerHTML = ${valor.trim()}`);
+    }
+    assert.doesNotMatch(codigo, /insertAdjacentHTML|outerHTML\s*=|document\.write/, nome(arquivo));
+  }
+});
+
+test("CSP por meta tag e sem handlers inline", () => {
+  assert.ok(html.includes(`<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">`));
+  assert.doesNotMatch(html, /\son[a-z]+=/i, "sem atributos on*");
+  assert.doesNotMatch(html, /\sstyle=/i, "sem estilo inline");
+  assert.doesNotMatch(html, /https?:\/\//, "sem recursos externos no HTML");
+  const css = ler(join(publico, "css", "styles.css"));
+  assert.doesNotMatch(css, /url\(\s*["']?https?:/, "sem recursos externos no CSS");
+  assert.doesNotMatch(css, /@import/);
+});
+
+test("todo controle do HTML tem ação tratada", () => {
+  const app = ler(join(publico, "js", "app.js"));
+  const botoes = [...html.matchAll(/<button\b([^>]*)>/g)].map(([, atributos]) => atributos);
+  assert.ok(botoes.length >= 10);
+  for (const atributos of botoes) {
+    const acao = /data-acao="([^"]+)"/.exec(atributos);
+    assert.ok(acao, `botão sem data-acao: ${atributos}`);
+    const chave = acao[1];
+    assert.ok(new RegExp(`(^|[\\s{,])"?${chave.replace(/-/g, "\\-")}"?\\s*:`, "m").test(app), `ação sem tratamento: ${chave}`);
+  }
+  const demo = ler(join(publico, "js", "ui", "demo.js"));
+  for (const [, chave] of demo.matchAll(/botao\("[^"]+", "([^"]+)"/g)) {
+    assert.ok(new RegExp(`\\b${chave}\\s*[:(,]`).test(app.slice(app.indexOf("ui.demo.iniciar"))), `controle de demonstração sem ação: ${chave}`);
+  }
+});
+
+test("textos de interface e documentação sem travessão longo", () => {
+  const alvos = [
+    ...arquivos(publico, (caminho) => /\.(js|html|css|svg)$/.test(caminho)),
+    join(raiz, "README.md"),
+    ...arquivos(join(raiz, "docs"), (caminho) => caminho.endsWith(".md")),
+    join(raiz, "tests", "corpus.json"),
+  ];
+  for (const arquivo of alvos) assert.doesNotMatch(ler(arquivo), /—/, nome(arquivo));
+});
+
+test("nenhum material privado, credencial ou dado pessoal no repositório publicado", () => {
+  const alvos = [...arquivos(publico, (caminho) => /\.(js|html|css|svg|txt)$/.test(caminho)), join(raiz, "README.md"), ...arquivos(join(raiz, "docs"), (caminho) => caminho.endsWith(".md"))];
+  for (const arquivo of alvos) {
+    const texto = ler(arquivo);
+    assert.doesNotMatch(texto, /(api[_-]?key|client[_-]?secret|password\s*[:=]|senha\s*[:=]|bearer\s+[a-z0-9]|BEGIN (RSA|OPENSSH) PRIVATE KEY|ghp_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9]{20,})/i, nome(arquivo));
+    assert.doesNotMatch(texto, /[\w.+-]+@(gmail|hotmail|outlook|yahoo|fiap)\.[a-z.]+/i, `${nome(arquivo)}: e-mail`);
+  }
+  const extensoes = arquivos(publico, () => true).map((caminho) => caminho.split(".").pop());
+  assert.ok(extensoes.every((extensao) => ["html", "css", "js", "svg", "png", "webp", "woff2", "txt"].includes(extensao)), `tipos publicados: ${[...new Set(extensoes)]}`);
+});
+
+test("ordem dos scripts respeita as dependências", () => {
+  const ordem = [...html.matchAll(/<script defer src="js\/([^"]+)"/g)].map(([, arquivo]) => arquivo);
+  const antes = (a, b) => assert.ok(ordem.indexOf(a) < ordem.indexOf(b), `${a} antes de ${b}`);
+  antes("config.js", "clock.js");
+  antes("clock.js", "agenda.js");
+  antes("data/catalogo.js", "nlu.js");
+  antes("model.js", "dialog.js");
+  antes("nlu.js", "dialog.js");
+  antes("dialog.js", "cenarios.js");
+  antes("store.js", "app.js");
+  antes("ui/icones.js", "ui/mensagens.js");
+  antes("ui/mensagens.js", "ui/folhas.js");
+  antes("versao.js", "app.js");
+  assert.equal(ordem[ordem.length - 1], "app.js");
+  for (const arquivo of ordem) assert.ok(scripts.some((caminho) => nome(caminho) === `public/js/${arquivo}`), `arquivo existe: ${arquivo}`);
+});

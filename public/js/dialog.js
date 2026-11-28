@@ -874,6 +874,7 @@
 
   function perguntarValor(ctx, pedido) {
     const item = pessoa(ctx, pedido.profissionalId);
+    ctx.s.aguardandoValor = pedido.id;
     proBotoes(ctx, item.id, "Qual foi o valor final da mão de obra?", [
       { titulo: `Manter ${moeda(pedido.estimativa)}`, comando: { tipo: "pro_valor_manter" } },
       { titulo: "Outro valor", comando: { tipo: "pro_valor_outro" } },
@@ -2263,6 +2264,10 @@
       return;
     }
     if (ctx.s.aguardandoValor && ctx.s.aguardandoValor === pedido.id) {
+      if (/^(manter|mantem|mesmo valor|o mesmo|isso|sim|pode manter|manter o valor)\b/.test(normal)) {
+        concluir(ctx, pedido, pedido.estimativa);
+        return;
+      }
       const valor = nlu.lerValor(texto);
       if (!model.valorValido(valor)) {
         proMsg(ctx, proId, "Não entendi o valor. Digite só o número, entre 50 e 2000. Por exemplo: 200.");

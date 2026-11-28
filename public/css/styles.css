@@ -18,6 +18,7 @@
   --wa-texto: #111b21;
   --wa-secundario: #667781;
   --wa-hora: #667781;
+  --wa-hora-enviado: #5f6f79;
   --wa-fundo: #efeae2;
   --wa-enviado: #d9fdd3;
   --wa-recebido: #ffffff;
@@ -252,7 +253,8 @@ h1, h2, h3, p { margin: 0; }
   text-shadow: 0 1px 1px rgba(0, 0, 0, 0.5);
 }
 .tiques { display: inline-flex; color: var(--wa-hora); }
-.tiques.status-lida { color: var(--wa-tique-lido); }
+.linha-saida .meta, .linha-saida .tiques { color: var(--wa-hora-enviado); }
+.tiques.status-lida, .linha-saida .tiques.status-lida { color: var(--wa-tique-lido); }
 .tique { width: 16px; height: 11px; }
 
 .balao-cartao { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 0 9px; }

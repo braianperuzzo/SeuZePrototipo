@@ -153,9 +153,21 @@
     }
   }
 
+  // Pausa curta antes de o Seu Zé "ler" e começar a digitar, para os tiques passarem por entregue.
+  const PAUSA_LEITURA_MS = 700;
+
   function processarFila(chave) {
     const fila = filas.get(chave);
-    if (!fila || fila.ocupada || !fila.itens.length) return;
+    if (!fila || fila.ocupada || fila.aguardando || !fila.itens.length) return;
+    if (!fila.lida) {
+      fila.aguardando = true;
+      esperar(() => {
+        fila.aguardando = false;
+        fila.lida = true;
+        processarFila(chave);
+      }, PAUSA_LEITURA_MS);
+      return;
+    }
     fila.ocupada = true;
     const id = fila.itens[0];
     const mensagem = store.mensagem(id);
@@ -164,6 +176,7 @@
     esperar(() => {
       fila.itens.shift();
       fila.ocupada = false;
+      if (!fila.itens.length) fila.lida = false;
       const exibida = store.exibir(id);
       if (exibida && chave === chaveVisivel()) anexar(exibida);
       atualizarDigitando();
@@ -174,7 +187,7 @@
 
   function enfileirar(mensagem) {
     const chave = chaveDe(mensagem);
-    if (!filas.has(chave)) filas.set(chave, { itens: [], ocupada: false });
+    if (!filas.has(chave)) filas.set(chave, { itens: [], ocupada: false, aguardando: false, lida: false });
     filas.get(chave).itens.push(mensagem.id);
     processarFila(chave);
   }
@@ -192,7 +205,7 @@
       esperar(() => {
         store.status(mensagem.id, "entregue");
         refrescar(mensagem.id);
-      }, 350);
+      }, 300);
     }
     if (chaveRenderizada !== chaveVisivel()) renderizarTudo();
     atualizarDemo();
@@ -566,6 +579,7 @@
   // Ganchos somente para inspeção nos testes automatizados (sem dados pessoais).
   SeuZe.app = {
     perspectiva: () => perspectiva,
+    sessao: () => store.sessao(),
     temPosicao: () => posicaoAtual !== null,
     urlsTemporarias: () => urlsTemporarias.length,
     filasVazias: () => [...filas.values()].every((fila) => !fila.itens.length),
