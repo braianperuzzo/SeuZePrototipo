@@ -23,6 +23,7 @@
       aparelho: {
         perfilCliente: aparelho.perfilCliente, perfilProfissional: aparelho.perfilProfissional, perspectiva: aparelho.perspectiva,
         relogio: relogio ? relogio.estado() : null, pendentes: aparelho.pendentes, materializados: aparelho.materializados, seq: aparelho.seq,
+        tema: aparelho.tema || "auto", atendimentoId: aparelho.atendimentoId || null,
       },
       contas: sessao.contas,
       pedidos,
@@ -41,6 +42,7 @@
       ...sessao.aparelho,
       perfilCliente: dados.aparelho.perfilCliente, perfilProfissional: dados.aparelho.perfilProfissional, perspectiva: dados.aparelho.perspectiva,
       pendentes: { ...dados.aparelho.pendentes }, materializados: [...dados.aparelho.materializados], seq: { ...dados.aparelho.seq },
+      tema: dados.aparelho.tema || "auto", atendimentoId: dados.aparelho.atendimentoId || null,
     };
     sessao.avisos = { ...dados.avisos };
     return sessao;
@@ -51,6 +53,8 @@
     const config = opcoes.config || configPadrao;
     const armazenamento = opcoes.armazenamento || null;
     const aleatorio = opcoes.aleatorio || Math.random;
+    // Motor da conversa: o diálogo, ou um substituto nos testes da barreira de erro.
+    const motor = opcoes.motor || dialog;
     let carregado = armazenamento ? armazenamento.carregar() : { dados: null, descartado: false };
     if (carregado.dados && carregado.dados.aparelho.relogio && relogio && relogio.restaurar) relogio.restaurar(carregado.dados.aparelho.relogio);
     let sessao = sessaoDeDados(carregado.dados);
@@ -74,8 +78,24 @@
       return { agora: relogio.agoraMs(), config, aleatorio };
     }
 
+    /*
+     * Barreira de erro (C2): se o motor lançar exceção, a mensagem digitada
+     * aparece, o Seu Zé pede para dizer de outro jeito, o erro vai ao console
+     * e a sessão anterior é preservada.
+     */
     function entrada(dados) {
-      const resultado = dialog.responder(sessao, dados, contexto());
+      let resultado;
+      try {
+        resultado = motor.responder(sessao, dados, contexto());
+      } catch (erro) {
+        if (typeof console !== "undefined") console.error("Seu Zé: erro ao responder a entrada", erro);
+        try {
+          resultado = motor.respostaDeFalha(sessao, dados, contexto());
+        } catch (erroFalha) {
+          if (typeof console !== "undefined") console.error("Seu Zé: erro na resposta de falha", erroFalha);
+          resultado = { sessao, saidas: [], atualizadas: [], fluxo: null };
+        }
+      }
       sessao = resultado.sessao;
       gravar();
       avisar({ tipo: "entrada", resultado });
@@ -130,15 +150,25 @@
         ordem = 0;
         return entrada({ tipo: "sistema", acao: "reiniciar_interface" });
       },
-      // Restaurar demonstração: apaga a chave inteira e volta aos perfis de fábrica.
+      // Restaurar demonstração: volta aos perfis de fábrica e mantém só a escolha de tema.
       restaurar() {
+        const tema = sessao.aparelho.tema || "auto";
+        if (armazenamento) armazenamento.apagar();
+        carregado = { dados: null, descartado: false };
+        if (relogio) relogio.reiniciar();
+        sessao = dialog.criarSessao();
+        sessao.aparelho.tema = tema;
+        ordem = 0;
+        entrada({ tipo: "sistema", acao: "iniciar" });
+        avisar({ tipo: "carregar" });
+      },
+      // Encerrar teste: apaga a chave inteira, inclusive o tema (para usar entre participantes).
+      encerrarTeste() {
         if (armazenamento) armazenamento.apagar();
         carregado = { dados: null, descartado: false };
         if (relogio) relogio.reiniciar();
         sessao = dialog.criarSessao();
         ordem = 0;
-        entrada({ tipo: "sistema", acao: "iniciar" });
-        avisar({ tipo: "carregar" });
       },
       estadoDemo() {
         return dialog.estadoDemo(sessao, relogio.agoraMs(), config);

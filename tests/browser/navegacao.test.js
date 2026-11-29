@@ -1,7 +1,8 @@
 "use strict";
 
 /*
- * Testes de navegação da v3 (seção 13.6) com Playwright e relógio controlado.
+ * Testes de navegação (v3, seção 13.6, ajustados à v4, seção 14.4) com
+ * Playwright e relógio controlado.
  * Execução: node --test tests/browser/navegacao.test.js
  * Outros navegadores: NAVEGADORES=chromium,firefox,webkit node --test tests/browser/navegacao.test.js
  */
@@ -160,22 +161,39 @@ async function escolherNaLista(pagina, rotulo, linha) {
   await esperarRespostas(pagina);
 }
 
-async function controleDemo(pagina, nome) {
-  const barra = pagina.locator("#demo-barra");
-  const alvo = typeof nome === "string" ? { name: nome, exact: true } : { name: nome };
-  if (await barra.isVisible()) {
-    await barra.getByRole("button", alvo).click();
-  } else {
-    await botao(pagina, "Abrir controles de demonstração").click();
-    await pagina.locator("#demo-folha").getByRole("button", alvo).click();
+// v4 (seção 6): os controles ficam no painel Demo; os de teste, no grupo Avançado recolhido.
+function painel(pagina) {
+  return pagina.locator("#demo-painel");
+}
+
+async function abrirPainel(pagina) {
+  if (!(await painel(pagina).isVisible())) await pagina.locator("#barra-demo-abrir").click();
+  await painel(pagina).waitFor();
+}
+
+async function fecharPainel(pagina) {
+  if (await painel(pagina).isVisible()) await painel(pagina).getByRole("button", { name: "Fechar controles de demonstração" }).click();
+}
+
+async function botaoNoPainel(pagina, nome) {
+  await abrirPainel(pagina);
+  const alvo = painel(pagina).getByRole("button", typeof nome === "string" ? { name: nome, exact: true } : { name: nome }).first();
+  if (!(await alvo.isVisible())) {
+    const avancado = painel(pagina).locator("#demo-avancado");
+    if (!(await avancado.evaluate((item) => item.open))) await avancado.locator("summary").click();
   }
+  return alvo;
+}
+
+async function controleDemo(pagina, nome) {
+  const alvo = await botaoNoPainel(pagina, nome);
+  await alvo.click();
   await esperarRespostas(pagina);
+  await fecharPainel(pagina);
 }
 
 async function cenario(pagina, titulo) {
-  await controleDemo(pagina, "Cenários");
-  await pagina.locator("#folha").getByRole("button", { name: new RegExp(`^${titulo}`) }).click();
-  await esperarRespostas(pagina);
+  await controleDemo(pagina, new RegExp(`^${titulo.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
 }
 
 async function enviarCampo(pagina) {
@@ -256,12 +274,12 @@ test("caminho rápido no celular: cadastro (abrir, fechar sem enviar, reabrir, c
     await digitar(pagina, REFERENCIA);
     await verTexto(pagina, "Oi! Eu sou o Seu Zé 👋");
     await verTexto(pagina, "Achei 3 encanadores para a torneira, no Centro, amanhã à tarde.");
-    await verTexto(pagina, "Avaliações e valores simulados");
+    await verTexto(pagina, "Valores e avaliações simulados");
     await tocar(pagina, "Pedir à Lia");
     await verTexto(pagina, "Para pedir para a Lia, preciso criar sua conta. É uma tela só e já vem preenchida.");
     await abrirFlow(pagina, "Fazer cadastro");
     assert.equal(await pagina.evaluate(() => document.activeElement.id), "flow-titulo", "foco inicial no título");
-    assert.equal(await flow(pagina).getByLabel("Nome").inputValue(), "Ana Souza");
+    assert.equal(await flow(pagina).getByLabel("Nome", { exact: true }).inputValue(), "Bruno Lima");
     assert.equal(await flow(pagina).getByLabel("Região").inputValue(), "centro");
     const termos = flow(pagina).getByLabel("Li e aceito os termos e a privacidade da demonstração");
     assert.equal(await termos.isChecked(), false, "OptIn começa desmarcado");
@@ -280,10 +298,11 @@ test("caminho rápido no celular: cadastro (abrir, fechar sem enviar, reabrir, c
     await flow(pagina).getByLabel("Li e aceito os termos e a privacidade da demonstração").check();
     await rodapeFlow(pagina, "Criar conta e enviar pedido");
     await verTexto(pagina, "Cadastro enviado ✓");
-    await verTexto(pagina, "Ana Souza · Centro");
-    await verTexto(pagina, /Pronto, Ana\. Pedi para a Lia: amanhã às 15:00\. Nada fica reservado até ela aceitar e você confirmar\./);
+    await verTexto(pagina, "Bruno Lima · Centro");
+    await verTexto(pagina, /Pronto, Bruno\. Pedi para a Lia: amanhã às 15:00\. Nada fica reservado até ela aceitar e você confirmar\./);
     assert.equal(await estadoDoPedido(pagina), "pending");
-    await controleDemo(pagina, "Simular resposta do profissional");
+    assert.equal(await pagina.getByRole("button", { name: "Fazer cadastro" }).last().isDisabled(), true, "C9: botão do Flow concluído fica marcado como usado");
+    await controleDemo(pagina, /^Simular resposta/);
     await verTexto(pagina, /Posso confirmar\?/);
     await tocar(pagina, "Confirmar");
     await verTexto(pagina, /✅ Lia Nunes, amanhã às 15:00/);
@@ -357,9 +376,9 @@ test("retomada depois de recarregar em cada estado do pedido", async () => {
   await abrir(async (pagina) => {
     const casos = [
       ["Retomada depois de recarregar", null, /Seu pedido para a Lia \(torneira, amanhã às 15:00\) está esperando a resposta dela\./],
-      ["Retomada depois de recarregar", async () => { await controleDemo(pagina, "Simular resposta do profissional"); }, /Posso confirmar\?/],
+      ["Retomada depois de recarregar", async () => { await controleDemo(pagina, /^Simular resposta/); }, /Posso confirmar\?/],
       ["Cancelamento", null, /Você tem serviço confirmado com a Lia amanhã às 15:00\./],
-      ["Outro horário", async () => { await controleDemo(pagina, "Simular resposta do profissional"); }, /O Bento não consegue/],
+      ["Outro horário", async () => { await controleDemo(pagina, /^Simular resposta/); }, /O Bento não consegue/],
     ];
     for (const [titulo, depois, padrao] of casos) {
       await cenario(pagina, titulo);
@@ -396,7 +415,7 @@ test("excluir meus dados e restaurar demonstração têm efeitos distintos", asy
     await controleDemo(pagina, "Restaurar demonstração");
     await pagina.locator("#confirmar").getByRole("button", { name: "Restaurar" }).click();
     await esperarRespostas(pagina);
-    const depois = await pagina.evaluate(() => ({ chave: localStorage.getItem("seuze.v3"), pedidos: window.SeuZe.app.sessao().pedidos.filter((pedido) => pedido.clienteRemovido).length }));
+    const depois = await pagina.evaluate(() => ({ chave: localStorage.getItem("seuze.v4"), pedidos: window.SeuZe.app.sessao().pedidos.filter((pedido) => pedido.clienteRemovido).length }));
     assert.equal(depois.pedidos, 0);
     assert.ok(depois.chave === null || !depois.chave.includes("clienteRemovido\":true"));
   });
@@ -406,14 +425,17 @@ test("profissional se cadastra, é aprovado e recebe pedido", async () => {
   await abrir(async (pagina) => {
     await cenario(pagina, "Profissional novo se cadastra");
     await enviarCampo(pagina);
-    await verTexto(pagina, "Que bom! São 4 telas rápidas: serviços, regiões, horários e valor.");
+    await verTexto(pagina, "Que bom! São 4 telas rápidas: seus dados, o que você faz, onde e quando, e valor.");
     await abrirFlow(pagina, "Fazer cadastro");
     const f = flow(pagina);
+    // v4 (9.3): primeira tela com nome digitável (pré-preenchido) e e-mail opcional.
+    assert.equal(await f.getByLabel("Nome", { exact: true }).inputValue(), "Carlos Mendes");
+    await f.getByLabel("E-mail (opcional)").fill("carlos.ficticio@exemplo.com");
+    await rodapeFlow(pagina, "Continuar");
     await f.getByLabel("Eletricidade").check();
     await f.getByLabel("tomadas").check();
     await rodapeFlow(pagina, "Continuar");
     await f.getByLabel("Centro").check();
-    await rodapeFlow(pagina, "Continuar");
     for (const dia of ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"]) await f.getByLabel(dia).check();
     await f.getByLabel("Manhã (8h às 12h)").check();
     await f.getByLabel("Tarde (13h às 18h)").check();
@@ -423,12 +445,13 @@ test("profissional se cadastra, é aprovado e recebe pedido", async () => {
     await rodapeFlow(pagina, "Enviar cadastro");
     await verTexto(pagina, /Cadastro recebido, Carlos\./);
     await controleDemo(pagina, "Aprovar cadastro (simulado)");
-    await verTexto(pagina, "Seu cadastro foi aprovado. A partir de agora você recebe pedidos compatíveis.");
+    await verTexto(pagina, /Equipe ZeTech\s*Oi, Carlos! Conferimos seus dados e seu cadastro foi aprovado/);
     await controleDemo(pagina, /^Mariana Alves/);
     await digitar(pagina, "Minha tomada da cozinha não funciona, só nesse ponto, sexta de manhã, no Centro");
     await tocar(pagina, "Pedir ao Carlos");
     await controleDemo(pagina, /^Carlos Mendes/);
-    await verTexto(pagina, "Novo pedido 🔧");
+    await verTexto(pagina, "Novo pedido de Mariana 🔧");
+    assert.doesNotMatch(await pagina.evaluate(() => localStorage.getItem("seuze.v4")), /carlos\.ficticio/, "e-mail digitado nunca é guardado");
   }, { busca: QUARTA });
 });
 
@@ -473,18 +496,22 @@ test("foto antes da busca pede descrição; depois do envio vai para o profissio
     await verTexto(pagina, "Recebi a foto e mostrei para a Lia.");
     const sessao = await pagina.evaluate(() => window.SeuZe.app.sessao());
     assert.equal(sessao.pedidos.find((pedido) => pedido.estado === "pending").fotos, 1);
-    assert.doesNotMatch(await pagina.evaluate(() => localStorage.getItem("seuze.v3")), /blob:|\.webp|data:image/, "imagem nunca é guardada");
+    assert.doesNotMatch(await pagina.evaluate(() => localStorage.getItem("seuze.v4")), /blob:|\.webp|data:image/, "imagem nunca é guardada");
   }, { busca: QUARTA });
 });
 
 for (const [largura, altura] of [[360, 640], [375, 812], [412, 915]]) {
-  test(`faixa de demonstração sem sobreposição em ${largura} x ${altura}`, async () => {
+  test(`faixa de identificação sem sobreposição em ${largura} x ${altura}`, async () => {
     await abrir(async (pagina) => {
       await digitar(pagina, REFERENCIA);
-      const faixa = await pagina.locator("#faixa-demo").boundingBox();
+      await tocar(pagina, "Pedir à Lia");
+      const faixa = await pagina.locator("#barra-demo").boundingBox();
       assert.ok(faixa && Math.round(faixa.height) === 32, "faixa de 32 px");
-      const botaoDemo = await pagina.locator(".faixa-demo-botao").boundingBox();
-      assert.ok(botaoDemo.width >= 32 && botaoDemo.height >= 32);
+      assert.match(await pagina.locator("#barra-demo").innerText(), /Cliente · Bruno/);
+      for (const seletor of ["#barra-demo-abrir", "#barra-demo-alternar"]) {
+        const caixa = await pagina.locator(seletor).boundingBox();
+        assert.ok(caixa.width >= 32 && caixa.height >= 32, `${seletor} com toque de 32 x 32`);
+      }
       const fimFaixa = faixa.y + faixa.height - 0.5;
       const area = await pagina.locator("#mensagens").boundingBox();
       assert.ok(area.y >= fimFaixa, "a área de mensagens começa abaixo da faixa");
@@ -508,7 +535,8 @@ for (const [largura, altura] of [[360, 640], [375, 812], [412, 915]]) {
 test("todos os cenários carregam sem erro", async () => {
   await abrir(async (pagina) => {
     const titulos = await pagina.evaluate(() => window.SeuZe.cenarios.lista.map((item) => item.titulo));
-    assert.equal(titulos.length, 18);
+    // v4 (seção 12): 8 cenários principais e 16 em "Mais cenários" (os 15 da v3 que não coincidem e o estado anterior à conclusão).
+    assert.equal(titulos.length, 24);
     for (const titulo of titulos) await cenario(pagina, titulo);
   }, { largura: 1280, altura: 860, busca: QUARTA });
 });
@@ -564,7 +592,7 @@ test("localização concedida: só a precisão aparece e nada de coordenadas", a
     await verTexto(pagina, /Precisão de cerca de 25 m/);
     const html = await pagina.content();
     assert.doesNotMatch(html, /-23[.,]5|-46[.,]6/, "coordenadas não aparecem no DOM");
-    assert.doesNotMatch(await pagina.evaluate(() => localStorage.getItem("seuze.v3") || ""), /-23[.,]5|-46[.,]6|latitude|longitude/);
+    assert.doesNotMatch(await pagina.evaluate(() => localStorage.getItem("seuze.v4") || ""), /-23[.,]5|-46[.,]6|latitude|longitude/);
     assert.deepEqual(await pagina.evaluate(() => window.__permissoes), ["geolocalizacao"]);
     await escolherNaLista(pagina, "Ver regiões", /Zona Norte/);
     await controleDemo(pagina, "Reiniciar interface");
@@ -577,7 +605,10 @@ test("perfil comercial e lista de conversas com a prévia do pedido", async () =
     await cenario(pagina, "Retomada depois de recarregar");
     await botao(pagina, "Dados de Seu Zé").click();
     const perfil = pagina.locator("#perfil");
-    await verTextoEm(perfil, "Nesta demonstração, seus dados fictícios ficam guardados só neste navegador e podem ser apagados a qualquer momento em Minha conta.");
+    await verTextoEm(perfil, "Quando precisar, a equipe da ZeTech entra na conversa; nesta demonstração, as mensagens da equipe também são simuladas.");
+    await verTextoEm(perfil, "Nome, e-mail e ponto de referência digitados somem ao recarregar.");
+    const avatar = perfil.locator(".avatar-perfil");
+    assert.match(await avatar.getAttribute("src"), /seu-ze-512\.webp$/);
     assert.doesNotMatch(await perfil.innerText(), /@|https?:/);
     await perfil.getByRole("button", { name: "Voltar à conversa" }).click();
     await pagina.reload();
@@ -602,12 +633,14 @@ test("?relogio= fixa o início; parâmetro inválido usa o relógio real", async
   await abrir(async (pagina) => {
     await digitar(pagina, "Oi");
     assert.equal(await pagina.locator("#mensagens time").first().innerText(), "10:00");
-    assert.match(await pagina.locator(".demo-relogio").first().textContent(), /qua 02\/12 10:0\d/);
+    await botaoNoPainel(pagina, "Reiniciar interface");
+    assert.match(await painel(pagina).locator(".demo-info").innerText(), /Relógio simulado: qua 02\/12 10:0\d/);
   }, { busca: QUARTA });
   await abrir(async (pagina) => {
     await digitar(pagina, "Oi");
     assert.equal(await pagina.locator("#mensagens time").first().innerText(), "15:00");
-    assert.equal(await pagina.locator(".demo-relogio").first().isHidden(), true);
+    await botaoNoPainel(pagina, "Reiniciar interface");
+    assert.doesNotMatch(await painel(pagina).locator(".demo-info").innerText(), /Relógio simulado/);
   }, { busca: "?relogio=ontem" });
 });
 
@@ -706,11 +739,13 @@ for (const [largura, altura] of [[320, 640], [375, 812], [430, 932], [1280, 860]
       const medidas = await pagina.evaluate(() => ({ largura: document.documentElement.clientWidth, conteudo: document.documentElement.scrollWidth }));
       assert.ok(medidas.conteudo <= medidas.largura, "sem rolagem horizontal");
       const moldura = await pagina.locator("#moldura").boundingBox();
-      if (largura >= 720) assert.ok(moldura.width <= 480 && moldura.x > 0, "moldura centralizada até 480 px");
+      // v4: no desktop a moldura ocupa a altura toda e até 600 px de largura.
+      if (largura >= 720) assert.ok(moldura.width <= 600 && moldura.width >= 560 && moldura.x > 0 && moldura.height >= altura - 80, "moldura centralizada até 600 px, altura quase toda");
       else assert.equal(Math.round(moldura.width), largura);
       const pequenos = await pagina.evaluate(() => [...document.querySelectorAll("button")].filter((item) => {
         const caixa = item.getBoundingClientRect();
-        const minimo = item.classList.contains("faixa-demo-botao") ? 31.5 : 43.5;
+        // Faixa de identificação: 32 x 32 (6.2); aviso de sistema da demonstração: 24 px (alvo mínimo AA).
+        const minimo = item.classList.contains("barra-demo-botao") ? 31.5 : item.classList.contains("aviso-demo") ? 23.5 : 43.5;
         return caixa.width > 0 && caixa.height > 0 && (caixa.height < minimo || caixa.width < minimo);
       }).map((item) => item.getAttribute("aria-label") || item.textContent.trim()));
       assert.deepEqual(pequenos, [], "alvos de toque");
@@ -739,9 +774,11 @@ test("abre por subdiretório HTTP com caminhos relativos e mostra a versão loca
   await abrir(async (pagina) => {
     await digitar(pagina, "Oi");
     await verTexto(pagina, "Oi! Eu sou o Seu Zé");
-    const avatar = await pagina.locator(".avatar-cabecalho").evaluate((imagem) => imagem.naturalWidth);
-    assert.ok(avatar > 0, "avatar carregado");
-    assert.match(await pagina.locator("#demo-barra .demo-versao").innerText(), /Versão local/);
+    const avatar = await pagina.locator(".avatar-cabecalho").evaluate((imagem) => ({ largura: imagem.naturalWidth, src: imagem.getAttribute("src") }));
+    assert.ok(avatar.largura > 0, "avatar carregado");
+    assert.match(avatar.src, /seu-ze-192\.webp$/, "avatar do personagem, não o monograma");
+    await botaoNoPainel(pagina, "Reiniciar interface");
+    assert.match(await painel(pagina).locator(".demo-info").innerText(), /Versão local/);
   }, { http: true, largura: 1280, altura: 860 });
 });
 
@@ -808,7 +845,7 @@ test("contraste AA no tema claro, com opções e aviso de sistema", async () => 
         }
         return "rgb(255, 255, 255)";
       };
-      const alvos = document.querySelectorAll(".texto, .meta time, .contato-status, .contato-nome, .botao-resposta:not(:disabled), .separador span, #campo, .aviso-sistema, .template-rodape, .faixa-demo-texto");
+      const alvos = document.querySelectorAll(".texto, .meta time, .contato-status, .contato-nome, .botao-resposta:not(:disabled), .separador span, #campo, .aviso-sistema, .aviso-demo, .template-rodape, .barra-demo-quem");
       const lista = [];
       for (const alvo of alvos) {
         const a = luminancia(getComputedStyle(alvo).color);
@@ -840,4 +877,319 @@ test("Firefox e WebKit: abertura e caminho rápido, quando disponíveis", async 
       await verTexto(pagina, "Cadastro enviado ✓");
     }, { navegador, http: true, busca: QUARTA });
   }
+});
+
+// ---------- v4 (seção 14.4) ----------
+
+// Fluxo da seção 5.3 com o atalho ⇄: devolve o número de toques (sem contar digitar a mensagem inicial).
+async function jornadaCompleta(pagina, { texto, entrada, pinCliente: pinInformado }) {
+  let toques = 0;
+  // O PIN do cliente novo é atribuído no cadastro; a pessoa o vê no Flow e no painel.
+  const pinDoCliente = async () => pinInformado || pagina.evaluate(() => {
+    const sessao = window.SeuZe.app.sessao();
+    return sessao.contas[window.SeuZe.contasDemo.contaIdDe(sessao.aparelho.perfilCliente)].pinDemonstracao;
+  });
+  const toque = async (nome, local = pagina) => {
+    await local.getByRole("button", typeof nome === "string" ? { name: nome, exact: true } : { name: nome }).last().click();
+    toques += 1;
+    await esperarRespostas(pagina);
+  };
+  const pinDoPro = async () => pagina.evaluate(() => {
+    const sessao = window.SeuZe.app.sessao();
+    return window.SeuZe.contasDemo.PINS[window.SeuZe.contasDemo.profissionalIdDe(sessao.aparelho.perfilProfissional)];
+  });
+  // Com a sessão de 24 h (N2), a ação depois do serviço pode pedir o PIN: digitado como faria a pessoa.
+  const entrarSePedir = async (pin) => {
+    const entrar = botao(pagina, "Entrar");
+    if (!(await entrar.count())) return;
+    if (await entrar.last().isDisabled()) return;
+    await abrirFlow(pagina, "Entrar");
+    toques += 1;
+    await flow(pagina).getByLabel("PIN", { exact: true }).fill(pin);
+    toques += 1;
+    await rodapeFlow(pagina, "Entrar");
+    toques += 1;
+  };
+  await digitar(pagina, texto);
+  const pedir = pagina.getByRole("button", { name: /^Pedir (à|ao) / }).last();
+  const profissional = (await pedir.innerText()).replace(/^Pedir (à|ao) /, "").trim();
+  await pedir.click();
+  toques += 1;
+  await esperarRespostas(pagina);
+  if (entrada === "cadastro") {
+    await abrirFlow(pagina, "Fazer cadastro");
+    toques += 1;
+    await flow(pagina).getByLabel("Li e aceito os termos e a privacidade da demonstração").check();
+    toques += 1;
+    await rodapeFlow(pagina, "Criar conta e enviar pedido");
+    toques += 1;
+  } else if (entrada === "pin") {
+    await entrarSePedir(await pinDoCliente());
+  }
+  assert.equal(await pagina.evaluate(() => window.SeuZe.app.estadoDemo().atendimento.estado), "pending", "pedido enviado");
+  await toque(new RegExp(`^Abrir conversa d[ao] ${profissional}`), pagina.locator("#barra-demo"));
+  assert.equal(await pagina.evaluate(() => window.SeuZe.app.perspectiva()), "profissional");
+  await verTexto(pagina, /Novo pedido de /);
+  await toque("Aceitar");
+  await toque(/^Voltar para/, pagina.locator("#barra-demo"));
+  await verTexto(pagina, /Posso confirmar\?/);
+  await toque("Confirmar");
+  await verTexto(pagina, /✅/);
+  await pagina.locator("#barra-demo-abrir").click();
+  toques += 1;
+  await painel(pagina).getByRole("button", { name: "Avançar para depois do serviço" }).click();
+  toques += 1;
+  await esperarRespostas(pagina);
+  await fecharPainel(pagina);
+  await toque(new RegExp(`^Abrir conversa d[ao] ${profissional}`), pagina.locator("#barra-demo"));
+  await toque("Concluí");
+  await entrarSePedir(await pinDoPro());
+  await toque(/^Manter R\$/);
+  await verTexto(pagina, /Registrado\. Valor final/);
+  await toque(/^Voltar para/, pagina.locator("#barra-demo"));
+  await toque("Deu certo");
+  await escolherNaLista(pagina, "Avaliar", /^5 /);
+  toques += 3;
+  await entrarSePedir(await pinDoCliente());
+  const final = await pagina.evaluate(() => window.SeuZe.app.sessao().pedidos.filter((pedido) => pedido.estado === "completed").pop());
+  assert.equal(final.avaliacao, 5, "avaliação registrada");
+  return toques;
+}
+
+const JORNADAS = [
+  { nome: "Bruno novo com encanador", cenario: null, texto: REFERENCIA, entrada: "cadastro", pinCliente: null, area: "hidraulica" },
+  { nome: "Mariana com sessão e eletricista", cenario: "Demonstração principal", texto: "A tomada da sala parou de funcionar, só nesse ponto, amanhã à tarde, no Centro", entrada: null, pinCliente: "2580", area: "eletricidade" },
+  { nome: "Mariana com sessão encerrada e pequenos reparos", cenario: "Sessão encerrada e volta ao ponto", texto: "Quero instalar uma prateleira na sala, sexta à tarde, no Centro", entrada: "pin", pinCliente: "2580", area: "reparos" },
+];
+
+for (const jornada of JORNADAS) {
+  test(`5.3 com o atalho ⇄: ${jornada.nome}, até a avaliação`, async () => {
+    await abrir(async (pagina) => {
+      if (jornada.cenario) {
+        await cenario(pagina, jornada.cenario);
+        await pagina.locator("#campo").fill("");
+      }
+      const toques = await jornadaCompleta(pagina, jornada);
+      const area = await pagina.evaluate(() => window.SeuZe.app.sessao().pedidos.filter((item) => item.estado === "completed").pop().categoria);
+      assert.equal(area, jornada.area);
+      assert.ok(toques <= 30, `${toques} toques`);
+    }, { busca: QUARTA });
+  });
+}
+
+test("trocar de perspectiva pelo atalho não muda sessão, pedido nem o perfil do outro lado", async () => {
+  await abrir(async (pagina) => {
+    await cenario(pagina, "Profissional com pedido recebido");
+    const foto = () => pagina.evaluate(() => {
+      const s = window.SeuZe.app.sessao();
+      return {
+        contas: JSON.stringify(Object.values(s.contas).filter((conta) => conta.perfilDemo !== "joana").map((conta) => [conta.id, conta.sessao])),
+        pedidos: JSON.stringify(s.pedidos.map((p) => [p.id, p.estado, p.versao])),
+        cliente: s.aparelho.perfilCliente,
+      };
+    });
+    const antes = await foto();
+    await pagina.locator("#barra-demo-alternar").click();
+    await esperarRespostas(pagina);
+    assert.match(await pagina.locator("#barra-demo").innerText(), /Profissional · Joana/);
+    await verTexto(pagina, "Novo pedido de Mariana 🔧");
+    const visivel = await pagina.evaluate(() => {
+      const area = document.querySelector("#mensagens").getBoundingClientRect();
+      const template = [...document.querySelectorAll("#mensagens .balao-template")].pop().getBoundingClientRect();
+      return template.top < area.bottom && template.bottom > area.top;
+    });
+    assert.ok(visivel, "o pedido aparece ao entrar pelo atalho");
+    await pagina.locator("#barra-demo-alternar").click();
+    await esperarRespostas(pagina);
+    assert.match(await pagina.locator("#barra-demo").innerText(), /Cliente · Mariana/);
+    const depois = await foto();
+    // A conta da Joana nasce na primeira abertura (N3); as demais não mudam.
+    assert.equal(depois.contas, antes.contas);
+    assert.equal(depois.pedidos, antes.pedidos);
+    assert.equal(depois.cliente, antes.cliente);
+  }, { busca: QUARTA });
+});
+
+test("vários atendimentos: o painel lista e escolhe qual demonstrar", async () => {
+  await abrir(async (pagina) => {
+    await cenario(pagina, "Profissional com pedido recebido");
+    await pagina.locator("#campo").fill("");
+    await digitar(pagina, "Também preciso instalar uma prateleira na sala, sexta de manhã, no Centro");
+    await tocar(pagina, /^Pedir (à|ao) /);
+    await abrirPainel(pagina);
+    const seletor = painel(pagina).getByLabel("Escolher outro atendimento");
+    const opcoes = await seletor.locator("option").allInnerTexts();
+    assert.ok(opcoes.length >= 2, "dois atendimentos na lista");
+    assert.ok(opcoes.some((texto) => /Mariana → Joana · torneira/.test(texto)));
+    const joana = await seletor.locator("option", { hasText: "Joana" }).getAttribute("value");
+    await seletor.selectOption(joana);
+    await esperarRespostas(pagina);
+    assert.match(await painel(pagina).locator(".cartao-atendimento").innerText(), /Mariana Alves pediu para a Joana Prado/);
+    await painel(pagina).getByRole("button", { name: "Abrir conversa da Joana" }).click();
+    await esperarRespostas(pagina);
+    assert.match(await pagina.locator("#barra-demo").innerText(), /Profissional · Joana/);
+  }, { busca: QUARTA, largura: 1280, altura: 860 });
+});
+
+test("desktop: o painel abre ao lado da moldura, sem cobrir o WhatsApp, e fecha por Esc e por clique fora", async () => {
+  await abrir(async (pagina) => {
+    await digitar(pagina, REFERENCIA);
+    await abrirPainel(pagina);
+    const moldura = await pagina.locator("#moldura").boundingBox();
+    const caixa = await painel(pagina).boundingBox();
+    assert.ok(caixa.x >= moldura.x + moldura.width - 1, "painel à direita da moldura");
+    assert.ok(moldura.width >= 480, "a conversa continua larga");
+    await pagina.keyboard.press("Escape");
+    assert.equal(await painel(pagina).isVisible(), false, "Esc fecha");
+    await abrirPainel(pagina);
+    await pagina.locator("#mensagens").click({ position: { x: 20, y: 20 } });
+    assert.equal(await painel(pagina).isVisible(), false, "clique fora fecha");
+    assert.equal(await pagina.locator(".demo-barra").count(), 0, "a barra de três linhas da v3 não existe mais");
+    const alturaFaixa = (await pagina.locator("#barra-demo").boundingBox()).height;
+    assert.ok(alturaFaixa <= 40, "linha única acima da moldura");
+  }, { busca: QUARTA, largura: 1280, altura: 860 });
+});
+
+test("cadastro com digitação real: apagar, erro ao sair, corrigir, Enter avança e o Footer fica visível", async () => {
+  await abrir(async (pagina) => {
+    await digitar(pagina, REFERENCIA);
+    await tocar(pagina, "Pedir à Lia");
+    await abrirFlow(pagina, "Fazer cadastro");
+    const f = flow(pagina);
+    const nome = f.getByLabel("Nome", { exact: true });
+    assert.equal(await nome.getAttribute("autocapitalize"), "words");
+    assert.equal(await f.getByLabel("E-mail (opcional)").getAttribute("type"), "email");
+    await nome.click();
+    await nome.press("Control+A");
+    await nome.press("Backspace");
+    await pagina.keyboard.type("B");
+    await nome.press("Tab");
+    assert.equal(await f.locator("#flow-campo-nome-erro").innerText(), "Digite seu nome");
+    assert.equal(await nome.getAttribute("aria-invalid"), "true");
+    await nome.click();
+    await nome.press("End");
+    await pagina.keyboard.type("runa Teixeira");
+    assert.equal(await f.locator("#flow-campo-nome-erro").isHidden(), true, "editar limpa o erro");
+    await nome.press("Enter");
+    assert.equal(await pagina.evaluate(() => document.activeElement.id), "flow-campo-email", "Enter vai para o próximo campo");
+    await pagina.keyboard.type("bruna@exemplo");
+    await f.getByLabel("Li e aceito os termos e a privacidade da demonstração").check();
+    await f.getByRole("button", { name: "Criar conta e enviar pedido", exact: true }).click();
+    assert.equal(await pagina.evaluate(() => document.activeElement.id), "flow-campo-email", "foco no primeiro campo inválido");
+    assert.equal(await f.locator("#flow-campo-email-erro").innerText(), "E-mail inválido");
+    await f.getByLabel("E-mail (opcional)").fill("bruna.ficticia@exemplo.com");
+    await f.getByLabel("Ponto de referência").fill("portão verde, casa 2");
+    const rodape = await f.locator(".flow-botao-principal").boundingBox();
+    assert.ok(rodape.y + rodape.height <= 812, "Footer visível");
+    await rodapeFlow(pagina, "Criar conta e enviar pedido");
+    await verTexto(pagina, "Bruna Teixeira · Centro");
+    await verTexto(pagina, /Pronto, Bruna\./);
+    const guardado = await pagina.evaluate(() => localStorage.getItem("seuze.v4"));
+    for (const proibido of ["Bruna", "bruna.ficticia", "portão verde"]) assert.ok(!guardado.includes(proibido), `não guarda ${proibido}`);
+    await pagina.reload();
+    await pagina.waitForFunction(() => window.SeuZe && window.SeuZe.app);
+    await esperarRespostas(pagina);
+    await digitar(pagina, "meus dados");
+    await abrirFlow(pagina, "Abrir minha conta");
+    await flow(pagina).getByRole("button", { name: /Meus dados/ }).click();
+    assert.equal(await flow(pagina).getByLabel("Nome", { exact: true }).inputValue(), "Bruno Lima", "depois de recarregar, volta o nome do perfil");
+    assert.equal(await flow(pagina).getByLabel("E-mail (opcional)").inputValue(), "");
+    await verTextoEm(flow(pagina), /E-mail: não guardado nesta demonstração/);
+  }, { busca: QUARTA });
+});
+
+for (const sistema of ["light", "dark"]) {
+  test(`tema claro, escuro e automático com o sistema ${sistema === "light" ? "claro" : "escuro"}`, async () => {
+    await abrir(async (pagina) => {
+      await digitar(pagina, REFERENCIA);
+      const cores = async () => pagina.evaluate(() => ({
+        tema: document.documentElement.getAttribute("data-tema"),
+        conversa: getComputedStyle(document.querySelector(".area-mensagens")).backgroundColor,
+        cabecalho: getComputedStyle(document.querySelector(".cabecalho")).backgroundColor,
+        aviso: getComputedStyle(document.querySelector(".aviso-demo")).backgroundColor,
+        painel: getComputedStyle(document.querySelector("#demo-painel")).backgroundColor,
+      }));
+      const claro = { conversa: "rgb(239, 234, 226)", cabecalho: "rgb(255, 255, 255)", aviso: "rgb(255, 245, 196)", painel: "rgb(246, 247, 248)", flow: "rgb(255, 255, 255)", perfil: "rgb(240, 242, 245)" };
+      const escuro = { conversa: "rgb(11, 20, 26)", cabecalho: "rgb(32, 44, 51)", aviso: "rgb(24, 34, 41)", painel: "rgb(22, 29, 34)", flow: "rgb(17, 27, 33)", perfil: "rgb(11, 20, 26)" };
+      await tocar(pagina, "Pedir à Lia");
+      for (const [modo, rotulo, esperado] of [["claro", "Claro", claro], ["escuro", "Escuro", escuro], ["auto", "Automático", sistema === "dark" ? escuro : claro]]) {
+        await abrirPainel(pagina);
+        await painel(pagina).getByRole("button", { name: rotulo, exact: true }).click();
+        const valor = await cores();
+        assert.equal(valor.tema, modo === "auto" ? null : modo);
+        for (const chave of ["conversa", "cabecalho", "aviso", "painel"]) assert.equal(valor[chave], esperado[chave], `${modo}: ${chave}`);
+        await fecharPainel(pagina);
+        await abrirFlow(pagina, "Fazer cadastro");
+        assert.equal(await pagina.evaluate(() => getComputedStyle(document.querySelector("#flow")).backgroundColor), esperado.flow, `${modo}: Flow`);
+        await flow(pagina).getByRole("button", { name: "Fechar" }).click();
+        await pagina.waitForFunction(() => !document.querySelector("#flow").open);
+        await esperarRespostas(pagina);
+        await botao(pagina, "Dados de Seu Zé").click();
+        assert.equal(await pagina.evaluate(() => getComputedStyle(document.querySelector("#perfil")).backgroundColor), esperado.perfil, `${modo}: perfil`);
+        await pagina.locator("#perfil").getByRole("button", { name: "Voltar à conversa" }).click();
+        await botao(pagina, "Voltar para as conversas").click();
+        assert.equal(await pagina.evaluate(() => getComputedStyle(document.querySelector("#tela-lista")).backgroundColor), esperado.flow, `${modo}: lista de conversas`);
+        await pagina.getByRole("button", { name: /^Seu Zé\./ }).click();
+      }
+      await abrirPainel(pagina);
+      await painel(pagina).getByRole("button", { name: "Escuro", exact: true }).click();
+      await pagina.reload();
+      await pagina.waitForFunction(() => window.SeuZe && window.SeuZe.app);
+      assert.equal(await pagina.evaluate(() => document.documentElement.getAttribute("data-tema")), "escuro", "a escolha de tema volta depois de recarregar");
+    }, { esquema: sistema, busca: QUARTA });
+  });
+}
+
+test("Encerrar teste apaga tudo, inclusive o tema e o que foi digitado, e volta ao início", async () => {
+  await abrir(async (pagina) => {
+    await abrirPainel(pagina);
+    await painel(pagina).getByRole("button", { name: "Escuro", exact: true }).click();
+    await fecharPainel(pagina);
+    await cenario(pagina, "Profissional com pedido recebido");
+    await controleDemo(pagina, "Encerrar teste");
+    await Promise.all([pagina.waitForEvent("load"), pagina.locator("#confirmar").getByRole("button", { name: "Encerrar teste" }).click()]);
+    await pagina.waitForFunction(() => window.SeuZe && window.SeuZe.app);
+    const estado = await pagina.evaluate(() => ({
+      tema: document.documentElement.getAttribute("data-tema"),
+      perfil: window.SeuZe.app.sessao().aparelho.perfilCliente,
+      mensagens: document.querySelectorAll("#mensagens .linha").length,
+    }));
+    assert.deepEqual(estado, { tema: null, perfil: "bruno", mensagens: 0 });
+  }, { busca: QUARTA });
+});
+
+test("controles compactos acessíveis pelo teclado: Demo abre, foco entra no painel, Esc fecha e devolve o foco", async () => {
+  await abrir(async (pagina) => {
+    const demo = pagina.locator("#barra-demo-abrir");
+    assert.equal(await demo.getAttribute("aria-haspopup"), "dialog");
+    await demo.focus();
+    await pagina.keyboard.press("Enter");
+    await painel(pagina).waitFor();
+    assert.equal(await demo.getAttribute("aria-expanded"), "true");
+    assert.ok(await pagina.evaluate(() => document.querySelector("#demo-painel").contains(document.activeElement)), "foco dentro do painel");
+    assert.equal(await painel(pagina).getAttribute("aria-labelledby"), "demo-painel-titulo");
+    for (const rotulo of ["Cliente", "Profissional", "Claro", "Escuro", "Automático"]) {
+      assert.ok(["true", "false"].includes(await painel(pagina).getByRole("button", { name: rotulo, exact: true }).getAttribute("aria-pressed")), `${rotulo} com estado`);
+    }
+    assert.ok(await painel(pagina).getByLabel("Buscar por nome").isVisible());
+    await pagina.keyboard.press("Escape");
+    assert.equal(await painel(pagina).isVisible(), false);
+    assert.equal(await pagina.evaluate(() => document.activeElement.id), "barra-demo-abrir", "foco volta ao botão Demo");
+    assert.equal(await demo.getAttribute("aria-expanded"), "false");
+  }, { busca: QUARTA });
+});
+
+test("recarregar na perspectiva do profissional retoma o pedido dele", async () => {
+  await abrir(async (pagina) => {
+    await cenario(pagina, "Profissional com pedido recebido");
+    await pagina.locator("#barra-demo-alternar").click();
+    await esperarRespostas(pagina);
+    await pagina.reload();
+    await pagina.waitForFunction(() => window.SeuZe && window.SeuZe.app);
+    await esperarRespostas(pagina);
+    assert.match(await pagina.locator("#barra-demo").innerText(), /Profissional · Joana/);
+    await verTexto(pagina, /Mariana/);
+    await tocar(pagina, "Aceitar");
+    assert.equal(await estadoDoPedido(pagina, "h2"), "accepted");
+  }, { busca: QUARTA });
 });

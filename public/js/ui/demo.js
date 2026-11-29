@@ -1,9 +1,16 @@
 "use strict";
 
 /*
- * Controles de demonstração, fora da conversa (seções 6.10 e 8.1): barra no
- * desktop e, no celular, faixa própria acima do cabeçalho com o botão Demo,
- * que abre a folha de controles. Nada aqui se sobrepõe às mensagens.
+ * Controles de demonstração, fora da interface do WhatsApp (seção 6 da v4).
+ *
+ * - Faixa de identificação: "Cliente · Bruno" ou "Profissional · Joana", o
+ *   atalho ⇄ para a outra parte do atendimento atual e o botão "Demo ▾".
+ * - Painel: folha inferior no celular; folha lateral à direita da moldura no
+ *   desktop, sem cobrir o WhatsApp. Fecha por Fechar, Esc ou clique fora.
+ *
+ * Ordem do painel (6.4): Atendimento atual; Perspectiva e conta; Aparência;
+ * Cenários; Avançado (recolhido). Nada aqui aplica regra de negócio: cada
+ * botão chama uma ação do app, que vira uma entrada do diálogo.
  */
 (function (root) {
   const SeuZe = root.SeuZe;
@@ -12,153 +19,408 @@
 
   let acoes = null;
   let estado = {
-    perspectiva: "cliente", perfis: [], perfilCliente: "ana", perfilProfissional: "lia", simular: false, avancar: false,
-    sessaoAtiva: "sem_conta", bloqueada: false, podeAprovar: false, podeOcupar: false, relogio: null, versao: "local",
+    perspectiva: "cliente", perfis: [], perfilCliente: "bruno", perfilProfissional: "lia", perfilAtivo: "bruno", nomeAtivo: "Bruno Lima",
+    tema: "auto", atendimentos: [], atendimento: null, sessaoAtiva: "sem_conta", bloqueada: false, podeAprovar: false, podeOcupar: false,
+    relogio: null, versao: "local",
   };
+  const filtro = { busca: "", area: "" };
+  let assinaturaCorpo = "";
 
-  const SESSAO = { ativa: "sessão ativa", expirada: "sessão expirada", encerrada: "sessão encerrada", bloqueada: "acesso bloqueado", sem_conta: "sem conta" };
+  const SESSAO = { ativa: "sessão ativa", expirada: "sessão expirada", encerrada: "sessão encerrada", bloqueada: "acesso bloqueado", sem_conta: "sem conta", nova: "sessão ativa ao abrir" };
+  const AREAS = [["", "Todas as áreas"], ["hidraulica", "Hidráulica"], ["eletricidade", "Eletricidade"], ["reparos", "Pequenos reparos"]];
 
-  function botao(rotulo, acao, classe = "", valor = "") {
-    const item = el("button", `demo-botao ${classe}`.trim(), rotulo);
+  function painel() {
+    return document.getElementById("demo-painel");
+  }
+
+  function desktop() {
+    return root.matchMedia("(min-width: 720px)").matches;
+  }
+
+  const artigo = (genero) => (genero === "f" ? "a" : "o");
+  const daDo = (genero) => (genero === "f" ? "da" : "do");
+  const paraO = (genero) => (genero === "f" ? "para a" : "para o");
+
+  // Rótulo do atalho ⇄ na perspectiva atual.
+  function rotuloAlternar(atual) {
+    if (!atual) return null;
+    if (estado.perspectiva === "cliente") {
+      if (!atual.profissionalPerfil) return null;
+      return { curto: atual.profissionalPrimeiro, longo: `Abrir conversa ${daDo(atual.profissionalGenero)} ${atual.profissionalPrimeiro}` };
+    }
+    if (!atual.clientePerfil) return null;
+    return { curto: atual.clientePrimeiro, longo: `Voltar ${paraO(atual.clienteGenero)} ${atual.clientePrimeiro}` };
+  }
+
+  function botao(rotulo, acao, opcoes = {}) {
+    const item = el("button", `demo-botao ${opcoes.classe || ""}`.trim(), rotulo);
     item.type = "button";
-    item.dataset.demo = acao;
-    if (valor) item.dataset.valor = valor;
+    item.addEventListener("click", () => executar(acao, opcoes.valor, item));
+    if (opcoes.desabilitado) item.disabled = true;
+    if (opcoes.pressionado !== undefined) item.setAttribute("aria-pressed", String(opcoes.pressionado));
     return item;
   }
 
-  function grupo(titulo, itens, classe = "") {
-    const caixa = el("div", `demo-grupo ${classe}`.trim());
-    caixa.setAttribute("role", "group");
+  function grupo(titulo, classe = "") {
+    const caixa = el("section", `painel-grupo ${classe}`.trim());
     caixa.setAttribute("aria-label", titulo);
-    caixa.appendChild(el("span", "demo-grupo-titulo", titulo));
-    const linha = el("div", "demo-grupo-itens");
-    for (const item of itens) linha.appendChild(item);
-    caixa.appendChild(linha);
+    caixa.appendChild(el("h3", "painel-grupo-titulo", titulo));
+    return caixa;
+  }
+
+  // No celular, toda ação (menos o tema) fecha a folha, para a pessoa ver o resultado na conversa.
+  const MANTEM_ABERTO = new Set(["tema"]);
+
+  function executar(acao, valor, origem) {
+    if (!acoes || !acoes[acao]) return;
+    if (!desktop() && !MANTEM_ABERTO.has(acao) && painel().open) {
+      fechar();
+    }
+    acoes[acao](valor, origem);
+  }
+
+  // ---------- Grupos ----------
+
+  function grupoAtendimento() {
+    const caixa = grupo("Atendimento atual");
+    const atual = estado.atendimento;
+    if (!atual) {
+      caixa.appendChild(el("p", "painel-nota", estado.perspectiva === "cliente"
+        ? "Nenhum atendimento deste cliente ainda. Envie um pedido na conversa e ele aparece aqui."
+        : "Nenhum pedido para este profissional ainda. Envie um pedido como cliente e ele aparece aqui."));
+    } else {
+      const cartao = el("div", "cartao-atendimento");
+      cartao.appendChild(el("p", "cartao-atendimento-titulo", `${atual.clienteNome} pediu ${paraO(atual.profissionalGenero)} ${atual.profissionalNome}`));
+      cartao.appendChild(el("p", "cartao-atendimento-detalhe", `${atual.servico}${atual.quando ? `, ${atual.quando}` : ""} · ${atual.situacao}`));
+      const botoes = el("div", "painel-botoes");
+      const alternar = rotuloAlternar(atual);
+      if (alternar) botoes.appendChild(botao(alternar.longo, "alternar", { classe: "principal" }));
+      if (estado.perspectiva === "cliente") {
+        const simular = botao(`Simular resposta ${daDo(atual.profissionalGenero)} ${atual.profissionalPrimeiro}`, "simular", { valor: atual.id, desabilitado: !atual.podeSimular });
+        botoes.appendChild(simular);
+      }
+      botoes.appendChild(botao("Avançar para depois do serviço", "avancar", { valor: atual.id, desabilitado: !atual.podeAvancar }));
+      cartao.appendChild(botoes);
+      if (estado.perspectiva === "cliente" && !atual.podeSimular) {
+        cartao.appendChild(el("span", "demo-explica", atual.estado === "reserved" ? "Simular a conclusão fica disponível depois do horário do serviço." : "Simular fica disponível enquanto o pedido espera a resposta do profissional."));
+      }
+      if (!atual.podeAvancar) cartao.appendChild(el("span", "demo-explica", "Avançar fica disponível depois da confirmação do cliente."));
+      caixa.appendChild(cartao);
+    }
+    if (estado.atendimentos.length > 1 || (estado.atendimentos.length && !atual)) {
+      const campo = el("label", "demo-campo");
+      campo.appendChild(el("span", null, "Escolher outro atendimento"));
+      const seletor = el("select");
+      for (const item of estado.atendimentos) {
+        const opcao = el("option", null, `${item.clientePrimeiro} → ${item.profissionalPrimeiro} · ${item.servico} · ${item.situacao}`);
+        opcao.value = item.id;
+        opcao.selected = Boolean(atual && atual.id === item.id);
+        seletor.appendChild(opcao);
+      }
+      if (!atual) {
+        const vazio = el("option", null, "Escolha");
+        vazio.value = "";
+        vazio.selected = true;
+        seletor.insertBefore(vazio, seletor.firstChild);
+      }
+      seletor.addEventListener("change", () => {
+        if (seletor.value) executar("atendimento", seletor.value, seletor);
+      });
+      campo.appendChild(seletor);
+      caixa.appendChild(campo);
+    }
     return caixa;
   }
 
   function botaoPerfil(perfil) {
-    const item = el("button", "demo-botao demo-perfil");
+    const ativo = perfil.id === (perfil.tipo === "cliente" ? estado.perfilCliente : estado.perfilProfissional) && estado.perspectiva === perfil.tipo;
+    const item = el("button", "demo-perfil");
     item.type = "button";
-    item.dataset.demo = "perfil";
-    item.dataset.valor = perfil.id;
-    item.appendChild(el("span", "demo-perfil-nome", perfil.nome));
-    const detalhe = [perfil.descricao];
-    if (perfil.pin) detalhe.push(`PIN ${perfil.pin}`);
-    item.appendChild(el("span", "demo-perfil-detalhe", detalhe.join(" · ")));
+    item.setAttribute("aria-pressed", String(ativo));
+    const textos = el("span", "demo-perfil-textos");
+    textos.appendChild(el("span", "demo-perfil-nome", perfil.nomeAtual || perfil.nome));
+    textos.appendChild(el("span", "demo-perfil-detalhe", `${perfil.descricao} · ${SESSAO[perfil.sessao] || ""}`));
+    item.appendChild(textos);
+    if (perfil.pin) item.appendChild(el("span", "demo-perfil-pin", `PIN ${perfil.pin}`));
+    item.setAttribute("aria-label", `${perfil.nomeAtual || perfil.nome}, ${perfil.descricao}, ${SESSAO[perfil.sessao] || ""}${perfil.pin ? `, PIN ${perfil.pin.split("").join(" ")}` : ""}`);
+    item.addEventListener("click", () => executar("perfil", perfil.id, item));
+    const linha = el("li");
+    linha.appendChild(item);
+    return linha;
+  }
+
+  function listaProfissionais() {
+    const lista = el("ul", "lista-perfis rolavel");
+    lista.id = "demo-lista-profissionais";
+    const termo = filtro.busca.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
+    const visiveis = estado.perfis.filter((perfil) => perfil.tipo === "profissional"
+      && (!filtro.area || perfil.categoria === filtro.area || !perfil.categoria)
+      && (!termo || (perfil.nomeAtual || perfil.nome).normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().includes(termo)));
+    for (const perfil of visiveis) lista.appendChild(botaoPerfil(perfil));
+    if (!visiveis.length) lista.appendChild(el("li", "painel-nota", "Nenhum profissional com esse filtro."));
+    return lista;
+  }
+
+  function grupoPerfis() {
+    const caixa = grupo("Perspectiva e conta");
+    const segmentos = el("div", "demo-segmentos");
+    segmentos.setAttribute("role", "group");
+    segmentos.setAttribute("aria-label", "Perspectiva");
+    segmentos.appendChild(botao("Cliente", "cliente", { pressionado: estado.perspectiva === "cliente" }));
+    segmentos.appendChild(botao("Profissional", "profissional", { pressionado: estado.perspectiva === "profissional" }));
+    caixa.appendChild(segmentos);
+    caixa.appendChild(el("h4", "painel-subtitulo", "Quem está usando: clientes"));
+    const clientes = el("ul", "lista-perfis");
+    for (const perfil of estado.perfis.filter((item) => item.tipo === "cliente")) clientes.appendChild(botaoPerfil(perfil));
+    caixa.appendChild(clientes);
+    caixa.appendChild(el("h4", "painel-subtitulo", "Quem está usando: profissionais"));
+    const filtros = el("div", "demo-filtros");
+    const busca = el("label", "demo-campo");
+    busca.appendChild(el("span", null, "Buscar por nome"));
+    const entrada = el("input");
+    entrada.type = "search";
+    entrada.id = "demo-busca-profissional";
+    entrada.autocomplete = "off";
+    entrada.value = filtro.busca;
+    entrada.setAttribute("aria-controls", "demo-lista-profissionais");
+    busca.appendChild(entrada);
+    filtros.appendChild(busca);
+    const area = el("label", "demo-campo");
+    area.appendChild(el("span", null, "Área"));
+    const seletor = el("select");
+    seletor.id = "demo-area-profissional";
+    seletor.setAttribute("aria-controls", "demo-lista-profissionais");
+    for (const [valor, rotulo] of AREAS) {
+      const opcao = el("option", null, rotulo);
+      opcao.value = valor;
+      opcao.selected = filtro.area === valor;
+      seletor.appendChild(opcao);
+    }
+    area.appendChild(seletor);
+    filtros.appendChild(area);
+    caixa.appendChild(filtros);
+    let lista = listaProfissionais();
+    caixa.appendChild(lista);
+    const refazer = () => {
+      const nova = listaProfissionais();
+      lista.replaceWith(nova);
+      lista = nova;
+    };
+    entrada.addEventListener("input", () => {
+      filtro.busca = entrada.value;
+      refazer();
+    });
+    seletor.addEventListener("change", () => {
+      filtro.area = seletor.value;
+      refazer();
+    });
+    return caixa;
+  }
+
+  function grupoAparencia() {
+    const caixa = grupo("Aparência");
+    const segmentos = el("div", "demo-segmentos tres");
+    segmentos.setAttribute("role", "group");
+    segmentos.setAttribute("aria-label", "Tema");
+    for (const [valor, rotulo] of [["claro", "Claro"], ["escuro", "Escuro"], ["auto", "Automático"]]) {
+      segmentos.appendChild(botao(rotulo, "tema", { valor, pressionado: estado.tema === valor }));
+    }
+    caixa.appendChild(segmentos);
+    return caixa;
+  }
+
+  function botaoCenario(cenario) {
+    const item = el("button", "demo-cenario");
+    item.type = "button";
+    item.appendChild(el("span", "demo-cenario-titulo", cenario.titulo));
+    item.appendChild(el("span", "demo-cenario-descricao", cenario.descricao));
+    item.addEventListener("click", () => executar("cenario", cenario.id, item));
     return item;
   }
 
-  function montar(destino, compacto) {
-    const caixa = el("div", `demo-controles${compacto ? " demo-compacto" : ""}`);
-    caixa.appendChild(grupo("Perspectiva", [botao("Cliente", "cliente", "demo-alternar"), botao("Profissional", "profissional", "demo-alternar")], "demo-perspectiva"));
-    caixa.appendChild(grupo("Quem está usando", estado.perfis.map(botaoPerfil), "demo-perfis"));
-    caixa.appendChild(grupo("Sessão", [
-      botao("Expirar sessão agora", "expirar"), botao("Avançar 24 h", "avancar24"), botao("Desbloquear PIN", "desbloquear"),
-    ]));
-    caixa.appendChild(grupo("Cenários", [botao("Cenários", "cenarios"), botao("Ocupar o horário escolhido (simulado)", "ocupar")]));
-    caixa.appendChild(grupo("Profissionais", [botao("Aprovar cadastro (simulado)", "aprovar"), botao("Simular resposta do profissional", "simular")]));
-    caixa.appendChild(grupo("Relógio", [botao("Avançar para depois do serviço", "avancar")]));
-    caixa.appendChild(grupo("Dados", [botao("Reiniciar interface", "reiniciar"), botao("Restaurar demonstração", "restaurar")]));
-    const info = el("div", "demo-info");
-    const relogio = el("span", "demo-relogio");
-    relogio.dataset.demoRelogio = "";
-    relogio.hidden = true;
-    info.appendChild(relogio);
-    const sessao = el("span", "demo-sessao");
-    sessao.dataset.demoSessao = "";
-    info.appendChild(sessao);
-    const versao = el("span", "demo-versao");
-    versao.dataset.demoVersao = "";
-    info.appendChild(versao);
-    info.appendChild(el("span", "demo-aviso", "Protótipo acadêmico · dados fictícios · entendimento simulado por regras"));
-    caixa.appendChild(info);
-    destino.replaceChildren(caixa);
-    caixa.addEventListener("click", (evento) => {
-      const alvo = evento.target.closest("[data-demo]");
-      if (!alvo || alvo.disabled) return;
-      const folha = document.getElementById("demo-folha");
-      const executar = () => acoes[alvo.dataset.demo](alvo, alvo.dataset.valor);
-      if (folha.open && folha.contains(alvo)) {
-        folha._aoFechar = executar;
-        folha._origem = null;
-        folha.close();
-      } else {
-        executar();
-      }
-    });
-    pintar(caixa);
+  function grupoCenarios() {
+    const caixa = grupo("Cenários");
+    caixa.appendChild(el("p", "painel-nota", "Abrir um cenário substitui os dados desta demonstração."));
+    const lista = el("div", "lista-cenarios");
+    for (const cenario of SeuZe.cenarios.principais) lista.appendChild(botaoCenario(cenario));
+    caixa.appendChild(lista);
+    return caixa;
   }
 
-  function pintar(raiz) {
-    if (!raiz) return;
-    for (const item of raiz.querySelectorAll(".demo-alternar")) item.setAttribute("aria-pressed", String(item.dataset.demo === estado.perspectiva));
-    for (const item of raiz.querySelectorAll(".demo-perfil")) {
-      const ativo = item.dataset.valor === (estado.perspectiva === "profissional" ? estado.perfilProfissional : estado.perfilCliente);
-      item.setAttribute("aria-pressed", String(ativo));
+  function grupoAvancado() {
+    const caixa = el("details", "painel-grupo painel-avancado");
+    caixa.id = "demo-avancado";
+    if (painel()._avancadoAberto) caixa.open = true;
+    caixa.addEventListener("toggle", () => { painel()._avancadoAberto = caixa.open; });
+    caixa.appendChild(el("summary", null, "Mostrar opções de teste"));
+    // No grupo Avançado, o que não vale no estado atual fica oculto (6.4).
+    const sessao = [];
+    if (estado.sessaoAtiva === "ativa") sessao.push(botao("Expirar sessão agora", "expirar"));
+    sessao.push(botao("Avançar 24 h", "avancar24"));
+    if (estado.bloqueada) sessao.push(botao("Desbloquear PIN", "desbloquear"));
+    caixa.appendChild(el("h4", "painel-subtitulo", "Sessão"));
+    const linhaSessao = el("div", "painel-botoes");
+    sessao.forEach((item) => linhaSessao.appendChild(item));
+    caixa.appendChild(linhaSessao);
+    const profissionais = [];
+    if (estado.podeAprovar) profissionais.push(botao("Aprovar cadastro (simulado)", "aprovar"));
+    if (estado.podeOcupar) profissionais.push(botao("Ocupar o horário escolhido (simulado)", "ocupar"));
+    if (profissionais.length) {
+      caixa.appendChild(el("h4", "painel-subtitulo", "Profissionais"));
+      const linha = el("div", "painel-botoes");
+      profissionais.forEach((item) => linha.appendChild(item));
+      caixa.appendChild(linha);
     }
-    const desabilitar = { simular: !estado.simular, avancar: !estado.avancar, aprovar: !estado.podeAprovar, ocupar: !estado.podeOcupar,
-      expirar: estado.sessaoAtiva !== "ativa", desbloquear: !estado.bloqueada };
-    for (const [acao, valor] of Object.entries(desabilitar)) {
-      for (const item of raiz.querySelectorAll(`[data-demo="${acao}"]`)) item.disabled = valor;
+    caixa.appendChild(el("h4", "painel-subtitulo", "Mais cenários"));
+    const mais = el("div", "lista-cenarios");
+    for (const cenario of SeuZe.cenarios.mais) mais.appendChild(botaoCenario(cenario));
+    caixa.appendChild(mais);
+    caixa.appendChild(el("h4", "painel-subtitulo", "Dados"));
+    const dados = el("div", "painel-botoes");
+    dados.appendChild(botao("Reiniciar interface", "reiniciar"));
+    dados.appendChild(botao("Encerrar teste", "encerrar_teste"));
+    dados.appendChild(botao("Restaurar demonstração", "restaurar"));
+    caixa.appendChild(dados);
+    caixa.appendChild(el("p", "painel-nota", "Encerrar teste apaga tudo, inclusive o tema, e volta ao início: use entre participantes."));
+    caixa.appendChild(el("h4", "painel-subtitulo", "Informações"));
+    const info = el("div", "demo-info");
+    if (estado.relogio) info.appendChild(el("span", null, `Relógio simulado: ${estado.relogio}`));
+    info.appendChild(el("span", null, `Versão ${estado.versao}`));
+    info.appendChild(el("span", null, `Perfil ativo: ${estado.nomeAtivo} · ${SESSAO[estado.sessaoAtiva] || ""}`));
+    info.appendChild(el("span", "demo-aviso-fixo", "Protótipo acadêmico · dados fictícios · entendimento simulado por regras"));
+    caixa.appendChild(info);
+    return caixa;
+  }
+
+  // ---------- Painel ----------
+
+  function corpo() {
+    const caixa = el("div", "painel-corpo");
+    caixa.appendChild(grupoAtendimento());
+    caixa.appendChild(grupoPerfis());
+    caixa.appendChild(grupoAparencia());
+    caixa.appendChild(grupoCenarios());
+    caixa.appendChild(grupoAvancado());
+    return caixa;
+  }
+
+  function montar() {
+    const dialogo = painel();
+    const cabecalho = el("header", "painel-cabecalho");
+    const titulo = el("h2", "painel-titulo", "Demonstração");
+    titulo.id = "demo-painel-titulo";
+    cabecalho.appendChild(titulo);
+    const fecharBotao = el("button", "icone-botao");
+    fecharBotao.type = "button";
+    fecharBotao.setAttribute("aria-label", "Fechar controles de demonstração");
+    ui.icone(fecharBotao, "fechar");
+    fecharBotao.addEventListener("click", () => fechar(true));
+    cabecalho.appendChild(fecharBotao);
+    dialogo.replaceChildren(cabecalho, corpo());
+    assinaturaCorpo = assinatura();
+  }
+
+  // Só refaz o corpo quando algo que ele mostra mudou, para não roubar o foco nem a rolagem.
+  function assinatura() {
+    return JSON.stringify([estado.perspectiva, estado.perfilCliente, estado.perfilProfissional, estado.tema, estado.atendimento,
+      estado.atendimentos.map((item) => [item.id, item.situacao]), estado.perfis.map((perfil) => [perfil.id, perfil.sessao, perfil.descricao, perfil.pin, perfil.nomeAtual]),
+      estado.sessaoAtiva, estado.bloqueada, estado.podeAprovar, estado.podeOcupar, estado.relogio, estado.versao]);
+  }
+
+  function refazerCorpo() {
+    const dialogo = painel();
+    const antigo = dialogo.querySelector(".painel-corpo");
+    if (!antigo) return;
+    const rolagem = antigo.scrollTop;
+    const focadoId = document.activeElement && dialogo.contains(document.activeElement) ? document.activeElement.id : null;
+    const novo = corpo();
+    antigo.replaceWith(novo);
+    novo.scrollTop = rolagem;
+    if (focadoId) {
+      const alvo = document.getElementById(focadoId);
+      if (alvo) alvo.focus({ preventScroll: true });
     }
-    for (const item of raiz.querySelectorAll("[data-demo-relogio]")) {
-      item.hidden = !estado.relogio;
-      item.textContent = estado.relogio ? `Relógio simulado: ${estado.relogio}` : "";
+    assinaturaCorpo = assinatura();
+  }
+
+  function abrir(origem) {
+    const dialogo = painel();
+    montar();
+    dialogo._origem = origem || document.getElementById("barra-demo-abrir");
+    if (desktop()) dialogo.show();
+    else dialogo.showModal();
+    document.getElementById("barra-demo-abrir").setAttribute("aria-expanded", "true");
+    const titulo = dialogo.querySelector(".icone-botao");
+    if (titulo) titulo.focus({ preventScroll: true });
+  }
+
+  function fechar(devolverFoco = false) {
+    const dialogo = painel();
+    if (!dialogo.open) return;
+    dialogo.close();
+    document.getElementById("barra-demo-abrir").setAttribute("aria-expanded", "false");
+    if (devolverFoco && dialogo._origem && document.contains(dialogo._origem)) dialogo._origem.focus();
+  }
+
+  function alternarPainel(origem) {
+    if (painel().open) fechar(true);
+    else abrir(origem);
+  }
+
+  // ---------- Faixa de identificação ----------
+
+  function pintarBarra() {
+    const quem = document.getElementById("barra-demo-quem");
+    const papel = estado.perspectiva === "profissional" ? "Profissional" : "Cliente";
+    const nome = estado.nomeAtivo || "";
+    quem.replaceChildren(
+      el("span", "papel", `${papel} · `),
+      el("span", "nome-curto", nome.split(" ")[0]),
+      el("span", "nome-completo", nome),
+    );
+    quem.parentElement.setAttribute("aria-label", `${papel}: ${nome}`);
+    const alternar = document.getElementById("barra-demo-alternar");
+    const rotulo = rotuloAlternar(estado.atendimento);
+    alternar.hidden = !rotulo;
+    if (rotulo) {
+      alternar.setAttribute("aria-label", rotulo.longo);
+      alternar.title = rotulo.longo;
+      document.getElementById("barra-demo-alternar-rotulo").textContent = rotulo.curto;
     }
-    for (const item of raiz.querySelectorAll("[data-demo-sessao]")) item.textContent = `Perfil ativo: ${SESSAO[estado.sessaoAtiva] || ""}`;
-    for (const item of raiz.querySelectorAll("[data-demo-versao]")) item.textContent = `Versão ${estado.versao}`;
   }
 
   function atualizar(novo) {
-    const perfisAntes = JSON.stringify(estado.perfis);
     estado = { ...estado, ...novo };
-    const barra = document.getElementById("demo-barra");
-    if (perfisAntes !== JSON.stringify(estado.perfis) && acoes) {
-      montar(barra, false);
-      const folha = document.getElementById("demo-folha");
-      if (folha.open) {
-        const corpo = folha.querySelector(".folha-corpo");
-        if (corpo) montar(corpo, true);
-      }
-    }
-    pintar(barra);
-    pintar(document.getElementById("demo-folha"));
-  }
-
-  function abrirFolha(origem) {
-    const dialogo = document.getElementById("demo-folha");
-    const { caixa, corpo } = ui.folhas.estruturaFolha(dialogo, "Controles de demonstração");
-    montar(corpo, true);
-    ui.folhas.abrir(dialogo, caixa, origem);
-    pintar(dialogo);
-  }
-
-  function abrirCenarios(origem) {
-    const dialogo = document.getElementById("folha");
-    const { caixa, corpo } = ui.folhas.estruturaFolha(dialogo, "Cenários de demonstração");
-    corpo.appendChild(el("p", "linha-descricao demo-nota", "Abrir um cenário substitui os dados desta demonstração."));
-    for (const cenario of SeuZe.cenarios.lista) {
-      const item = el("button", "linha-opcao linha-cenario");
-      item.type = "button";
-      const textos = el("span", "linha-textos");
-      textos.appendChild(el("span", "linha-titulo", cenario.titulo));
-      textos.appendChild(el("span", "linha-descricao", cenario.descricao));
-      item.appendChild(textos);
-      item.addEventListener("click", () => {
-        dialogo._aoFechar = () => acoes.carregarCenario(cenario.id);
-        dialogo._origem = null;
-        dialogo.close();
-      });
-      corpo.appendChild(item);
-    }
-    ui.folhas.abrir(dialogo, caixa, origem);
+    pintarBarra();
+    if (painel().open && assinatura() !== assinaturaCorpo) refazerCorpo();
   }
 
   function iniciar(funcoes) {
     acoes = funcoes;
-    montar(document.getElementById("demo-barra"), false);
+    const dialogo = painel();
+    ui.icone(document.querySelector(".barra-demo-icone"), "contato");
+    // Esc fecha nos dois modos; no desktop (não modal), também o clique fora do painel e da faixa.
+    dialogo.addEventListener("cancel", (evento) => {
+      evento.preventDefault();
+      fechar(true);
+    });
+    document.addEventListener("keydown", (evento) => {
+      if ((evento.key === "Escape" || evento.key === "Esc") && dialogo.open && !document.querySelector("dialog[open]:not(#demo-painel)")) {
+        evento.preventDefault();
+        fechar(true);
+      }
+    });
+    document.addEventListener("click", (evento) => {
+      if (!dialogo.open || !desktop()) return;
+      if (dialogo.contains(evento.target) || evento.target.closest("#barra-demo") || evento.target.closest("dialog")) return;
+      fechar(false);
+    });
+    dialogo.addEventListener("click", (evento) => {
+      // Celular: toque no fundo escurecido fecha a folha.
+      if (evento.target === dialogo && !desktop()) fechar(true);
+    });
+    pintarBarra();
   }
 
-  ui.demo = { iniciar, atualizar, abrirFolha, abrirCenarios };
+  ui.demo = { iniciar, atualizar, abrir, fechar, alternarPainel, aberto: () => painel().open };
 })(globalThis);

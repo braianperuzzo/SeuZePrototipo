@@ -218,6 +218,13 @@
         Object.freeze({ id: "pingando", titulo: "Só pingando" }),
       ]),
     }),
+    umidade: Object.freeze({
+      pergunta: "A mancha está molhada ou só manchada?",
+      respostas: Object.freeze([
+        Object.freeze({ id: "mancha_molhada", titulo: "Está molhada" }),
+        Object.freeze({ id: "mancha_seca", titulo: "Só manchada" }),
+      ]),
+    }),
     alcance: Object.freeze({
       pergunta: "É só nesse ponto ou na casa toda?",
       respostas: Object.freeze([
@@ -229,7 +236,7 @@
 
   // Perguntas de escolha quando a descrição pode ser mais de um problema.
   const escolhas = Object.freeze({
-    "chuveiro_eletrico|chuveiro_vazando": Object.freeze({ pergunta: "A água sai fria ou o chuveiro está vazando?", rotulos: Object.freeze({ chuveiro_eletrico: "Sai fria", chuveiro_vazando: "Está vazando" }) }),
+    "chuveiro_eletrico|chuveiro_vazando": Object.freeze({ pergunta: "A água sai fria ou o chuveiro está vazando?", pista: "No chuveiro, a água sai fria ou está vazando?", rotulos: Object.freeze({ chuveiro_eletrico: "Sai fria", chuveiro_vazando: "Está vazando" }) }),
     "chuveiro_vazando|registro": Object.freeze({ pergunta: "A água vem pelo chuveiro ou o registro não fecha direito?", rotulos: Object.freeze({ chuveiro_vazando: "Pelo chuveiro", registro: "Registro não fecha" }) }),
     "entupimento|torneira|vazamento": Object.freeze({ pergunta: "É a torneira pingando, a pia entupida ou o cano embaixo dela?", rotulos: Object.freeze({ torneira: "Torneira", entupimento: "Pia entupida", vazamento: "Cano embaixo" }) }),
     "interruptor|luminaria": Object.freeze({ pergunta: "É a lâmpada ou luminária, ou o interruptor que não funciona?", rotulos: Object.freeze({ luminaria: "Lâmpada", interruptor: "Interruptor" }) }),
@@ -264,7 +271,9 @@
   const urgenciaExplicita = /\b(urgente|urgencia|emergencial|o quanto antes|quanto antes|assim que (puder|possivel|der)|o mais rapido possivel|mais rapido possivel|o mais rapido|o mais cedo possivel|nao pode esperar|nao da pra esperar|nao da para esperar|primeiro horario|agora mesmo|pra ja|para ja|e pra agora|e para agora|preciso (de alguem |de um\w* |de uma )?agora|precisa ser agora|tem que ser agora)\b/;
 
   const naoAtendidos = Object.freeze([
-    { termo: /\b(pintor|pintora|pintura|pintar)\b/, nome: "pintura" },
+    { termo: /\b(fogao a gas|fogoes a gas|aquecedor a gas|aquecedores a gas|gas encanado|ponto de gas|tubulacao de gas|cano de gas|mangueira de gas|registro de gas|botijao|instala\w* (o |um |uma |do |a )?(gas|fogao|aquecedor de agua|aquecedor)|liga\w* (o |do )?(fogao|gas))\b/, nome: "instalação de gás",
+      frase: "Instalação de gás não é atendida nesta demonstração, por segurança. Esse serviço precisa de uma empresa credenciada pela distribuidora de gás." },
+    { termo: /\b(pintor|pintora|pintura|pintar|pinta|pintando|pintado|pintada)\b/, nome: "pintura" },
     { termo: /\b(diarista|faxina|faxineira|limpeza)\b/, nome: "limpeza" },
     { termo: /\b(jardineiro|jardineira|jardim|jardinagem|grama|poda)\b/, nome: "jardinagem" },
     { termo: /\b(ar condicionado|ar condicionados|climatizacao|split)\b/, nome: "ar-condicionado" },
@@ -273,6 +282,12 @@
     { termo: /\b(mudanca de casa|mudanca residencial|fazer (uma |a |minha )?mudanca|preciso de (uma )?mudanca|frete|carreto)\b/, nome: "mudança" },
     { termo: /\b(pedreiro|alvenaria|reforma|telhado|telhadista|vidraceiro|serralheiro)\b/, nome: "obra" },
   ]);
+
+  // Palavras de serviços não atendidos que a correção de digitação nunca troca (C5: "pintar" não vira "pingar").
+  const palavrasNaoAtendidas = Object.freeze(("pintor pintora pintura pintar pinta pintando pintado pintada pintei pintou portao muro "
+    + "diarista faxina faxineira limpeza limpar jardineiro jardineira jardim jardinagem grama poda podar gesso marcenaria "
+    + "dedetizar dedetizacao cupim cupins praga pragas geladeira freezer maquina lavadora secadora microondas fogao forno "
+    + "mudanca frete carreto pedreiro alvenaria reforma telhado vidraceiro serralheiro botijao aquecedor").split(" "));
 
   // Gatilhos de emergência, avaliados antes de qualquer interpretação (regras da v2).
   const emergencias = Object.freeze([
@@ -297,12 +312,39 @@
     }),
   ]);
 
+  // Bairros fictícios de cada região (10.4), para a pessoa poder responder com o bairro.
   const regioes = Object.freeze({
-    centro: Object.freeze({ id: "centro", nome: "Centro", artigo: "o", em: "no Centro", sinonimos: ["centro", "centrinho", "regiao central"] }),
-    norte: Object.freeze({ id: "norte", nome: "Zona Norte", artigo: "a", em: "na Zona Norte", sinonimos: ["zona norte", "norte", "zn"] }),
-    sul: Object.freeze({ id: "sul", nome: "Zona Sul", artigo: "a", em: "na Zona Sul", sinonimos: ["zona sul", "sul", "zs"] }),
-    leste: Object.freeze({ id: "leste", nome: "Zona Leste", artigo: "a", em: "na Zona Leste", sinonimos: ["zona leste", "leste", "zl"] }),
+    centro: Object.freeze({ id: "centro", nome: "Centro", artigo: "o", em: "no Centro", sinonimos: ["centro", "centrinho", "regiao central"],
+      bairros: Object.freeze(["Praça Nova", "Vila Aurora", "Largo do Relógio"]) }),
+    norte: Object.freeze({ id: "norte", nome: "Zona Norte", artigo: "a", em: "na Zona Norte", sinonimos: ["zona norte", "norte", "zn"],
+      bairros: Object.freeze(["Jardim das Acácias", "Alto dos Ipês", "Vila Serena"]) }),
+    sul: Object.freeze({ id: "sul", nome: "Zona Sul", artigo: "a", em: "na Zona Sul", sinonimos: ["zona sul", "sul", "zs"],
+      bairros: Object.freeze(["Jardim do Lago", "Vila Marina", "Recanto das Palmeiras"]) }),
+    leste: Object.freeze({ id: "leste", nome: "Zona Leste", artigo: "a", em: "na Zona Leste", sinonimos: ["zona leste", "leste", "zl"],
+      bairros: Object.freeze(["Parque Nascente", "Vila Girassol", "Morada do Sol"]) }),
   });
+
+  /*
+   * Cidades e estados reais (normalizados). Citar um deles não escolhe região:
+   * a demonstração só tem as quatro regiões fictícias acima (C4).
+   */
+  const cidades = Object.freeze(("porto alegre|caxias do sul|rio grande do sul|santa catarina|florianopolis|curitiba|parana|sao paulo|"
+    + "rio de janeiro|belo horizonte|minas gerais|brasilia|distrito federal|salvador|bahia|recife|pernambuco|fortaleza|ceara|manaus|"
+    + "amazonas|belem|goiania|goias|campinas|santos|niteroi|vitoria|espirito santo|joinville|blumenau|londrina|maringa|pelotas|"
+    + "santa maria|canoas|novo hamburgo|gramado|sao leopoldo|guarulhos|osasco|sorocaba|ribeirao preto|uberlandia|natal|joao pessoa|"
+    + "maceio|aracaju|teresina|sao luis|cuiaba|campo grande|palmas|porto velho|rio branco|macapa|boa vista|juiz de fora|"
+    + "sao jose dos campos|feira de santana|caxias|nova iguacu|duque de caxias|sao goncalo|contagem|campos dos goytacazes|"
+    + "passo fundo|santa cruz do sul|bento goncalves|chapeco|criciuma|itajai|balneario camboriu|cascavel|foz do iguacu|ponta grossa").split("|"));
+
+  // Regiões que a demonstração não tem: a resposta diz isso e lista as quatro (C7).
+  const regioesInexistentes = Object.freeze([
+    Object.freeze({ termos: ["zona oeste", "oeste", "zo"], nome: "Zona Oeste" }),
+    Object.freeze({ termos: ["zona noroeste", "noroeste"], nome: "Zona Noroeste" }),
+    Object.freeze({ termos: ["zona nordeste", "nordeste"], nome: "Zona Nordeste" }),
+    Object.freeze({ termos: ["zona sudeste", "sudeste"], nome: "Zona Sudeste" }),
+    Object.freeze({ termos: ["zona sudoeste", "sudoeste"], nome: "Zona Sudoeste" }),
+    Object.freeze({ termos: ["zona rural", "regiao metropolitana", "litoral", "interior"], nome: null }),
+  ]);
   const ordemRegioes = Object.freeze(["centro", "norte", "sul", "leste"]);
 
   function problemaPorId(id) {
@@ -328,7 +370,7 @@
   const catalogo = Object.freeze({
     categorias, ordemCategorias, tipos, problemas, genericoDaCategoria, objetos, sintomas, acoes, lugares, duvidasPorLugar,
     especialidades, servicosComuns, contexto, escolhas, perguntaPorCategoria, exemploPorCategoria,
-    sinaisUrgencia, urgenciaExplicita, naoAtendidos, emergencias, regioes, ordemRegioes,
+    sinaisUrgencia, urgenciaExplicita, naoAtendidos, palavrasNaoAtendidas, emergencias, regioes, ordemRegioes, cidades, regioesInexistentes,
     problema: problemaPorId,
     resumir,
   });

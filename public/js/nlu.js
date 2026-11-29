@@ -51,6 +51,16 @@
     + "volta voltar ferido ferida feridos feridas machucado machucada choque sinto sente forte fogao cuidado perigo "
     + "sentir gelo pouca pouco tanto conta certo ponto pontos lugar lugares mesma vamos manda falta faltando").split(" "));
 
+  // Também nunca corrigidas: serviços que não atendemos (C5), bairros fictícios e cidades reais.
+  const PROTEGIDAS = (() => {
+    const lista = new Set(catalogo.palavrasNaoAtendidas);
+    const separar = (texto) => texto.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().split(/[^a-z]+/).filter(Boolean);
+    for (const id of catalogo.ordemRegioes) for (const bairro of catalogo.regioes[id].bairros) separar(bairro).forEach((palavra) => lista.add(palavra));
+    for (const cidade of catalogo.cidades) separar(cidade).forEach((palavra) => lista.add(palavra));
+    for (const item of catalogo.regioesInexistentes) item.termos.forEach((termo) => separar(termo).forEach((palavra) => lista.add(palavra)));
+    return lista;
+  })();
+
   // Vocabulário do léxico do catálogo usado para corrigir erros de digitação.
   const VOCABULARIO = (() => {
     const palavras = new Set();
@@ -121,7 +131,7 @@
 
   // Distância 1 para palavras de 5 a 7 letras e 2 para 8 ou mais, só contra o léxico.
   function corrigirPalavra(palavra) {
-    if (palavra.length < 5 || palavra === PAUSA || /\d/.test(palavra) || COMUNS.has(palavra) || VOCABULARIO.includes(palavra)) return palavra;
+    if (palavra.length < 5 || palavra === PAUSA || /\d/.test(palavra) || COMUNS.has(palavra) || PROTEGIDAS.has(palavra) || VOCABULARIO.includes(palavra)) return palavra;
     const limite = palavra.length >= 8 ? 2 : 1;
     let melhor = null;
     let menor = limite + 1;
@@ -162,6 +172,8 @@
   const VALORES_NEGAVEIS = "depois de amanha|amanha|hoje|segunda feira|terca feira|quarta feira|quinta feira|sexta feira|segunda|terca|quarta|quinta|sexta|sabado|domingo|de manha|pela manha|de tarde|a tarde|manha|tarde|a noite|de noite|zona norte|zona sul|zona leste|centro|cozinha|banheiro|sala|quarto";
   const NEGA_ANTES = new RegExp(`\\bnao (e|sera|precisa ser|vai ser|da|pode ser|quero) (mais )?(pra |para |na |no |em |de |a |o |as )?(${VALORES_NEGAVEIS})\\b`, "g");
   const NEGA_DEPOIS = new RegExp(`\\b(${VALORES_NEGAVEIS}) (nao (da|posso|consigo|rola|serve|pode|vai dar|fica bom|e bom))\\b`, "g");
+  // "sexta em vez de amanhã": o valor depois de "em vez de" é o descartado.
+  const NEGA_TROCA = new RegExp(`\\b(em vez|ao inves) d[eaos]{1,2} (${VALORES_NEGAVEIS})\\b`, "g");
   const MARCA_TROCA_OBJETO = /\b(nao e mais|nao quero mais|nao e|esquece|esquecer|deixa|em vez d[aoe]s?|ao inves d[aoe]s?) (a |o |as |os |um |uma |isso |essa |esse |de |do |da )?/g;
 
   const TERMOS_OBJETO = (() => {
@@ -178,7 +190,7 @@
    * objetos que o cliente está descartando ("esquece a torneira").
    */
   function removerNegacoes(texto) {
-    let resultado = ` ${texto} `.replace(NEGA_ANTES, " ").replace(NEGA_DEPOIS, " ");
+    let resultado = ` ${texto} `.replace(NEGA_ANTES, " ").replace(NEGA_DEPOIS, " ").replace(NEGA_TROCA, " ");
     let marca;
     MARCA_TROCA_OBJETO.lastIndex = 0;
     const cortes = [];
@@ -401,15 +413,20 @@
     return { categoria: item.categoria, problemaId: item.problemaId, ambiguo: item.opcoes ? item.opcoes.join("|") : null, servicoTermo: item.servicoTermo };
   }
 
+  // Tomada, interruptor, fio ou plugue esquentando ou derretendo: orientação de segurança e prioridade (10.3).
+  const AQUECENDO = /\b(derret\w*|(tomada|tomadas|interruptor|fio|fios|fiacao|plugue|benjamim|extensao)\b.{0,25}\b(esquent\w*|quente|quentes|escurecid\w*|preta|pretas)|(esquent\w*|quente|quentes)\b.{0,25}\b(tomada|tomadas|interruptor|fio|fios|fiacao|plugue|benjamim|extensao))\b/;
+
   // Códigos de detalhe guardados no pedido (nunca texto livre).
   function extrairDetalhes(texto) {
     const detalhes = [];
     const lugar = lugarDe(texto);
     if (lugar) detalhes.push(`lugar:${lugar}`);
-    if (/\b(sem parar|jorrando|nao para de (escorrer|vazar)|escorrendo muito|alagando)\b/.test(texto)) detalhes.push("sem_parar");
+    if (/\b(sem parar|jorrando|nao para de (escorrer|vazar)|escorrendo muito|alagando|estour\w*)\b/.test(texto)) detalhes.push("sem_parar");
     else if (sintomasDe(texto).has("pingar")) detalhes.push("pingando");
     if (/\b(casa toda|casa inteira|toda a casa|a casa toda|apartamento todo|tudo apagou|tudo sem (luz|energia))\b/.test(texto)) detalhes.push("casa_toda");
     else if (/\bso (nesse|neste|esse|este|um|uma|essa|nessa) (ponto|lugar|tomada|interruptor|comodo)\b|\bso (essa|esta|ela|ele|aqui)\b/.test(texto)) detalhes.push("um_ponto");
+    if (/\b(mancha|manchas|manchada|manchado|umidade|umida|umido|infiltracao|mofo|bolor)\b/.test(texto) && !detalhes.includes("sem_parar")) detalhes.push("umidade");
+    if (AQUECENDO.test(texto) && !/\bnao (esta )?esquent\w*\b/.test(texto)) detalhes.push("aquecendo");
     if (/\b(de novo|voltou a|outra vez|novamente|sempre volta)\b/.test(texto)) detalhes.push("recorrente");
     if (/\bja (tenho|comprei)\b/.test(texto)) detalhes.push("material_comprado");
     return detalhes;
@@ -427,6 +444,51 @@
     if (REPARO.test(texto)) return "reparo";
     const problema = problemaId && catalogo.problema(problemaId);
     return problema ? problema.tipo : null;
+  }
+
+  const TERMOS_BAIRROS = (() => {
+    const lista = [];
+    for (const id of catalogo.ordemRegioes) {
+      for (const bairro of catalogo.regioes[id].bairros) lista.push({ id, termo: normalizar(bairro) });
+    }
+    return lista.sort((a, b) => b.termo.length - a.termo.length);
+  })();
+  const CIDADES = [...catalogo.cidades].sort((a, b) => b.length - a.length);
+
+  /*
+   * Lê o lugar citado (seção 10.4). Devolve { texto, regiao, foraDaArea }:
+   * o texto sai com o bairro trocado pela região e sem a cidade, para que
+   * "Jardim do Lago" não vire jardinagem nem "Caxias do Sul" vire Zona Sul.
+   */
+  function lerLugar(texto) {
+    let resto = ` ${texto} `;
+    let foraDaArea = null;
+    for (const cidade of CIDADES) {
+      if (resto.includes(` ${cidade} `)) {
+        if (!foraDaArea) foraDaArea = { tipo: "cidade", nome: null };
+        resto = resto.split(` ${cidade} `).join(" ");
+      }
+    }
+    let regiaoBairro = null;
+    for (const { id, termo } of TERMOS_BAIRROS) {
+      if (resto.includes(` ${termo} `)) {
+        regiaoBairro = regiaoBairro === null || regiaoBairro === id ? id : "varias";
+        resto = resto.split(` ${termo} `).join(` ${catalogo.regioes[id].sinonimos[0]} `);
+      }
+    }
+    if (!foraDaArea) {
+      for (const item of catalogo.regioesInexistentes) {
+        const termo = item.termos.find((candidato) => resto.includes(` ${candidato} `));
+        if (termo) {
+          foraDaArea = { tipo: "regiao", nome: item.nome };
+          resto = resto.split(` ${termo} `).join(" ");
+          break;
+        }
+      }
+    }
+    const limpo = resto.replace(/\s+/g, " ").trim();
+    const regiao = foraDaArea && foraDaArea.tipo === "cidade" ? null : extrairRegiao(limpo);
+    return { texto: limpo, regiao, foraDaArea };
   }
 
   function extrairRegiao(texto) {
@@ -600,7 +662,42 @@
     return "noite";
   }
 
+  const MARCA_CONTRADICAO = /\b(?:mas|porem|alias|quer dizer|ou melhor|melhor|pensando bem|na verdade|na real)\b/;
+  const CAMPOS_HORA = ["periodo", "horario", "depoisDe", "antesDe"];
+
+  function temAlgo(preferencia) {
+    return Object.keys(preferencia).some((campo) => campo !== "alternativas");
+  }
+
+  // Junta as partes de uma frase com contradição: cada campo citado depois vence o de antes.
+  function juntarContradicao(partes) {
+    const final = {};
+    for (const parte of partes) {
+      if (!temAlgo(parte)) continue;
+      if (parte.dia) final.dia = parte.dia;
+      if (CAMPOS_HORA.some((campo) => parte[campo])) {
+        for (const campo of CAMPOS_HORA) delete final[campo];
+        for (const campo of CAMPOS_HORA) if (parte[campo]) final[campo] = parte[campo];
+      }
+    }
+    return final;
+  }
+
+  // Preferência de quando, com contradições resolvidas e alternativas ("sábado de manhã ou depois das 17h").
   function extrairPreferencia(texto, agora, config) {
+    const lados = texto.split(/ ou (?!melhor\b)/).map((lado) => lerContradicao(lado, agora, config));
+    const comDados = lados.filter(temAlgo);
+    if (comDados.length >= 2) return { ...comDados[0], alternativas: comDados.slice(0, 3).map((item) => ({ ...item })) };
+    return lerContradicao(texto, agora, config);
+  }
+
+  function lerContradicao(texto, agora, config) {
+    const partes = texto.split(MARCA_CONTRADICAO);
+    if (partes.length < 2) return lerPreferencia(texto, agora, config);
+    return juntarContradicao(partes.map((parte) => lerPreferencia(parte, agora, config)));
+  }
+
+  function lerPreferencia(texto, agora, config) {
     const preferencia = {};
     const dia = extrairDia(texto, agora);
     if (dia) preferencia.dia = dia;
@@ -689,7 +786,7 @@
     status: /\b(e ai|ela respondeu|ele respondeu|respondeu|ja respondeu|como esta (o )?(meu )?pedido|como anda|status|situacao|alguma (novidade|resposta)|ja (aceitou|confirmou|tem resposta)|cade|tem novidade|novidades|em que pe|esta confirmado|foi confirmado|esta marcado|foi aceito|meu pedido|esta pendente|o que (esta|falta) pendente|o que falta|horario (esta )?garantido)\b/,
     comoFunciona: /\b(como funciona|como e que funciona|como que funciona|como voce funciona|como isso funciona|como (e|seria) o processo|o que voce faz|o que e (o )?seu ze|quem e voce|quem e o seu ze|como usa|como (eu )?(uso|faco)|explica (como|melhor)|me explica|e seguro usar|como contrato)\b/,
     maisBarato: /\b(mais barat\w*|mais em conta|menor preco|mais economic\w*)\b/,
-    preco: /\b(quanto custa|quanto (e|fica|sai|vai ficar|vai sair|cobra|cobram|cobrar|seria)|qual (e )?(o )?(valor|preco|custo)|preco|precos|valores|custa|custo|caro|cobra|cobram|pagar|pago|taxa|gratis|de graca|tem custo)\b/,
+    preco: /\b(quanto custa|quanto (e|fica|sai|vai ficar|vai sair|vai custar|vai dar|cobra|cobram|cobrar|seria)|qual (e )?(o )?(valor|preco|custo)|preco|precos|valores|custa|custar|custo|caro|cobra|cobram|pagar|pago|taxa|gratis|de graca|tem custo)\b/,
     novo: /\b(outro servico|outro pedido|novo pedido|pedido novo|mais um (servico|pedido)|tambem preciso|outro problema|pedir outro|pedir mais|novo servico|abrir (um )?(novo|outro))\b/,
     humano: /\b(falar com (alguem|(o |a |um |uma )?(atendente|humano|pessoa|suporte|gerente|responsavel))|atendimento humano|pessoa de verdade|atendente humano|(preciso|quero|tem) (de )?(um |uma )?(atendente|humano)|e (um )?robo|voce e (um )?robo|e uma pessoa)\b/,
     naoHumano: /\bnao (quero|preciso|desejo|gostaria de) (falar|atendente)/,
@@ -708,6 +805,12 @@
     perguntaServico: /^(voces|vcs|voce|tem|atende|atendem|faz|fazem|trabalham com|tem alguem (que|pra|para))\b.*\b(faz|fazem|atende|atendem|trabalham|conserta|consertam|instala|instalam|tem)\b|^(voces|voce) (fazem|faz|atendem|atende|consertam|instalam|trabalham)\b/,
     comissao: /\b(comissao|quanto (voces|o seu ze) (ganha|cobra|fica)|taxa do seu ze)\b/,
     planoPro: /\b(plano pro|plano)\b/,
+    perguntaConfianca: /\b(de confianca|confiavel|confiaveis|confiar|da pra confiar|sao seguros|e seguro (contratar|chamar|deixar)|como (voces )?(escolhem|selecionam|indicam|sabem)|quem (sao|e) (esses|essas|os|as) (profissionais|pessoas)|sao verificad\w*|verificam|checam|antecedentes|quem vem aqui)\b/,
+    perguntaTempo: /\b(quanto tempo (demora|leva|eles levam|pra responder|para responder)|demora\w* (pra|para|a) (responder|aceitar|confirmar)|em quanto tempo|tempo de resposta|respondem rapido|eles respondem)\b/,
+    perguntaPagamento: /\b(como (eu )?(pago|vou pagar|faco o pagamento|e o pagamento)|forma\w* de pagamento|pix|cartao|boleto|tem que pagar|tenho que pagar|preciso pagar|pagar alguma coisa|pago (pra|para) pedir|e gratis|e de graca|cobra (pra|para) pedir|pagamento)\b/,
+    perguntaCobertura: /\b((quais|que) (regioes|bairros|lugares|cidades|zonas)|onde (voces )?(atendem|funciona|trabalham)|atend\w* (a |na |no |em )?(minha |toda a )?(regiao|cidade|bairro|zona)|voces (vem|vao|chegam) (ate|aqui|na|no|em))\b/,
+    recomendacao: /\b((qual|quem) (voce )?(recomenda|indica|sugere|escolheria)|qual (e )?(o|a) melhor|quem (e )?(o|a) melhor|(ela|ele) e bo[am]|e bo[am]|e bom mesmo|e boa mesmo|vale a pena|o que voce acha (dela|dele|deles))\b/,
+    pedidosNovos: /\b((tenho|tem|chegou|chegaram|ha|algum|alguma|novo|nova|novos) (algum |alguma |um |uns |novo |nova )?(pedido|pedidos|servico|servicos|trabalho|chamado|cliente)s?|pedidos? (novo|novos|pra mim|para mim|pendente\w*))\b/,
     ganhos: /\b(meus ganhos|quanto (eu )?ganhei|ganhos|quanto recebi|meu faturamento)\b/,
     agenda: /\b(minha agenda|meus horarios|agenda)\b/,
     cadastroProfissional: /\b(quero (trabalhar|me cadastrar|ser profissional|atender)|trabalhar com voces|me cadastrar|fazer (o |meu )?cadastro|sou (eletricista|encanador\w*|montador\w*|marceneiro|profissional))\b/,
@@ -727,6 +830,8 @@
     if (PADROES.comoFunciona.test(texto)) return { nome: "como_funciona" };
     if (PADROES.maisBarato.test(texto) && (/^(tem|algum|alguem|existe|nao tem|e |ha )/.test(texto) || /\?/.test(texto) || texto.split(" ").length > 4)) return { nome: "mais_barato" };
     if (PADROES.preco.test(texto) && !campos.servicoTermo) return { nome: "preco" };
+    if (/\b(quanto (custa|sai|fica|vai custar|vai sair|vai ficar|vai dar|cobra\w*|e)|qual (e )?(o )?(valor|preco|custo))\b/.test(texto) && campos.servicoTermo
+      && !campos.regiao && !Object.keys(campos.preferencia).filter((campo) => campo !== "alternativas").length) return { nome: "preco" };
     if (PADROES.novo.test(texto)) return { nome: "novo_pedido" };
     if (PADROES.humano.test(texto) && !PADROES.naoHumano.test(texto)) return { nome: "humano" };
     if (!campos.servicoTermo) {
@@ -759,7 +864,7 @@
   const nlu = {
     normalizar, normalizarComPausas, semPausas, corrigir, corrigirPalavra, distancia, detectarEmergencia, removerNegacoes,
     acharObjetos, sintomasDe, acoesDe, lugarDe, resolverTrecho, extrairProblemas, extrairProblema, extrairDetalhes, extrairTipo,
-    extrairRegiao, extrairDia, extrairHorarios, extrairPeriodo, extrairPreferencia, extrairUrgencia, extrairEscolha, nomesCitados,
+    extrairRegiao, lerLugar, extrairDia, extrairHorarios, extrairPeriodo, extrairPreferencia, extrairUrgencia, extrairEscolha, nomesCitados,
     extrair, intencaoGlobal, ehPergunta, lerValor, lerNota, contem, PADROES, CORRECAO, VOCABULARIO, PAUSA,
   };
 

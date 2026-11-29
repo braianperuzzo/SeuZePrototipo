@@ -4,11 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
-  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0b141a" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#33383c">
   <meta name="description" content="Protótipo acadêmico do Seu Zé: contratar reparos residenciais em uma conversa. Dados fictícios.">
   <title>Seu Zé | Protótipo de conversa</title>
-  <link rel="icon" href="assets/avatar/avatar-192.png" type="image/png">
+  <link rel="icon" href="assets/avatar/favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="icon" href="assets/avatar/favicon-192.png" sizes="192x192" type="image/png">
+  <link rel="apple-touch-icon" href="assets/avatar/favicon-192.png">
   <link rel="stylesheet" href="css/styles.css">
   <script defer src="js/config.js"></script>
   <script defer src="js/clock.js"></script>
@@ -41,18 +42,26 @@
   <script defer src="js/app.js"></script>
 </head>
 <body>
-  <div class="demo-barra" id="demo-barra" role="region" aria-label="Controles de demonstração"></div>
-  <div class="faixa-demo" id="faixa-demo">
-    <span class="faixa-demo-texto">Demonstração · dados fictícios</span>
-    <button class="faixa-demo-botao" type="button" data-acao="demo-abrir" aria-label="Abrir controles de demonstração">Demo</button>
+  <div class="barra-demo" id="barra-demo" role="region" aria-label="Demonstração: perfil em uso">
+    <span class="barra-demo-perfil">
+      <span class="barra-demo-icone" aria-hidden="true"></span>
+      <span class="barra-demo-quem" id="barra-demo-quem"></span>
+    </span>
+    <span class="barra-demo-acoes">
+      <button class="barra-demo-botao barra-demo-alternar" id="barra-demo-alternar" type="button" data-acao="demo-alternar" hidden>
+        <span aria-hidden="true">⇄</span><span class="rotulo-longo" id="barra-demo-alternar-rotulo"></span>
+      </button>
+      <button class="barra-demo-botao" id="barra-demo-abrir" type="button" data-acao="demo-abrir" aria-haspopup="dialog" aria-expanded="false" aria-controls="demo-painel">Demo ▾</button>
+    </span>
   </div>
 
+  <div class="palco" id="palco">
   <div class="moldura" id="moldura">
     <section class="tela tela-conversa" id="tela-conversa" aria-label="Conversa com Seu Zé">
       <header class="cabecalho">
         <button class="icone-botao" type="button" data-acao="voltar" aria-label="Voltar para as conversas"></button>
         <button class="contato" type="button" data-acao="perfil" aria-label="Dados de Seu Zé">
-          <img class="avatar-ze avatar-cabecalho" src="assets/avatar/monograma.svg" alt="" width="40" height="40">
+          <img class="avatar-ze avatar-cabecalho" src="assets/avatar/seu-ze-192.webp" alt="" width="40" height="40">
           <span class="contato-texto">
             <span class="contato-nome">Seu Zé</span>
             <span class="contato-status" id="contato-status">Conta comercial</span>
@@ -95,12 +104,14 @@
 
     <div class="aviso" id="aviso" role="status" aria-live="polite"></div>
   </div>
+  <dialog class="painel-demo" id="demo-painel" aria-labelledby="demo-painel-titulo"></dialog>
+  </div>
 
   <dialog class="folha" id="folha" aria-labelledby="folha-titulo"></dialog>
   <dialog class="tela-cheia perfil" id="perfil" aria-labelledby="perfil-titulo"></dialog>
   <dialog class="tela-cheia escura" id="previa" aria-label="Prévia da foto"></dialog>
   <dialog class="tela-cheia escura" id="visualizador" aria-label="Visualizar imagem"></dialog>
-  <dialog class="folha" id="demo-folha" aria-labelledby="demo-folha-titulo"></dialog>
+
   <dialog class="dialogo" id="confirmar" aria-labelledby="confirmar-titulo"></dialog>
   <dialog class="tela-cheia flow" id="flow" aria-labelledby="flow-titulo"></dialog>
   <dialog class="dialogo" id="flow-sair" aria-labelledby="flow-sair-titulo"></dialog>
