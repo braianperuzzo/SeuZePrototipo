@@ -1,9 +1,15 @@
 "use strict";
 
 /*
- * Motor de conversa (seções 5, 6.3 e 6.4). Funções puras, sem DOM.
- * responder(sessao, entrada, contexto) devolve { sessao, saidas }, em que
- * saidas são as mensagens novas, nas duas conversas, na ordem de emissão.
+ * Orquestração da conversa (seção 7.1, passo 4). Funções puras, sem DOM.
+ * responder(sessao, entrada, contexto) devolve { sessao, saidas, atualizadas, fluxo }.
+ *
+ * - Toda ação (texto, toque, Flow, controle de demonstração que age como o
+ *   usuário ativo) entra por aqui.
+ * - As regras de risco vêm antes de qualquer interpretação.
+ * - A interpretação devolve um objeto validado; só os serviços
+ *   determinísticos (agenda, model, contas, pedidos) mudam estado.
+ * - Toda operação protegida passa por contas.exigirSessao.
  */
 (function (root) {
   const SeuZe = root.SeuZe || (root.SeuZe = {});
@@ -14,34 +20,59 @@
   const clock = dep("clock", "./clock.js");
   const catalogoPadrao = dep("catalogo", "./data/catalogo.js");
   const profissionaisPadrao = dep("profissionais", "./data/profissionais.js");
+  const contasDemo = dep("contasDemo", "./data/contas-demo.js");
+  const definicoesFlows = dep("definicoesFlows", "./data/flows.js");
   const agenda = dep("agenda", "./agenda.js");
   const model = dep("model", "./model.js");
   const nlu = dep("nlu", "./nlu.js");
+  const interpretacao = dep("interpretacao", "./interpretacao.js");
+  const contas = dep("contas", "./contas.js");
+  const repositorio = dep("pedidos", "./pedidos.js");
+  const retomada = dep("retomada", "./retomada.js");
+  const motorFlows = dep("flows", "./flows.js");
 
   const LIMITES = Object.freeze({ BOTOES: 3, TITULO_BOTAO: 20, ROTULO_LISTA: 20, LINHAS: 10, TITULO_LINHA: 24, DESCRICAO_LINHA: 72 });
   const VENCIDA = "Essa opção era de uma mensagem anterior e não vale mais.";
-  const VENCIDA_PRO = "Esse pedido foi alterado ou cancelado pelo cliente.";
+  const VENCIDA_PRO = "Esse pedido mudou desde essa mensagem. Use a mais recente.";
+  const FLOW_ANTIGO = "Esse formulário é de antes. Use o mais recente aqui embaixo.";
+  const HORA_MS = 3600 * 1000;
+  const MINUTO_MS = 60 * 1000;
+
+  // ---------- Sessão ----------
+
+  // Estado de cada conversa (por perfil). Mensagens e textos ficam só na memória.
+  const CAMPOS_CLIENTE = Object.freeze(["atualId", "iniciada", "naoEntendidos", "emergencia", "confirmacao", "aguardandoRelato", "fila", "ultimoProfissional"]);
+  const CAMPOS_PRO = Object.freeze(["emergenciaPro", "aguardandoValor", "planoProOferecido", "proIniciada"]);
+
+  function conversaClienteVazia() {
+    return { atualId: null, iniciada: false, naoEntendidos: 0, emergencia: null, confirmacao: null, aguardandoRelato: null, fila: [], ultimoProfissional: null };
+  }
+
+  function conversaProVazia() {
+    return { emergenciaPro: null, aguardandoValor: null, planoProOferecido: false, proIniciada: false };
+  }
 
   function criarSessao() {
     return {
       seq: 0,
-      pedidoSeq: 0,
       tokenSeq: 0,
       mensagens: [],
       pedidos: [],
-      atualId: null,
       fluxo: {},
       fotos: {},
-      iniciada: false,
-      naoEntendidos: 0,
-      emergencia: null,
-      emergenciaPro: null,
-      confirmacao: null,
-      relay: null,
-      aguardandoRelato: null,
-      aguardandoValor: null,
+      fotosDoPedido: {},
+      relays: {},
+      flowTokens: {},
+      flowsAbertos: {},
+      contas: {},
+      agenda: { ajustes: {}, ocupadas: [] },
+      aparelho: { perfilCliente: "ana", perfilProfissional: "lia", perspectiva: "cliente", relogio: null, pendentes: {}, materializados: [], seq: { pedido: 0 } },
+      conversas: {},
+      ...conversaClienteVazia(),
+      ...conversaProVazia(),
       proAtivo: null,
-      planoProOferecido: false,
+      perfilMontado: null,
+      proMontado: null,
     };
   }
 
@@ -49,48 +80,96 @@
     return typeof structuredClone === "function" ? structuredClone(valor) : JSON.parse(JSON.stringify(valor));
   }
 
+  // Põe na sessão o estado da conversa de um perfil de cliente (e guarda o anterior).
+  function montarCliente(s, perfil) {
+    if (s.perfilMontado === perfil) return;
+    if (s.perfilMontado) {
+      const guardado = {};
+      for (const campo of CAMPOS_CLIENTE) guardado[campo] = s[campo];
+      s.conversas[s.perfilMontado] = { ...(s.conversas[s.perfilMontado] || {}), ...guardado };
+    }
+    const estado = { ...conversaClienteVazia(), ...(s.conversas[perfil] || {}) };
+    for (const campo of CAMPOS_CLIENTE) s[campo] = estado[campo];
+    s.perfilMontado = perfil;
+  }
+
+  function montarPro(s, perfil) {
+    if (s.proMontado === perfil) return;
+    if (s.proMontado) {
+      const guardado = {};
+      for (const campo of CAMPOS_PRO) guardado[campo] = s[campo];
+      s.conversas[s.proMontado] = { ...(s.conversas[s.proMontado] || {}), ...guardado };
+    }
+    const estado = { ...conversaProVazia(), ...(s.conversas[perfil] || {}) };
+    for (const campo of CAMPOS_PRO) s[campo] = estado[campo];
+    s.proMontado = perfil;
+    s.proAtivo = contasDemo.profissionalIdDe(perfil);
+  }
+
   // ---------- Contexto de execução ----------
 
   function criarCtx(sessao, contexto) {
     const config = contexto.config || configPadrao;
     const catalogo = contexto.catalogo || catalogoPadrao;
-    const lista = contexto.profissionais || profissionaisPadrao.lista;
-    return {
-      s: clonar(sessao),
+    const s = clonar(sessao);
+    montarCliente(s, s.aparelho.perfilCliente);
+    montarPro(s, s.aparelho.perfilProfissional);
+    const base = contexto.profissionais || profissionaisPadrao.lista;
+    const ctx = {
+      s,
       agora: typeof contexto.agora === "number" ? contexto.agora : contexto.agora.getTime(),
       config,
       catalogo,
-      lista,
+      base,
+      lista: [],
       saidas: [],
+      fluxo: null,
+      aleatorio: contexto.aleatorio || Math.random,
+      simulado: false,
     };
+    atualizarLista(ctx);
+    return ctx;
+  }
+
+  // Lista efetiva: catálogo com ajustes de agenda e profissionais aprovados.
+  function atualizarLista(ctx) {
+    ctx.lista = agenda.profissionaisEfetivos(ctx.base, ctx.s.contas, ctx.s.agenda.ajustes, ctx.config);
   }
 
   function contextoAgenda(ctx, extra = {}) {
-    return { agora: ctx.agora, config: ctx.config, profissionais: ctx.lista, catalogo: ctx.catalogo, ...extra };
+    const excetoPedidoId = extra.excetoPedidoId || null;
+    return {
+      agora: ctx.agora, config: ctx.config, profissionais: ctx.lista, catalogo: ctx.catalogo,
+      ocupadas: repositorio.ocupadas(ctx.s.pedidos, ctx.s.agenda.ocupadas, excetoPedidoId), ...extra,
+    };
   }
 
   function pessoa(ctx, id) {
-    return ctx.lista.find((item) => item.id === id) || null;
+    return ctx.lista.find((item) => item.id === id) || ctx.base.find((item) => item.id === id) || null;
   }
 
   function nome(item) {
     return profissionaisPadrao.primeiroNome(item.nome);
   }
 
+  function artigo(item) {
+    return item.genero === "f" ? "a" : "o";
+  }
+
   function oNome(item) {
-    return `${profissionaisPadrao.artigo(item)} ${nome(item)}`;
+    return `${artigo(item)} ${nome(item)}`;
   }
 
   function paraONome(item) {
     return `para ${oNome(item)}`;
   }
 
-  function ela(item) {
-    return profissionaisPadrao.ela(item);
+  function daONome(item) {
+    return `${item.genero === "f" ? "da" : "do"} ${nome(item)}`;
   }
 
-  function pelo(item) {
-    return item.genero === "f" ? "pela" : "pelo";
+  function ela(item) {
+    return item.genero === "f" ? "ela" : "ele";
   }
 
   function capitalizar(texto) {
@@ -101,14 +180,64 @@
     return model.formatarMoeda(valor, centavos);
   }
 
+  // Escolha determinística entre variações, pela identificação do pedido (seção 5.1).
+  function variar(semente, opcoes) {
+    const texto = String(semente || "");
+    let soma = 0;
+    for (const letra of texto) soma = (soma * 31 + letra.charCodeAt(0)) % 9973;
+    return opcoes[soma % opcoes.length];
+  }
+
+  // ---------- Perfis e contas ----------
+
+  function perfilCliente(ctx) {
+    return ctx.s.perfilMontado;
+  }
+
+  function contaIdCliente(ctx) {
+    return contasDemo.contaIdDe(perfilCliente(ctx));
+  }
+
+  function contaCliente(ctx) {
+    return ctx.s.contas[contaIdCliente(ctx)] || null;
+  }
+
+  function contaPro(ctx) {
+    return ctx.s.contas[contasDemo.contaIdDe(ctx.s.proMontado)] || null;
+  }
+
+  function sessaoAtivaCliente(ctx) {
+    return contas.sessaoAtiva(contaCliente(ctx), ctx.agora, ctx.config);
+  }
+
+  function nomePerfilCliente(ctx) {
+    const conta = contaCliente(ctx);
+    if (conta) return conta.nome;
+    return contasDemo.perfis[perfilCliente(ctx)].nomePerfil;
+  }
+
+  function primeiroNomeCliente(ctx) {
+    return nomePerfilCliente(ctx).split(" ")[0];
+  }
+
+  function nomeClienteDoPedido(ctx, pedido) {
+    if (pedido.clienteRemovido || !pedido.clienteId) return "cliente removido";
+    const conta = ctx.s.contas[pedido.clienteId];
+    if (conta) return conta.nome.split(" ")[0];
+    const perfil = contasDemo.perfilDaConta(pedido.clienteId);
+    return perfil ? contasDemo.perfis[perfil].nomePerfil.split(" ")[0] : "cliente de demonstração";
+  }
+
   // ---------- Mensagens ----------
 
   function emitir(ctx, base) {
     ctx.s.seq += 1;
     const id = `m${ctx.s.seq}`;
+    const conversa = base.conversa || "cliente";
     const mensagem = {
       id,
-      conversa: "cliente",
+      conversa,
+      perfil: conversa === "cliente" ? perfilCliente(ctx) : null,
       profissionalId: null,
       autor: "ze",
       tipo: "texto",
@@ -180,44 +309,76 @@
     });
   }
 
+  // Aviso central no estilo dos avisos de sistema do WhatsApp.
+  function avisoSistema(ctx, conversa, texto, extra = {}) {
+    return emitir(ctx, { conversa, profissionalId: conversa === "profissional" ? ctx.s.proAtivo : null, autor: "sistema", tipo: "aviso", texto, ...extra });
+  }
+
   function vinculoPedido(p, estados, extra = {}) {
     return { pedidoId: p.id, versao: p.versao, estadosValidos: estados, ...extra };
   }
 
-  function novoToken(ctx) {
+  function novoToken(ctx, prefixo = "t") {
     ctx.s.tokenSeq += 1;
-    return `t${ctx.s.tokenSeq}`;
+    return `${prefixo}${ctx.s.tokenSeq}`;
+  }
+
+  // Executa algo na conversa do cliente dono do pedido (pode ser outro perfil de cliente).
+  function naConversaDe(ctx, pedido, funcao) {
+    const perfil = pedido && contasDemo.perfilDaConta(pedido.clienteId);
+    const anterior = ctx.s.perfilMontado;
+    if (!perfil || perfil === anterior) return funcao();
+    montarCliente(ctx.s, perfil);
+    try {
+      return funcao();
+    } finally {
+      montarCliente(ctx.s, anterior);
+    }
   }
 
   // ---------- Pedidos ----------
 
   function atual(ctx) {
-    return ctx.s.pedidos.find((item) => item.id === ctx.s.atualId) || null;
+    const pedido = ctx.s.pedidos.find((item) => item.id === ctx.s.atualId) || null;
+    return pedido && pedido.clienteId === contaIdCliente(ctx) ? pedido : null;
   }
 
   function pedidoPorId(ctx, id) {
     return ctx.s.pedidos.find((item) => item.id === id) || null;
   }
 
-  function salvar(ctx, pedido) {
-    ctx.s.pedidos = ctx.s.pedidos.map((item) => (item.id === pedido.id ? pedido : item));
-    return pedido;
+  function meus(ctx) {
+    const id = contaIdCliente(ctx);
+    return ctx.s.pedidos.filter((item) => item.clienteId === id);
+  }
+
+  // Grava o pedido na sessão; registra evento quando o estado muda.
+  function salvar(ctx, pedido, por = "sistema") {
+    const anterior = pedidoPorId(ctx, pedido.id);
+    let final = pedido;
+    if (anterior && anterior.estado !== pedido.estado) final = model.comEvento(pedido, pedido.estado, ctx.agora, por);
+    else if (anterior && anterior !== pedido) final = model.criarPedido(pedido.id, { ...pedido, atualizadoEm: ctx.agora });
+    ctx.s.pedidos = ctx.s.pedidos.map((item) => (item.id === final.id ? final : item));
+    return final;
   }
 
   function fluxo(ctx, pedido) {
     if (!ctx.s.fluxo[pedido.id]) {
       ctx.s.fluxo[pedido.id] = {
-        etapa: "problema", contextoPerguntado: false, fotoPerguntada: false, sinal: false, sinalPerguntado: false,
-        periodoLivre: false, opcoes: [], excluir: [], ordem: "padrao", aguardandoAlteracao: false, avaliando: false,
-        textoRecusa: null,
+        etapa: "problema", contextoPerguntado: false, ambiguoPerguntado: false, opcoes: [], excluir: [], ordem: "padrao", preferir: null,
+        aguardandoAlteracao: false, avaliando: false, regiaoPerguntada: false, fotoPedida: false, personalizado: [],
       };
     }
     return ctx.s.fluxo[pedido.id];
   }
 
-  function novoPedido(ctx) {
-    ctx.s.pedidoSeq += 1;
-    const pedido = model.criarPedido(`P${ctx.s.pedidoSeq}`);
+  function novoPedido(ctx, dados = {}) {
+    ctx.s.aparelho.seq.pedido += 1;
+    const numero = ctx.s.aparelho.seq.pedido;
+    const id = `P${numero}`;
+    const pedido = model.criarPedido(id, {
+      chave: `${contaIdCliente(ctx)}-${numero}`, clienteId: contaIdCliente(ctx), criadoEm: ctx.agora, atualizadoEm: ctx.agora, ...dados,
+    });
     ctx.s.pedidos.push(pedido);
     ctx.s.atualId = pedido.id;
     fluxo(ctx, pedido);
@@ -225,36 +386,259 @@
   }
 
   function pedidoComDados(pedido) {
-    return Boolean(pedido && (pedido.categoria || pedido.problema));
+    return Boolean(pedido && (pedido.categoria || pedido.problemaId));
   }
 
   function ativos(ctx) {
-    return ctx.s.pedidos.filter((item) => model.ativoOuReservado(item) && (pedidoComDados(item) || item.estado !== "draft"));
+    return meus(ctx).filter((item) => model.ativoOuReservado(item) && (pedidoComDados(item) || item.estado !== "draft"));
   }
 
   function enviadoAoProfissional(pedido) {
     return ["pending", "countered", "accepted", "reserved"].includes(pedido.estado);
   }
 
+  // ---------- Leitura de mensagens ----------
+  // A orquestração só recebe a saída validada da interpretação (seção 7.1);
+  // as regras de risco vêm antes, por interpretacao.avaliarRisco.
+
+  const NOMES_INTENCAO = { pedido: "dados", pergunta_valor: "preco" };
+
+  function camposDe(saida, indice = 0) {
+    const pedido = saida.pedidos[indice] || { quando: {} };
+    const ambiguidade = indice === 0 ? saida.ambiguidades.find((item) => item.campo === "problema") : null;
+    const preferencia = {};
+    for (const [campo, valor] of Object.entries(pedido.quando || {})) if (valor) preferencia[campo] = valor;
+    return {
+      categoria: pedido.categoria || null,
+      problemaId: pedido.problemaId || null,
+      ambiguo: ambiguidade ? ambiguidade.opcoes : null,
+      servicoTermo: Boolean(pedido.categoria || pedido.problemaId || ambiguidade),
+      tipo: pedido.tipo || null,
+      detalhes: pedido.detalhes || [],
+      urgencia: pedido.urgencia === true ? "urgente" : pedido.urgencia === false ? "normal" : null,
+      sinal: saida.sinal,
+      regiao: pedido.regiao || null,
+      preferencia,
+      escolha: saida.escolha,
+      correcao: saida.correcoes.length > 0,
+    };
+  }
+
+  function pedidoParaInterpretar(pedido) {
+    if (!pedido || !pedidoComDados(pedido)) return null;
+    return {
+      categoria: pedido.categoria, problemaId: pedido.problemaId, regiao: pedido.regiao,
+      urgencia: pedido.urgencia === "urgente" ? true : pedido.urgencia === "normal" ? false : null, quando: { ...pedido.preferencia },
+    };
+  }
+
+  // Contexto da interpretação: com sessão ativa, inclui a conta (histórico, região, preferências).
+  function contextoInterpretacao(ctx, conversa) {
+    const pedido = conversa === "cliente" ? atual(ctx) : null;
+    const contexto = {
+      agora: ctx.agora, config: ctx.config, profissionais: ctx.lista, etapa: etapaParaNlu(ctx),
+      pedido: pedidoParaInterpretar(pedido), ultimoProfissional: ctx.s.ultimoProfissional,
+    };
+    if (conversa === "cliente" && sessaoAtivaCliente(ctx)) {
+      const conta = contaCliente(ctx);
+      contexto.conta = {
+        regiao: conta.regiao,
+        historico: repositorio.historico(ctx.s.pedidos, conta).filter((item) => item.estado === "completed").map((item) => ({
+          pedidoId: item.id, profissionalId: item.profissionalId, problemaId: item.problemaId, categoria: item.categoria,
+          concluidoEm: item.atualizadoEm, avaliacao: item.avaliacao,
+        })),
+      };
+    }
+    return contexto;
+  }
+
+  function analisar(ctx, texto, conversa = "cliente") {
+    const risco = interpretacao.avaliarRisco(texto);
+    const saida = interpretacao.interpretar(texto, contextoInterpretacao(ctx, conversa));
+    const corrigido = saida.normalizado;
+    let tipo = saida.intencoes[0].tipo;
+    if (tipo === "reordenar") tipo = "reordenar";
+    const intencao = risco ? { nome: "emergencia", tipo: risco } : { nome: NOMES_INTENCAO[tipo] || tipo };
+    if (intencao.nome === "nao_atendido") intencao.servico = saida.servicoNaoAtendido;
+    return {
+      original: String(texto ?? ""), corrigido, pergunta: saida.pergunta, palavras: corrigido ? corrigido.split(" ").length : 0,
+      intencao, campos: camposDe(saida), interpretacao: saida, tipos: saida.intencoes.map((item) => item.tipo),
+    };
+  }
+
+  function temDados(campos) {
+    return Boolean(campos.categoria || campos.problemaId || campos.ambiguo || campos.servicoTermo || campos.regiao
+      || campos.urgencia || campos.sinal || Object.keys(campos.preferencia).length);
+  }
+
+  const NAO_PROBLEMA = ["emergencia", "cancelar", "trocar_profissional", "alterar", "status", "como_funciona", "preco",
+    "novo_pedido", "humano", "nao_atendido", "saudacao", "agradecimento", "despedida", "historico", "minha_conta", "precisa_acesso",
+    "comissao", "plano_pro", "ganhos", "agenda", "cadastro_profissional", "detalhes", "reordenar", "avaliar"];
+
+  function aceitaComoProblema(analise) {
+    if (NAO_PROBLEMA.includes(analise.intencao.nome)) return false;
+    const { campos } = analise;
+    if (!campos.servicoTermo && analise.palavras < 3) return false;
+    if (analise.pergunta && !campos.servicoTermo) return false;
+    return true;
+  }
+
+  function temCampoMaterial(campos) {
+    return Boolean(campos.regiao || campos.categoria || campos.urgencia || Object.keys(campos.preferencia || {}).length);
+  }
+
+  // ---------- Guarda de sessão e comandos pendentes (seção 6.5) ----------
+
+  const MOTIVO_FLOW = {
+    enviar_pedido: (ctx, extra) => `Pra eu mandar o pedido ${extra.para || ""}, confirme que é você. Leva poucos segundos.`.replace("  ", " "),
+    confirmar: () => "Pra confirmar o atendimento, confirme que é você. Leva poucos segundos.",
+    aceitar_contraproposta: () => "Pra aceitar o novo horário, confirme que é você. Leva poucos segundos.",
+    cancelar: () => "Pra cancelar, confirme que é você. Leva poucos segundos.",
+    trocar_profissional: () => "Pra mudar o pedido já enviado, confirme que é você. Leva poucos segundos.",
+    remarcar: () => "Pra mudar o pedido já enviado, confirme que é você. Leva poucos segundos.",
+    avaliar: () => "Pra registrar sua avaliação, confirme que é você. Leva poucos segundos.",
+    relatar_problema: () => "Pra registrar o que aconteceu, confirme que é você. Leva poucos segundos.",
+    responder_profissional: () => "Pra eu passar sua resposta ao profissional, confirme que é você. Leva poucos segundos.",
+    usar_endereco_salvo: () => "Pra usar seu endereço salvo, confirme que é você. Leva poucos segundos.",
+    ver_historico: () => "Pra ver seu histórico, confirme que é você. Leva poucos segundos.",
+    repetir_servico: () => "Pra repetir um serviço, confirme que é você. Leva poucos segundos.",
+    mesmo_profissional: () => "Pra eu achar quem te atendeu da última vez, confirme que é você. Leva poucos segundos.",
+    abrir_conta: () => "Pra abrir sua conta, confirme que é você. Leva poucos segundos.",
+    editar_dados: () => "Pra mudar seus dados, confirme que é você. Leva poucos segundos.",
+    excluir_dados: () => "Pra excluir seus dados, confirme que é você. Leva poucos segundos.",
+    aceitar: () => "Pra aceitar o pedido, confirme que é você. Leva poucos segundos.",
+    recusar: () => "Pra responder o pedido, confirme que é você. Leva poucos segundos.",
+    propor_horario: () => "Pra propor outro horário, confirme que é você. Leva poucos segundos.",
+    perguntar_cliente: () => "Pra eu passar sua pergunta ao cliente, confirme que é você. Leva poucos segundos.",
+    concluir: () => "Pra marcar o serviço como concluído, confirme que é você. Leva poucos segundos.",
+    informar_valor: () => "Pra informar o valor final, confirme que é você. Leva poucos segundos.",
+    ver_endereco: () => "Pra ver o endereço do cliente, confirme que é você. Leva poucos segundos.",
+    ver_ganhos: () => "Pra ver seus ganhos, confirme que é você. Leva poucos segundos.",
+    editar_agenda: () => "Pra mexer na sua agenda, confirme que é você. Leva poucos segundos.",
+    editar_perfil: () => "Pra mexer no seu perfil, confirme que é você. Leva poucos segundos.",
+    abrir_conta_pro: () => "Pra abrir sua conta, confirme que é você. Leva poucos segundos.",
+    excluir_dados_pro: () => "Pra excluir seus dados, confirme que é você. Leva poucos segundos.",
+  };
+
+  function conversaDaOperacao(operacao) {
+    return contas.OPERACOES.profissional.includes(operacao) ? "profissional" : "cliente";
+  }
+
+  /*
+   * Passa a operação pelo guarda único. Se negar, guarda o comando como
+   * pendente (só o último vale) e abre o Flow adequado, com o motivo.
+   * Devolve true quando pode seguir.
+   */
+  function exigir(ctx, operacao, comando, pedido = null, extra = {}) {
+    const conversa = conversaDaOperacao(operacao);
+    const perfil = conversa === "cliente" ? perfilCliente(ctx) : ctx.s.proMontado;
+    const contaId = contasDemo.contaIdDe(perfil);
+    const resultado = contas.exigirSessao(ctx.s, contaId, operacao, ctx.agora, { config: ctx.config, pedido });
+    if (resultado.ok) return true;
+    if (resultado.motivo === "sem_permissao" || resultado.motivo === "operacao_desconhecida") {
+      const texto = "Esse pedido não é desta conta, então não posso fazer isso por aqui.";
+      if (conversa === "cliente") ze(ctx, texto);
+      else proMsg(ctx, ctx.s.proAtivo, texto);
+      return false;
+    }
+    ctx.s.aparelho.pendentes[contaId] = {
+      comando: { ...comando }, contaId, pedidoId: pedido ? pedido.id : null, versaoPedido: pedido ? pedido.versao : null,
+      criadoEm: ctx.agora, proposito: resultado.motivo === "sem_conta" ? (conversa === "cliente" ? "cadastro_cliente" : "cadastro_profissional") : "acesso",
+      operacao,
+    };
+    if (resultado.motivo === "sem_conta") {
+      if (conversa === "cliente") abrirCadastroCliente(ctx, extra);
+      else abrirCadastroProfissional(ctx);
+      return false;
+    }
+    abrirAcesso(ctx, conversa, (MOTIVO_FLOW[operacao] || (() => "Confirme que é você. Leva poucos segundos."))(ctx, extra), resultado.motivo);
+    return false;
+  }
+
+  function pendenteDe(ctx, contaId) {
+    const pendente = ctx.s.aparelho.pendentes[contaId];
+    if (!pendente) return null;
+    if (ctx.agora - pendente.criadoEm > ctx.config.PENDENTE_MIN * MINUTO_MS || pendente.criadoEm > ctx.agora) return null;
+    return pendente;
+  }
+
+  // ---------- Abertura de Flows (seção 6.6) ----------
+
+  function abrirFlow(ctx, conversa, flowId, texto, botao, dadosIniciais, vinculo = null, extra = {}) {
+    const perfil = conversa === "cliente" ? perfilCliente(ctx) : ctx.s.proMontado;
+    const proposito = `${flowId}:${perfil}`;
+    const token = novoToken(ctx, "f");
+    ctx.s.flowTokens[proposito] = token;
+    ctx.s.flowsAbertos[token] = { flowId, perfil, conversa, proposito, criadoEm: ctx.agora, pedidoId: vinculo ? vinculo.pedidoId : null, versao: vinculo ? vinculo.versao : null };
+    return emitir(ctx, {
+      conversa,
+      profissionalId: conversa === "profissional" ? ctx.s.proAtivo : null,
+      tipo: "flow",
+      texto,
+      acoes: [{ titulo: botao, comando: { tipo: "abrir_flow" } }],
+      flow: { id: flowId, token, dadosIniciais: dadosIniciais || {}, telaInicial: extra.telaInicial || null },
+      vinculo,
+    });
+  }
+
+  function abrirCadastroCliente(ctx, extra = {}) {
+    const pedido = atual(ctx);
+    const pin = contas.gerarPin(ctx.aleatorio, contas.pinsEmUso(ctx.s.contas));
+    const item = pedido && pedido.profissionalId ? pessoa(ctx, pedido.profissionalId) : null;
+    const texto = item
+      ? `Para pedir ${paraONome(item)}, preciso criar sua conta. É uma tela só e já vem preenchida.`
+      : "Para isso, preciso criar sua conta. É uma tela só e já vem preenchida.";
+    abrirFlow(ctx, "cliente", "cadastro_cliente", texto, "Fazer cadastro", {
+      whatsapp: contasDemo.whatsappFicticio(perfilCliente(ctx)), nome: contasDemo.perfis[perfilCliente(ctx)].nomePerfil,
+      regiao: (pedido && pedido.regiao) || null, pin, endereco: ctx.config.ENDERECO_DEMONSTRACAO,
+    });
+  }
+
+  function abrirCadastroProfissional(ctx) {
+    const pin = contas.gerarPin(ctx.aleatorio, contas.pinsEmUso(ctx.s.contas));
+    abrirFlow(ctx, "profissional", "cadastro_profissional", "Que bom! São 4 telas rápidas: serviços, regiões, horários e valor.", "Fazer cadastro", {
+      whatsapp: contasDemo.whatsappFicticio(ctx.s.proMontado), nome: contasDemo.perfis[ctx.s.proMontado].nomePerfil, pin,
+    });
+  }
+
+  function abrirAcesso(ctx, conversa, texto, motivo) {
+    const perfil = conversa === "cliente" ? perfilCliente(ctx) : ctx.s.proMontado;
+    const conta = ctx.s.contas[contasDemo.contaIdDe(perfil)];
+    const dados = {
+      conta: `Conta de ${conta.nome} · WhatsApp terminado em ${contasDemo.perfis[perfil].numero} (fictício)`,
+      bloqueadaAte: conta.bloqueadaAte && conta.bloqueadaAte > ctx.agora ? clock.hora(conta.bloqueadaAte) : null,
+    };
+    const final = motivo === "bloqueada" ? `${texto} O acesso está bloqueado até ${dados.bloqueadaAte}.` : texto;
+    abrirFlow(ctx, conversa, "acesso", final, "Entrar", dados);
+  }
+
   // ---------- Textos ----------
+
+  const NOME_CURTO = Object.freeze({
+    torneira: "a torneira", vazamento: "o vazamento", descarga: "a descarga", entupimento: "o entupimento", registro: "o registro",
+    chuveiro_vazando: "o chuveiro", tomada: "a tomada", interruptor: "o interruptor", luminaria: "a luminária",
+    chuveiro_eletrico: "o chuveiro", disjuntor: "o disjuntor", ventilador: "o ventilador", prateleira: "a prateleira",
+    porta: "a porta", fechadura: "a fechadura", cortina: "a cortina", tv: "o suporte de TV", movel: "o móvel", quadro: "o quadro",
+    varal: "o varal",
+  });
 
   function regiaoDe(ctx, id) {
     return ctx.catalogo.regioes[id];
   }
 
-  function descricaoProblema(ctx, pedido) {
-    const problema = pedido.problemaId && ctx.catalogo.problema(pedido.problemaId);
-    if (problema) return problema.titulo.charAt(0).toLowerCase() + problema.titulo.slice(1);
-    const texto = String(pedido.problema || "").trim().replace(/[.!?]+$/, "");
-    if (!texto) return "";
-    const curto = texto.length > 60 ? `${texto.slice(0, 57).trim()}...` : texto;
-    return curto.charAt(0).toLowerCase() + curto.slice(1);
+  // "a torneira", "o chuveiro" ou "o serviço"
+  function problemaCurto(ctx, pedido) {
+    return NOME_CURTO[pedido.problemaId] || "o serviço";
   }
 
-  function servicoTexto(ctx, pedido) {
-    const categoria = ctx.catalogo.categorias[pedido.categoria];
-    const problema = descricaoProblema(ctx, pedido);
-    return problema ? `${categoria.nome}, ${problema}` : categoria.nome;
+  // "para a torneira" / "para o serviço de hidráulica"
+  function paraProblema(ctx, pedido) {
+    if (NOME_CURTO[pedido.problemaId]) return `para ${NOME_CURTO[pedido.problemaId]}`;
+    return `para o serviço de ${ctx.catalogo.categorias[pedido.categoria].minuscula}`;
+  }
+
+  function resumoProblema(ctx, pedido) {
+    return ctx.catalogo.resumir(pedido.problemaId, pedido.detalhes, pedido.tipo);
   }
 
   function quandoPreferencia(ctx, pedido) {
@@ -280,45 +664,54 @@
     return texto === "os próximos dias" ? "nos próximos dias" : texto;
   }
 
-  function linhaFaz(item) {
-    const rotulos = item.especialidades.map((chave) => catalogoPadrao.especialidades[chave]).filter(Boolean);
-    if (rotulos.length <= 1) return rotulos.join("");
-    return `${rotulos.slice(0, -1).join(", ")} e ${rotulos[rotulos.length - 1]}`;
-  }
-
-  function estimativaTexto(valor) {
-    return `Estimativa de mão de obra: ${moeda(valor)} (ilustrativa). Materiais à parte.`;
+  // "amanhã 14:00" ou "sexta 14:00" nas linhas de opção.
+  function vagaCurta(ctx, vaga) {
+    return `${clock.descreverDia(vaga.dia, ctx.agora).split(",")[0]} ${vaga.hora}`;
   }
 
   function valores(ctx, pedido) {
     return model.calcularValores(pedido, ctx.config);
   }
 
+  function profissionalPlural(ctx, categoria, quantidade, item) {
+    const dados = ctx.catalogo.categorias[categoria];
+    if (quantidade > 1) return `${quantidade} ${dados.plural}`;
+    if (categoria === "hidraulica") return item && item.genero === "f" ? "1 encanadora" : "1 encanador";
+    return `1 ${dados.profissional}`;
+  }
+
+  function estadoTexto(estado) {
+    return {
+      draft: "ainda não enviado", selected: "ainda não enviado", pending: "aguardando resposta", countered: "outro horário proposto",
+      accepted: "aceito, falta você confirmar", declined: "recusado", reserved: "confirmado", completed: "concluído", cancelled: "cancelado",
+    }[estado];
+  }
+
   function fraseStatus(ctx) {
     const pedido = atual(ctx);
-    const reservadoExtra = ctx.s.pedidos.find((item) => item.estado === "reserved" && (!pedido || item.id !== pedido.id));
+    const outros = ativos(ctx).filter((item) => !pedido || item.id !== pedido.id);
     let frase;
     if (!pedido || (!pedidoComDados(pedido) && pedido.estado === "draft")) {
-      frase = "Você ainda não tem nenhum pedido. Me conta o que está acontecendo aí.";
+      frase = outros.length ? "" : "Você ainda não tem nenhum pedido. Me conta o que está acontecendo aí.";
     } else {
       const item = pessoa(ctx, pedido.profissionalId);
       switch (pedido.estado) {
         case "draft":
           frase = ["opcoes", "sem_opcoes"].includes(fluxo(ctx, pedido).etapa)
             ? "Seu pedido ainda não foi enviado. Falta escolher um profissional."
-            : "Seu pedido ainda não foi enviado. Estou reunindo as informações.";
+            : "Seu pedido ainda não foi enviado. Ainda falta uma informação.";
           break;
         case "selected":
-          frase = `Você escolheu ${oNome(item)}, mas o pedido ainda não foi enviado.`;
+          frase = `Você estava pedindo ${paraONome(item)}, mas o pedido ainda não foi enviado.`;
           break;
         case "pending":
-          frase = `O pedido foi enviado ${paraONome(item)} e ainda aguarda a resposta ${item.genero === "f" ? "dela" : "dele"}.`;
+          frase = `Seu pedido ${paraONome(item)} (${problemaCurto(ctx, pedido).replace(/^(a|o) /, "")}, ${agenda.descreverVaga(pedido.vaga, ctx.agora)}) está esperando a resposta ${item.genero === "f" ? "dela" : "dele"}. Nada está reservado ainda.`;
           break;
         case "countered":
           frase = `${capitalizar(oNome(item))} propôs outro horário: ${agenda.descreverVaga(pedido.vagaProposta, ctx.agora)}. Falta você responder.`;
           break;
         case "accepted":
-          frase = `${capitalizar(oNome(item))} aceitou. Falta só você confirmar.`;
+          frase = `${capitalizar(oNome(item))} aceitou. O horário só fica garantido quando você confirmar.`;
           break;
         case "declined":
           frase = `${capitalizar(oNome(item))} não pôde atender. Você pode escolher outra opção.`;
@@ -333,43 +726,38 @@
           frase = "Seu último pedido foi cancelado.";
       }
     }
-    if (reservadoExtra && pedido && pedido.estado !== "reserved") {
-      const item = pessoa(ctx, reservadoExtra.profissionalId);
-      frase += ` Você também tem um atendimento confirmado com ${oNome(item)}, ${agenda.descreverVaga(reservadoExtra.vaga, ctx.agora)}.`;
+    for (const outro of outros.slice(0, 2)) {
+      const item = pessoa(ctx, outro.profissionalId);
+      if (!item) continue;
+      const vaga = outro.estado === "countered" ? outro.vagaProposta : outro.vaga;
+      frase += `${frase ? " " : ""}Com ${oNome(item)}: ${estadoTexto(outro.estado)}${vaga ? `, ${agenda.descreverVaga(vaga, ctx.agora)}` : ""}.`;
     }
-    return frase;
+    return frase || "Você ainda não tem nenhum pedido. Me conta o que está acontecendo aí.";
   }
 
-  // ---------- Etapas do cliente ----------
+  // ---------- Etapas do cliente (seções 5.2 a 5.6) ----------
 
-  function temPreferencia(pedido) {
-    return Object.values(pedido.preferencia).some(Boolean);
+  function temQuando(pedido) {
+    return pedido.urgencia === "urgente" || Object.values(pedido.preferencia).some(Boolean);
+  }
+
+  function respondeuContexto(pedido, chave) {
+    const dados = catalogoPadrao.contexto[chave];
+    return dados ? dados.respostas.some((resposta) => pedido.detalhes.includes(resposta.id)) : true;
   }
 
   function proximaEtapa(ctx, pedido) {
     const estado = fluxo(ctx, pedido);
-    if (!pedido.categoria && !pedido.problema) return "problema";
-    if (estado.ambiguo && !pedido.categoria) return "ambiguo";
-    if (!pedido.categoria) return "categoria";
-    if (!pedido.problema) return "problema";
-    if (!estado.contextoPerguntado && pedido.contexto === null) return "contexto";
-    if (pedido.urgencia === null && estado.sinal && !estado.sinalPerguntado) return "sinal";
-    if (pedido.urgencia === null && !temPreferencia(pedido)) return "quando";
+    if (estado.ambiguo && !pedido.problemaId) return "ambiguo";
+    if (!pedido.categoria && !pedido.problemaId) return "problema";
+    if (!pedido.problemaId) return "categoria_problema";
+    const problema = ctx.catalogo.problema(pedido.problemaId);
+    if (problema.contexto && !estado.contextoPerguntado && !respondeuContexto(pedido, problema.contexto)) return "contexto";
+    if (!pedido.regiao && !temQuando(pedido)) return "regiao_quando";
     if (!pedido.regiao) return "regiao";
-    if (pedido.urgencia !== "urgente") {
-      if (!pedido.preferencia.dia) return "dia";
-      const p = pedido.preferencia;
-      if (!p.periodo && !p.horario && !p.depoisDe && !p.antesDe && !estado.periodoLivre) return "periodo";
-    }
-    if (!estado.fotoPerguntada && !pedido.fotos.length) return "foto";
-    return "resumo";
+    if (!temQuando(pedido)) return "quando";
+    return "buscar";
   }
-
-  const EXEMPLOS = {
-    hidraulica: "torneira pingando ou cano vazando",
-    eletricidade: "tomada sem energia ou chuveiro que não esquenta",
-    reparos: "porta arrastando ou prateleira para instalar",
-  };
 
   function listaServicos(ctx) {
     return ctx.catalogo.ordemCategorias.map((id) => ({
@@ -399,135 +787,107 @@
     return `${dados.nome}, ${inicio}h às ${fim}h`;
   }
 
-  function perguntar(ctx, pedido, etapa) {
+  function escolhaDeProblemas(ctx, opcoes) {
+    const chave = [...opcoes].sort().join("|");
+    const dados = ctx.catalogo.escolhas[chave];
+    const ids = opcoes.slice(0, 3);
+    if (dados) return { pergunta: dados.pergunta, botoes: ids.map((id) => ({ titulo: dados.rotulos[id] || ctx.catalogo.problema(id).titulo.slice(0, 20), id })) };
+    const titulos = ids.map((id) => ctx.catalogo.problema(id).titulo.toLowerCase());
+    const pergunta = `É ${titulos.slice(0, -1).join(", ")} ou ${titulos[titulos.length - 1]}?`;
+    return { pergunta: capitalizar(pergunta), botoes: ids.map((id) => ({ titulo: ctx.catalogo.problema(id).titulo.slice(0, 20), id })) };
+  }
+
+  function temEnderecoSalvo(ctx) {
+    const conta = contaCliente(ctx);
+    return Boolean(conta && conta.regiao && sessaoAtivaCliente(ctx));
+  }
+
+  function perguntar(ctx, pedido, etapa, prefixo = "") {
     const estado = fluxo(ctx, pedido);
     estado.etapa = etapa;
     const vinculo = vinculoPedido(pedido, ["draft"], { etapa });
+    const comPrefixo = (texto) => `${prefixo}${texto}`;
     switch (etapa) {
-      case "problema": {
-        const exemplo = pedido.categoria ? EXEMPLOS[pedido.categoria] : "torneira pingando, tomada sem energia ou porta arrastando";
-        ze(ctx, `Me conta o que está acontecendo. Por exemplo: ${exemplo}.`);
+      case "problema":
+        if (estado.fotoPedida) ze(ctx, comPrefixo("Se puder, manda uma foto. Se preferir, me conta o que está acontecendo."));
+        else ze(ctx, comPrefixo(`Me conta o que está acontecendo. Por exemplo: ${pedido.categoria ? ctx.catalogo.exemploPorCategoria[pedido.categoria] : "torneira pingando, tomada sem energia ou porta arrastando"}.`));
+        break;
+      case "ambiguo": {
+        estado.ambiguoPerguntado = true;
+        const escolha = escolhaDeProblemas(ctx, estado.ambiguo);
+        zeBotoes(ctx, comPrefixo(escolha.pergunta), escolha.botoes.map((botao) => ({ titulo: botao.titulo, comando: { tipo: "ambiguo", problemaId: botao.id } })), vinculo);
         break;
       }
-      case "categoria":
-        zeBotoes(ctx, "Esse serviço é de hidráulica, eletricidade ou pequenos reparos?", ctx.catalogo.ordemCategorias.map((id) => ({
-          titulo: ctx.catalogo.categorias[id].nome, comando: { tipo: "categoria", categoria: id },
+      case "categoria_problema": {
+        const dados = ctx.catalogo.perguntaPorCategoria[pedido.categoria];
+        zeBotoes(ctx, comPrefixo(dados.pergunta), dados.opcoes.map((id) => ({
+          titulo: dados.rotulos[id], comando: { tipo: "ambiguo", problemaId: id },
         })), vinculo);
         break;
-      case "ambiguo":
-        zeBotoes(ctx, "O chuveiro não esquenta ou está vazando?", [
-          { titulo: "Não esquenta", comando: { tipo: "ambiguo", problemaId: "chuveiro_eletrico" } },
-          { titulo: "Está vazando", comando: { tipo: "ambiguo", problemaId: "chuveiro_vazando" } },
-        ], vinculo);
-        break;
+      }
       case "contexto": {
         estado.contextoPerguntado = true;
-        const dados = ctx.catalogo.contexto[pedido.categoria];
-        zeBotoes(ctx, dados.pergunta, dados.respostas.map((resposta) => ({ titulo: resposta.titulo, comando: { tipo: "contexto", resposta: resposta.id } })), vinculo);
+        const chave = ctx.catalogo.problema(pedido.problemaId).contexto;
+        const dados = ctx.catalogo.contexto[chave];
+        zeBotoes(ctx, comPrefixo(dados.pergunta), dados.respostas.map((resposta) => ({ titulo: resposta.titulo, comando: { tipo: "contexto", resposta: resposta.id } })), vinculo);
         break;
       }
-      case "sinal":
-        estado.sinalPerguntado = true;
-        zeBotoes(ctx, "Isso parece precisar de atendimento rápido. Quer que eu procure o horário mais cedo possível?", [
-          { titulo: "Sim, o quanto antes", comando: { tipo: "urgencia", urgente: true } },
-          { titulo: "Pode agendar", comando: { tipo: "urgencia", urgente: false } },
-        ], vinculo);
-        break;
-      case "quando":
-        zeBotoes(ctx, "Tem dia e horário de preferência, ou precisa o quanto antes?", [
-          { titulo: "O quanto antes", comando: { tipo: "urgencia", urgente: true } },
-          { titulo: "Escolher dia", comando: { tipo: "urgencia", urgente: false } },
-        ], vinculo);
+      case "regiao_quando":
+        estado.regiaoPerguntada = true;
+        if (temEnderecoSalvo(ctx)) {
+          zeBotoes(ctx, comPrefixo("Em qual bairro e quando fica bom pra você? Por exemplo: Centro, amanhã à tarde."), [
+            { titulo: "Usar meu endereço", comando: { tipo: "usar_endereco" } },
+          ], vinculo);
+        } else {
+          emitir(ctx, {
+            tipo: "pedido_localizacao",
+            texto: comPrefixo("Em qual bairro e quando fica bom pra você? Por exemplo: Centro, amanhã à tarde."),
+            acoes: [{ titulo: "Enviar localização", comando: { tipo: "abrir_localizacao" } }],
+            vinculo,
+          });
+        }
         break;
       case "regiao":
-        emitir(ctx, {
-          tipo: "pedido_localizacao",
-          texto: "Em qual região é o serviço? Pode digitar o bairro ou a região, ou tocar em Enviar localização.",
-          acoes: [{ titulo: "Enviar localização", comando: { tipo: "abrir_localizacao" } }],
-          vinculo,
-        });
+        estado.regiaoPerguntada = true;
+        if (temEnderecoSalvo(ctx)) {
+          zeBotoes(ctx, comPrefixo("Em qual bairro ou região é o serviço?"), [{ titulo: "Usar meu endereço", comando: { tipo: "usar_endereco" } }], vinculo);
+        } else {
+          emitir(ctx, {
+            tipo: "pedido_localizacao",
+            texto: comPrefixo("Em qual bairro ou região é o serviço? Pode digitar ou tocar em Enviar localização."),
+            acoes: [{ titulo: "Enviar localização", comando: { tipo: "abrir_localizacao" } }],
+            vinculo,
+          });
+        }
         break;
-      case "dia": {
+      case "quando": {
         const dias = agenda.diasComVaga(pedido, contextoAgenda(ctx));
         if (!dias.length) {
-          ze(ctx, "Não tenho horários livres nos próximos dias para essa região. Pode me dizer outra região?");
+          ze(ctx, comPrefixo("Não tenho horários livres nos próximos dias para essa região. Pode me dizer outra região?"));
           estado.etapa = "regiao";
           break;
         }
         const descricao = (periodos) => (periodos.length === 2 ? "Manhã e tarde" : periodos[0] === "manha" ? "Só de manhã" : "Só à tarde");
-        zeLista(ctx, "Qual dia fica melhor para você?", "Escolher dia", [{
+        zeLista(ctx, comPrefixo("Quando fica bom pra você?"), "Ver dias", [{
           titulo: "Dias com horário livre",
-          linhas: dias.map((item) => ({ titulo: clock.rotuloDia(item.dia, ctx.agora), descricao: descricao(item.periodos), comando: { tipo: "dia", dia: item.dia } })),
+          linhas: [
+            { titulo: "O quanto antes", descricao: "O primeiro horário livre", comando: { tipo: "urgencia", urgente: true } },
+            ...dias.slice(0, 6).map((item) => ({ titulo: clock.rotuloDia(item.dia, ctx.agora), descricao: descricao(item.periodos), comando: { tipo: "dia", dia: item.dia } })),
+          ],
         }], vinculo);
         break;
       }
-      case "periodo": {
-        const periodos = agenda.periodosComVaga(pedido, pedido.preferencia.dia, contextoAgenda(ctx));
-        const lista = periodos.length ? periodos : ["manha", "tarde"];
-        zeBotoes(ctx, "Qual período fica melhor?", lista.map((periodo) => ({ titulo: rotuloPeriodo(ctx, periodo), comando: { tipo: "periodo", periodo } })), vinculo);
-        break;
-      }
-      case "foto":
-        estado.fotoPerguntada = true;
-        zeBotoes(ctx, "Se tiver uma foto do problema, pode mandar. Ajuda o profissional a entender antes de ir.", [
-          { titulo: "Seguir sem foto", comando: { tipo: "pular_foto" } },
-        ], vinculo);
-        break;
-      case "resumo":
-        resumo(ctx, pedido);
+      case "buscar":
+        buscar(ctx, pedido, { prefixo });
         break;
       default:
         break;
     }
   }
 
-  function resumo(ctx, pedido) {
-    const estado = fluxo(ctx, pedido);
-    estado.etapa = "resumo";
-    const regiao = regiaoDe(ctx, pedido.regiao);
-    const linhas = [
-      "Confere se está tudo certo:",
-      `*Serviço:* ${servicoTexto(ctx, pedido)}`,
-    ];
-    if (pedido.urgencia === "urgente") linhas.push("*Urgência:* o quanto antes");
-    else {
-      const p = pedido.preferencia;
-      let preferencia = "sem urgência";
-      if (p.horario) preferencia = `às ${p.horario}`;
-      else if (p.depoisDe || p.antesDe) preferencia = [p.depoisDe && `depois das ${p.depoisDe}`, p.antesDe && `antes das ${p.antesDe}`].filter(Boolean).join(" e ");
-      else if (estado.periodoLivre && !p.periodo) preferencia = "qualquer horário do dia";
-      linhas.push(`*Preferência:* ${preferencia}`);
-    }
-    linhas.push(`*Região:* ${regiao.nome}`);
-    linhas.push(`*Quando:* ${pedido.urgencia === "urgente" ? "primeiro horário disponível" : quandoPreferencia(ctx, pedido)}`);
-    linhas.push(`*Fotos:* ${pedido.fotos.length ? pedido.fotos.length : "nenhuma"}`);
-    zeBotoes(ctx, linhas.join("\n"), [
-      { titulo: "Buscar profissionais", comando: { tipo: "buscar" } },
-      { titulo: "Corrigir", comando: { tipo: "corrigir" } },
-    ], vinculoPedido(pedido, ["draft"], { etapa: "resumo" }));
-  }
-
-  function anunciarEntendi(ctx, pedido, primeira) {
-    const categoria = ctx.catalogo.categorias[pedido.categoria];
-    const problema = descricaoProblema(ctx, pedido);
-    const prefixo = primeira ? "Oi! Sou o Seu Zé. " : "";
-    ze(ctx, problema ? `${prefixo}Entendi: ${problema}, serviço de ${categoria.minuscula}.` : `${prefixo}Entendi: serviço de ${categoria.minuscula}.`);
-  }
-
-  function avancar(ctx, pedido) {
+  function avancar(ctx, pedido, prefixo = "") {
     const atualizado = pedidoPorId(ctx, pedido.id);
-    perguntar(ctx, atualizado, proximaEtapa(ctx, atualizado));
-  }
-
-  function contextoDoTexto(ctx, categoria, texto) {
-    const dados = ctx.catalogo.contexto[categoria];
-    if (!dados || !dados.ja_respondido.test(texto)) return null;
-    if (categoria === "hidraulica") {
-      if (/\b(escorr\w*|jorr\w*|sem parar)\b/.test(texto)) return dados.respostas[1];
-      return dados.respostas[0];
-    }
-    if (categoria === "eletricidade") return /\b(casa toda|casa inteira|varios)\b/.test(texto) ? dados.respostas[1] : dados.respostas[0];
-    return /\bnao tenho\b/.test(texto) ? dados.respostas[1] : dados.respostas[0];
+    perguntar(ctx, atualizado, proximaEtapa(ctx, atualizado), prefixo);
   }
 
   // Monta o patch a partir dos campos extraídos. Campo já preenchido só muda com correção ou na etapa dele.
@@ -539,10 +899,16 @@
     if (campos.categoria && pode("categoria", pedido.categoria) && campos.categoria !== pedido.categoria) {
       patch.categoria = campos.categoria;
       patch.problemaId = campos.problemaId || null;
-      patch.contexto = null;
     }
-    if (campos.problemaId && (pode("problemaId", pedido.problemaId) || patch.categoria)) patch.problemaId = campos.problemaId;
+    if (campos.problemaId && (pode("problemaId", pedido.problemaId) || patch.categoria)) {
+      patch.problemaId = campos.problemaId;
+      if (!patch.categoria && !pedido.categoria) patch.categoria = catalogoPadrao.problema(campos.problemaId).categoria;
+    }
     if (campos.tipo && (pode("tipo", pedido.tipo) || patch.categoria)) patch.tipo = campos.tipo;
+    if (campos.detalhes && campos.detalhes.length) {
+      const juntos = [...new Set([...pedido.detalhes, ...campos.detalhes])];
+      if (juntos.length !== pedido.detalhes.length) patch.detalhes = juntos.slice(0, 8);
+    }
     if (campos.urgencia && pode("urgencia", pedido.urgencia)) patch.urgencia = campos.urgencia;
     if (campos.regiao && pode("regiao", pedido.regiao)) patch.regiao = campos.regiao;
     const preferencia = {};
@@ -556,9 +922,6 @@
         for (const campo of ["periodo", "horario", "depoisDe", "antesDe"]) {
           if (!preferencia[campo] && pedido.preferencia[campo]) preferencia[campo] = null;
         }
-      }
-      if (preferencia.dia && !novos.periodo && pedido.preferencia.periodo && !novos.horario) {
-        // Mantém o período quando só o dia muda.
       }
     }
     if (mudouHorario) patch.preferencia = preferencia;
@@ -575,7 +938,6 @@
       partes.push(`${regiao.artigo} ${regiao.nome}`);
     }
     if (campos.includes("categoria")) partes.push(ctx.catalogo.categorias[depois.categoria].minuscula);
-    if (campos.includes("tipo") && !campos.includes("categoria")) partes.push(ctx.catalogo.tipos[depois.tipo]);
     if (campos.includes("urgencia") && depois.urgencia === "urgente") partes.push("o quanto antes");
     if (!partes.length) return "Certo, atualizei o pedido.";
     return `Certo, mudei para ${partes.join(" e ")}.`;
@@ -592,38 +954,66 @@
     return `${nomes.slice(0, -1).join(", ")} e ${nomes[nomes.length - 1]}`;
   }
 
-  // ---------- Busca e opções ----------
+  // ---------- Busca e mensagem de opções (seção 5.4) ----------
 
-  function cartao(ctx, opcao) {
-    const item = pessoa(ctx, opcao.profissionalId);
-    const categoria = ctx.catalogo.categorias[item.categoria];
-    const regiao = regiaoDe(ctx, atual(ctx).regiao);
-    const avaliacao = item.avaliacaoSimulada.toFixed(1).replace(".", ",");
-    const linhas = [
-      `*${item.nome}* · ${categoria.nome} ⭐ ${avaliacao} · ${item.servicosSimulados} serviços (simulado)`,
-      `${agenda.descreverVagaMaiuscula(opcao.vaga, ctx.agora)} · atende ${regiao.artigo} ${regiao.nome}`,
-      `Estimativa de mão de obra: ${moeda(opcao.estimativa)} (ilustrativa)`,
-      `Faz: ${linhaFaz(item)}`,
-      item.verificacaoSimulada,
-      `Por que indiquei: ${opcao.motivo}`,
-    ];
-    ze(ctx, linhas.join("\n"), { avatar: { iniciais: profissionaisPadrao.iniciais(item.nome), cor: item.cor }, profissionalCartao: item.id });
+  function botaoPedir(ctx, item, opcoes) {
+    const primeiro = nome(item);
+    const repetido = opcoes.filter((outro) => nome(pessoa(ctx, outro.profissionalId)) === primeiro).length > 1;
+    const sobrenome = item.nome.split(" ").slice(-1)[0];
+    const rotulo = repetido ? `${primeiro} ${sobrenome.charAt(0)}.` : primeiro;
+    return `Pedir ${item.genero === "f" ? "à" : "ao"} ${rotulo}`.slice(0, LIMITES.TITULO_BOTAO);
   }
 
-  function listaEscolher(ctx, pedido, opcoes, texto) {
-    zeLista(ctx, texto || "Qual você prefere? Toque em Escolher ou escreva o nome.", "Escolher", [{
-      titulo: "Profissionais",
-      linhas: opcoes.map((opcao) => {
-        const item = pessoa(ctx, opcao.profissionalId);
-        const avaliacao = item.avaliacaoSimulada.toFixed(1).replace(".", ",");
-        return {
-          titulo: item.nome,
-          descricao: `${clock.rotuloDia(opcao.vaga.dia, ctx.agora)} ${opcao.vaga.hora} · ${moeda(opcao.estimativa)} · ⭐ ${avaliacao}`,
-          comando: { tipo: "escolher", profissionalId: opcao.profissionalId, vaga: opcao.vaga, estimativa: opcao.estimativa },
-        };
-      }),
-    }], vinculoPedido(pedido, ["draft", "declined"]));
+  function linhaAvaliacao(item) {
+    if (item.avaliacaoSimulada === null || item.avaliacaoSimulada === undefined) return "novo no Seu Zé";
+    return `⭐ ${item.avaliacaoSimulada.toFixed(1).replace(".", ",")} (${item.servicosSimulados} serviços)`;
   }
+
+  function verificado(item) {
+    return item.identidadeVerificada !== false;
+  }
+
+  function especialidadeRelevante(ctx, item, pedido) {
+    const problema = pedido.problemaId && ctx.catalogo.problema(pedido.problemaId);
+    if (!problema || !problema.especialidade || !item.especialidades.includes(problema.especialidade)) return "";
+    return (ctx.catalogo.especialidades[problema.especialidade] || "").slice(0, 30);
+  }
+
+  function textoOpcoes(ctx, pedido, opcoes, cabecalho) {
+    const regiao = regiaoDe(ctx, pedido.regiao);
+    const todosVerificados = opcoes.every((opcao) => verificado(pessoa(ctx, opcao.profissionalId)));
+    const primeiro = pessoa(ctx, opcoes[0].profissionalId);
+    const quantos = profissionalPlural(ctx, pedido.categoria, opcoes.length, primeiro);
+    const quando = quandoPreferencia(ctx, pedido);
+    const linhas = [];
+    const personalizado = fluxo(ctx, pedido).personalizado || [];
+    const onde = personalizado.includes("regiao") ? `no seu endereço, ${regiao.em}` : regiao.em;
+    const intro = cabecalho || `Achei ${quantos} ${paraProblema(ctx, pedido)}, ${onde}, ${quando === "o horário mais cedo" ? "com o horário mais cedo" : quando}.`;
+    linhas.push(`${intro}${todosVerificados ? ` ${opcoes.length > 1 ? "Todos com" : "Com"} identidade verificada (simulado):` : ""}`);
+    for (const opcao of opcoes) {
+      const item = pessoa(ctx, opcao.profissionalId);
+      const anos = item.anosExperiencia ? ` · ${item.anosExperiencia} anos` : "";
+      const segunda = [vagaCurta(ctx, opcao.vaga), `${moeda(opcao.estimativa)} estimado`];
+      const especialidade = especialidadeRelevante(ctx, item, pedido);
+      if (especialidade) segunda.push(especialidade);
+      if (!todosVerificados && !verificado(item)) segunda.push("identidade não verificada");
+      linhas.push("", `*${item.nome}* · ${linhaAvaliacao(item)}${anos}`, segunda.join(" · "));
+    }
+    linhas.push("", "Valores são estimativas de mão de obra, sem materiais. Tocar em um nome envia o pedido; nada fica reservado até a pessoa aceitar e você confirmar.");
+    return linhas.join("\n");
+  }
+
+  function mensagemOpcoes(ctx, pedido, opcoes, cabecalho) {
+    const botoes = opcoes.map((opcao) => ({
+      titulo: botaoPedir(ctx, pessoa(ctx, opcao.profissionalId), opcoes),
+      comando: { tipo: "escolher", profissionalId: opcao.profissionalId, vaga: opcao.vaga, estimativa: opcao.estimativa },
+    }));
+    if (opcoes.length < 3) botoes.push({ titulo: "Outro horário", comando: { tipo: "outro_horario_cliente" } });
+    return zeBotoes(ctx, textoOpcoes(ctx, pedido, opcoes, cabecalho), botoes, vinculoPedido(pedido, ["draft", "declined", "selected"], { etapa: "opcoes" }),
+      { rodape: "Avaliações e valores simulados", longa: true, opcoes: true });
+  }
+
+  const SAUDACAO_NOVO = "Oi! Eu sou o Seu Zé 👋";
 
   function buscar(ctx, pedido, opcoes = {}) {
     if (ctx.s.emergencia) {
@@ -632,47 +1022,86 @@
     }
     const estado = fluxo(ctx, pedido);
     if (opcoes.ordem) estado.ordem = opcoes.ordem;
-    const excluir = [...estado.excluir];
-    const resultado = agenda.buscar(pedido, contextoAgenda(ctx, { ordem: estado.ordem, excluir, preferir: opcoes.preferir || null }));
+    const resultado = agenda.buscar(pedido, contextoAgenda(ctx, { ordem: estado.ordem, excluir: [...estado.excluir], preferir: opcoes.preferir || estado.preferir || null }));
     estado.opcoes = resultado;
-    const regiao = regiaoDe(ctx, pedido.regiao);
+    estado.etapa = "opcoes";
+    const prefixo = opcoes.prefixo || "";
     if (!resultado.length) {
       estado.etapa = "sem_opcoes";
-      if (opcoes.intro) ze(ctx, opcoes.intro);
       const quando = quandoTexto(ctx, pedido);
-      ze(ctx, `Não encontrei ninguém livre ${quando}.`);
-      const alternativas = agenda.alternativas(pedido, contextoAgenda(ctx, { excluir }));
+      const alternativas = agenda.alternativas(pedido, contextoAgenda(ctx, { excluir: [...estado.excluir] }));
+      const inicio = `${prefixo}${opcoes.intro ? `${opcoes.intro} ` : ""}Não encontrei ninguém livre ${quando}${pedido.regiao ? ` ${regiaoDe(ctx, pedido.regiao).em}` : ""}.`;
       if (!alternativas.length) {
-        ze(ctx, "Não tenho horários livres nos próximos dias para essa região. Se quiser, me diga outra região.");
+        ze(ctx, `${inicio} Nos próximos dias também não tenho horário nessa região. Se quiser, me diga outra região.`);
         return;
       }
-      zeBotoes(ctx, "Tenho estes horários livres. Se preferir, pode digitar outro dia.", alternativas.map((alternativa) => ({
-        titulo: alternativa.titulo, comando: { tipo: "alternativa", dia: alternativa.dia, periodo: alternativa.periodo },
+      zeBotoes(ctx, `${inicio} Tenho estes horários livres; se preferir, escreva outro dia.`, alternativas.map((alternativa) => ({
+        titulo: alternativa.titulo.slice(0, LIMITES.TITULO_BOTAO), comando: { tipo: "alternativa", dia: alternativa.dia, periodo: alternativa.periodo },
       })), vinculoPedido(pedido, ["draft", "declined"]));
       return;
     }
-    estado.etapa = "opcoes";
-    const quantidade = resultado.length === 1 ? "1 profissional" : `${resultado.length} profissionais`;
-    if (opcoes.intro) ze(ctx, opcoes.intro);
-    else if (estado.ordem === "preco" && opcoes.reordenado) ze(ctx, "Ordenei pela estimativa de mão de obra, da menor para a maior:");
-    else ze(ctx, `Encontrei ${quantidade} para ${quandoPreferencia(ctx, pedido)} na região ${regiao.nome}:`);
-    for (const opcao of resultado) cartao(ctx, opcao);
-    listaEscolher(ctx, pedido, resultado);
+    let cabecalho = null;
+    if (opcoes.intro) cabecalho = `${opcoes.intro}`;
+    else if (opcoes.reordenado) cabecalho = { preco: "Ordenei pelo menor valor estimado:", cedo: "Ordenei pelo horário mais cedo:", avaliacao: "Ordenei pela melhor avaliação:" }[estado.ordem] || null;
+    if (opcoes.saudacaoNome) {
+      const intro = textoOpcoes(ctx, pedido, resultado, null).split("\n")[0];
+      cabecalho = `Oi, ${primeiroNomeCliente(ctx)}! ${intro.replace(/ (Todos com|Com) identidade verificada \(simulado\):$/, "")}`;
+    }
+    if (prefixo && !cabecalho) {
+      const intro = textoOpcoes(ctx, pedido, resultado, null).split("\n")[0].replace(/ (Todos com|Com) identidade verificada \(simulado\):$/, "");
+      cabecalho = `${prefixo}${intro}`;
+    } else if (prefixo) cabecalho = `${prefixo}${cabecalho}`;
+    mensagemOpcoes(ctx, pedido, resultado, cabecalho);
   }
 
+  // Detalhes de um profissional, a pedido do cliente (até 6 linhas, com o botão de pedir).
+  function detalhes(ctx, pedido, profissionalId) {
+    const item = pessoa(ctx, profissionalId);
+    const opcao = pedido ? (fluxo(ctx, pedido).opcoes || []).find((itemOpcao) => itemOpcao.profissionalId === profissionalId) : null;
+    const faz = item.especialidades.map((chave) => ctx.catalogo.especialidades[chave]).filter(Boolean);
+    const linhas = [
+      `*${item.nome}* · ${linhaAvaliacao(item)} (simulado)`,
+      `Faz: ${faz.length > 1 ? `${faz.slice(0, -1).join(", ")} e ${faz[faz.length - 1]}` : faz.join("")}`,
+      `${item.anosExperiencia ? `${item.anosExperiencia} anos de experiência · ` : ""}${verificado(item) ? "identidade verificada pela equipe (simulado)" : "identidade não verificada"}`,
+    ];
+    if (opcao) {
+      linhas.push(`Para o seu pedido: ${vagaCurta(ctx, opcao.vaga)} · ${moeda(opcao.estimativa)} estimado`);
+      linhas.push(`Por que indiquei: ${opcao.motivo}`);
+      ctx.s.ultimoProfissional = item.id;
+      zeBotoes(ctx, linhas.join("\n"), [{
+        titulo: botaoPedir(ctx, item, fluxo(ctx, pedido).opcoes),
+        comando: { tipo: "escolher", profissionalId: item.id, vaga: opcao.vaga, estimativa: opcao.estimativa },
+      }], vinculoPedido(pedido, ["draft", "declined", "selected"], { etapa: "opcoes" }), { avatar: { iniciais: profissionaisPadrao.iniciais(item.nome), cor: item.cor }, longa: true });
+      return;
+    }
+    ctx.s.ultimoProfissional = item.id;
+    ze(ctx, linhas.join("\n"), { avatar: { iniciais: profissionaisPadrao.iniciais(item.nome), cor: item.cor }, longa: true });
+  }
+
+  // D1: escolher já envia o pedido, depois do guarda de sessão.
   function escolher(ctx, pedido, opcao) {
-    const escolhido = model.escolher(pedido, opcao.profissionalId, opcao.vaga, opcao.estimativa);
-    if (escolhido === pedido) {
+    if (ctx.s.emergencia) {
+      lembrarEmergencia(ctx);
+      return;
+    }
+    const contexto = contextoAgenda(ctx, { excetoPedidoId: pedido.id });
+    if (!agenda.vagaLivre(opcao.vaga, contexto)) {
+      const item = pessoa(ctx, opcao.profissionalId);
+      buscar(ctx, pedido, { intro: `O horário ${daONome(item)} ${agenda.descreverVaga(opcao.vaga, ctx.agora)} acabou de ser ocupado.` });
+      return;
+    }
+    const escolhido = pedido.estado === "selected" ? pedido : model.escolher(pedido, opcao.profissionalId, opcao.vaga, opcao.estimativa);
+    if (escolhido === pedido && pedido.estado !== "selected") {
       ze(ctx, fraseStatus(ctx));
       return;
     }
-    salvar(ctx, escolhido);
-    fluxo(ctx, escolhido).etapa = "escolhido";
+    const salvo = salvar(ctx, escolhido, "cliente");
+    fluxo(ctx, salvo).etapa = "escolhido";
     const item = pessoa(ctx, opcao.profissionalId);
-    zeBotoes(ctx, `Você escolheu ${oNome(item)}: ${agenda.descreverVaga(opcao.vaga, ctx.agora)}, estimativa de ${moeda(opcao.estimativa)} (ilustrativa). Posso enviar o pedido para ${ela(item)}? Nada fica reservado ainda.`, [
-      { titulo: "Enviar pedido", comando: { tipo: "enviar" } },
-      { titulo: "Ver outras opções", comando: { tipo: "ver_outras" } },
-    ], vinculoPedido(escolhido, ["selected"]));
+    ctx.s.ultimoProfissional = item.id;
+    const comando = { tipo: "escolher", pedidoId: salvo.id, profissionalId: opcao.profissionalId, vaga: opcao.vaga, estimativa: opcao.estimativa };
+    if (!exigir(ctx, "enviar_pedido", comando, salvo, { para: paraONome(item) })) return;
+    enviar(ctx, salvo);
   }
 
   function escolherPorTexto(ctx, pedido, escolha) {
@@ -682,54 +1111,76 @@
     if (escolha.ids) opcao = opcoes.find((item) => escolha.ids.includes(item.profissionalId));
     else if (escolha.criterio === "cedo") opcao = [...opcoes].sort((a, b) => a.vaga.inicio - b.vaga.inicio)[0];
     else if (escolha.criterio === "barato") opcao = [...opcoes].sort((a, b) => a.estimativa - b.estimativa)[0];
-    else if (escolha.criterio === "avaliacao") opcao = [...opcoes].sort((a, b) => pessoa(ctx, b.profissionalId).avaliacaoSimulada - pessoa(ctx, a.profissionalId).avaliacaoSimulada)[0];
+    else if (escolha.criterio === "avaliacao") opcao = [...opcoes].sort((a, b) => (pessoa(ctx, b.profissionalId).avaliacaoSimulada || 0) - (pessoa(ctx, a.profissionalId).avaliacaoSimulada || 0))[0];
     else if (typeof escolha.indice === "number") opcao = escolha.indice === -1 ? opcoes[opcoes.length - 1] : opcoes[escolha.indice];
     if (!opcao && escolha.ids) {
       const item = pessoa(ctx, escolha.ids[0]);
-      ze(ctx, `${capitalizar(oNome(item))} não está entre as opções para esse pedido. Pode escolher uma das opções da lista.`);
+      if (!item) return false;
+      ze(ctx, `${capitalizar(oNome(item))} não está entre as opções para esse pedido. Pode tocar no nome de quem aparece na lista.`);
       return true;
     }
     if (!opcao) return false;
-    escolher(ctx, pedido, opcao);
+    const base = pedido.estado === "selected" ? salvar(ctx, model.verOutras(pedido)) : pedido;
+    escolher(ctx, base, opcao);
     return true;
   }
 
-  // ---------- Profissional: template e respostas ----------
+  // ---------- Profissional: pedido e respostas ----------
+
+  function urgenciaTexto(pedido) {
+    return pedido.urgencia === "urgente" ? "sim, o quanto antes" : "não";
+  }
+
+  function linhasDoPedido(ctx, pedido) {
+    const regiao = regiaoDe(ctx, pedido.regiao);
+    const problema = ctx.catalogo.problema(pedido.problemaId);
+    const linhas = [
+      resumoProblema(ctx, pedido),
+      `Região: ${regiao.nome}`,
+      `Quando: ${agenda.descreverVaga(pedido.vaga, ctx.agora)}`,
+      `Urgência: ${urgenciaTexto(pedido)}`,
+      `Fotos: ${pedido.fotos ? pedido.fotos : "nenhuma"}`,
+      `Estimativa de mão de obra: ${moeda(pedido.estimativa)}`,
+    ];
+    if (problema && problema.pergunta) linhas.push(`Pode ser bom confirmar: ${problema.pergunta}.`);
+    return linhas;
+  }
 
   function enviarTemplate(ctx, pedido, remarcacao = false) {
     const item = pessoa(ctx, pedido.profissionalId);
-    const regiao = regiaoDe(ctx, pedido.regiao);
-    const categoria = ctx.catalogo.categorias[pedido.categoria];
-    const foto = pedido.fotos.length ? ctx.s.fotos[pedido.fotos[0]] : null;
-    const linhas = [
-      `*Serviço:* ${categoria.nome}${pedido.problemaId ? `, ${descricaoProblema(ctx, pedido)}` : ""}`,
-      `*Problema:* ${pedido.problema}`,
-      `*Tipo:* ${ctx.catalogo.tipos[pedido.tipo || "reparo"]}`,
-      `*Região:* ${regiao.nome}`,
-      `*Quando:* ${agenda.descreverVaga(pedido.vaga, ctx.agora)}`,
-      `*Urgência:* ${pedido.urgencia === "urgente" ? "Urgente" : "sem urgência"}`,
-    ];
-    if (pedido.contexto) linhas.push(`*Contexto:* ${pedido.contexto}`);
-    linhas.push(`Sua estimativa cadastrada: ${moeda(pedido.estimativa)}`);
-    ctx.s.proAtivo = item.id;
+    const refs = ctx.s.fotosDoPedido[pedido.id] || [];
+    const foto = refs.length ? ctx.s.fotos[refs[0]] : null;
     emitir(ctx, {
       conversa: "profissional",
       profissionalId: item.id,
       tipo: "template",
       titulo: remarcacao ? "Remarcação 🔧" : "Novo pedido 🔧",
       cabecalho: foto ? { imagem: { src: foto.src, alt: foto.alt } } : null,
-      texto: linhas.join("\n"),
+      texto: linhasDoPedido(ctx, pedido).join("\n"),
       rodape: "Responda em até 15 min (simulado)",
       acoes: [
         { titulo: "Aceitar", comando: { tipo: "pro_aceitar" } },
-        { titulo: "Recusar", comando: { tipo: "pro_recusar" } },
         { titulo: "Outro horário", comando: { tipo: "pro_outro" } },
+        { titulo: "Recusar", comando: { tipo: "pro_recusar" } },
       ],
       vinculo: vinculoPedido(pedido, ["pending"]),
+      longa: true,
     });
   }
 
-  function enviar(ctx, pedido) {
+  function textoEnviado(ctx, pedido, item, saudacao = "") {
+    const vaga = agenda.descreverVaga(pedido.vaga, ctx.agora);
+    const foto = pedido.fotos ? "" : ` Se quiser, mande uma foto do problema para ${ela(item)} ver antes.`;
+    const corpo = variar(pedido.id, [
+      `pedi ${paraONome(item)}: ${vaga}. Nada fica reservado até ${ela(item)} aceitar e você confirmar.`,
+      `mandei o pedido ${paraONome(item)}: ${vaga}. Nada fica reservado até ${ela(item)} aceitar e você confirmar.`,
+      `seu pedido foi ${paraONome(item)}: ${vaga}. Ainda não está reservado: falta ${ela(item)} aceitar e você confirmar.`,
+    ]);
+    const abertura = saudacao ? `Pronto, ${saudacao}. ${capitalizar(corpo)}` : `${variar(pedido.id, ["Pronto", "Feito", "Certo"])}, ${corpo}`;
+    return `${abertura}${foto}`;
+  }
+
+  function enviar(ctx, pedido, opcoes = {}) {
     if (ctx.s.emergencia) {
       lembrarEmergencia(ctx);
       return;
@@ -739,51 +1190,69 @@
       ze(ctx, fraseStatus(ctx));
       return;
     }
-    salvar(ctx, enviado);
-    const item = pessoa(ctx, enviado.profissionalId);
-    ze(ctx, `Pedido enviado ${paraONome(item)}. ${capitalizar(ela(item))} costuma responder em ${item.tempoRespostaSimulado} (simulado). Te aviso aqui assim que ${ela(item)} responder.`);
-    enviarTemplate(ctx, enviado);
+    const salvo = salvar(ctx, enviado, "cliente");
+    fluxo(ctx, salvo).etapa = "enviado";
+    const item = pessoa(ctx, salvo.profissionalId);
+    ze(ctx, textoEnviado(ctx, salvo, item, opcoes.saudacao || ctx.saudacaoEnvio || ""));
+    enviarTemplate(ctx, salvo);
+    oferecerProximoDaFila(ctx, salvo);
   }
 
   function aceitarPeloProfissional(ctx, pedido) {
     const aceito = model.aceitar(pedido);
     if (aceito === pedido) return;
-    salvar(ctx, aceito);
-    const item = pessoa(ctx, aceito.profissionalId);
-    proMsg(ctx, item.id, "Combinado. Avisei o cliente e agora falta ele confirmar.");
-    const regiao = regiaoDe(ctx, aceito.regiao);
-    zeBotoes(ctx, `Boa notícia: ${oNome(item)} aceitou${aceito.remarcacao ? " a remarcação" : ""}. ${agenda.descreverVagaMaiuscula(aceito.vaga, ctx.agora)}, ${regiao.em}. ${estimativaTexto(aceito.estimativa).replace(" Materiais à parte.", "")} Posso confirmar?`, [
+    const salvo = salvar(ctx, aceito, "profissional");
+    const item = pessoa(ctx, salvo.profissionalId);
+    proMsg(ctx, item.id, `Combinado. Avisei ${nomeClienteDoPedido(ctx, salvo) === "cliente removido" ? "o cliente" : nomeClienteDoPedido(ctx, salvo)}; o serviço fica garantido quando o cliente confirmar.`);
+    naConversaDe(ctx, salvo, () => {
+      ctx.s.atualId = salvo.id;
+      mensagemAceite(ctx, salvo);
+    });
+  }
+
+  function mensagemAceite(ctx, pedido) {
+    const item = pessoa(ctx, pedido.profissionalId);
+    const regiao = regiaoDe(ctx, pedido.regiao);
+    const vaga = agenda.descreverVaga(pedido.vaga, ctx.agora);
+    const inicio = variar(pedido.id, [
+      `${capitalizar(oNome(item))} aceitou${pedido.remarcacao ? " a remarcação" : ""}: ${vaga}, ${regiao.em}.`,
+      `Boa notícia: ${oNome(item)} aceitou${pedido.remarcacao ? " a remarcação" : ""}, ${vaga}, ${regiao.em}.`,
+      `${capitalizar(oNome(item))} pode ir${pedido.remarcacao ? " no novo horário" : ""}: ${vaga}, ${regiao.em}.`,
+    ]);
+    zeBotoes(ctx, `${inicio} Estimativa de mão de obra: ${moeda(pedido.estimativa)} (ilustrativa); o valor final você combina com ${ela(item)}, e materiais ficam à parte. Posso confirmar?`, [
       { titulo: "Confirmar", comando: { tipo: "confirmar" } },
-      { titulo: "Trocar profissional", comando: { tipo: "trocar" } },
+      { titulo: "Ver outras opções", comando: { tipo: "ver_outras" } },
       { titulo: "Cancelar", comando: { tipo: "cancelar" } },
-    ], vinculoPedido(aceito, ["accepted"]));
+    ], vinculoPedido(pedido, ["accepted"]), { longa: true, confirmacaoMensagem: true });
   }
 
   function recusarPeloProfissional(ctx, pedido, comLista = true) {
     const recusado = model.recusar(pedido);
     if (recusado === pedido) return;
-    salvar(ctx, recusado);
+    const salvo = salvar(ctx, recusado, "profissional");
     const item = pessoa(ctx, pedido.profissionalId);
     if (comLista) {
       proLista(ctx, item.id, "Tudo bem, avisei o cliente. Se quiser, me conta o motivo. É opcional.", "Motivo", [{
         titulo: "Motivo da recusa",
         linhas: ["Sem agenda", "Fora da minha região", "Não faço esse serviço", "Outro"].map((motivo) => ({ titulo: motivo, comando: { tipo: "pro_motivo", motivo } })),
-      }], vinculoPedido(recusado, ["declined", "draft", "selected", "pending", "countered", "accepted", "reserved"]));
+      }], vinculoPedido(salvo, ["declined", "draft", "selected", "pending", "countered", "accepted", "reserved"]));
     } else {
       proMsg(ctx, item.id, "Tudo bem, avisei o cliente.");
     }
-    const resultado = agenda.buscar(recusado, contextoAgenda(ctx, { ordem: fluxo(ctx, recusado).ordem, excluir: fluxo(ctx, recusado).excluir }));
-    if (resultado.length) {
-      buscar(ctx, recusado, { intro: `${capitalizar(oNome(item))} não vai conseguir atender. Separei outras opções para você:` });
-      fluxo(ctx, recusado).etapa = "opcoes";
-    } else {
-      buscar(ctx, recusado, { intro: `${capitalizar(oNome(item))} não vai conseguir atender.` });
-    }
+    naConversaDe(ctx, salvo, () => {
+      ctx.s.atualId = salvo.id;
+      const intro = variar(salvo.id, [
+        `${capitalizar(oNome(item))} não vai conseguir nesse horário. Isso acontece; olha quem tem vaga:`,
+        `${capitalizar(oNome(item))} não pode dessa vez. Separei outras opções:`,
+        `Dessa vez ${oNome(item)} não consegue. Veja quem tem vaga:`,
+      ]);
+      buscar(ctx, salvo, { intro });
+    });
   }
 
   function listaOutroHorario(ctx, pedido) {
     const item = pessoa(ctx, pedido.profissionalId);
-    const vagas = agenda.vagasDoProfissional(item, contextoAgenda(ctx), pedido.vaga.inicio);
+    const vagas = agenda.vagasDoProfissional(item, contextoAgenda(ctx, { excetoPedidoId: pedido.id }), pedido.vaga.inicio);
     if (!vagas.length) {
       proMsg(ctx, item.id, "Não encontrei outros horários livres na sua agenda nos próximos dias.");
       return;
@@ -799,26 +1268,48 @@
   }
 
   function proporHorario(ctx, pedido, vaga) {
+    if (!agenda.vagaLivre(vaga, contextoAgenda(ctx, { excetoPedidoId: pedido.id }))) {
+      proMsg(ctx, pedido.profissionalId, "Esse horário não está mais livre. Escolha outro, por favor.");
+      listaOutroHorario(ctx, pedido);
+      return;
+    }
     const proposto = model.proporHorario(pedido, vaga);
     if (proposto === pedido) return;
-    salvar(ctx, proposto);
+    const salvo = salvar(ctx, proposto, "profissional");
     const item = pessoa(ctx, pedido.profissionalId);
     proMsg(ctx, item.id, "Enviei a proposta ao cliente. Te aviso quando ele responder.");
-    const mesmoDia = pedido.vaga.dia === vaga.dia;
-    const antes = mesmoDia ? `às ${pedido.vaga.hora}` : agenda.descreverVaga(pedido.vaga, ctx.agora);
+    naConversaDe(ctx, salvo, () => {
+      ctx.s.atualId = salvo.id;
+      mensagemContraproposta(ctx, salvo, pedido.vaga);
+    });
+  }
+
+  function mensagemContraproposta(ctx, pedido, vagaAntes) {
+    const item = pessoa(ctx, pedido.profissionalId);
+    const vaga = pedido.vagaProposta;
+    const antes = vagaAntes ? (vagaAntes.dia === vaga.dia ? `às ${vagaAntes.hora}` : agenda.descreverVaga(vagaAntes, ctx.agora)) : "no horário pedido";
     zeBotoes(ctx, `${capitalizar(oNome(item))} não consegue ${antes}, mas pode ${agenda.descreverVaga(vaga, ctx.agora)}. Serve?`, [
       { titulo: "Serve, confirmar", comando: { tipo: "aceitar_proposta" } },
       { titulo: "Ver outras opções", comando: { tipo: "ver_outras" } },
-    ], vinculoPedido(proposto, ["countered"]));
+    ], vinculoPedido(pedido, ["countered"]));
+  }
+
+  function textoConfirmado(ctx, pedido) {
+    const item = pessoa(ctx, pedido.profissionalId);
+    const vaga = agenda.descreverVaga(pedido.vaga, ctx.agora);
+    return variar(pedido.id, [
+      `Confirmado ✅ ${item.nome}, ${vaga}, no endereço de demonstração. Se precisar remarcar ou cancelar, é só me escrever.`,
+      `Tudo certo ✅ ${item.nome} vai ${vaga} ao endereço de demonstração. Para remarcar ou cancelar, é só me escrever.`,
+      `Combinado ✅ ${item.nome}, ${vaga}, no endereço de demonstração. Se precisar mudar, é só me escrever.`,
+    ]);
   }
 
   function confirmarReserva(ctx, reservado) {
     const item = pessoa(ctx, reservado.profissionalId);
-    const regiao = regiaoDe(ctx, reservado.regiao);
     fluxo(ctx, reservado).etapa = "reservado";
-    ze(ctx, `Pronto, está confirmado ✅ ${item.nome}, ${agenda.descreverVaga(reservado.vaga, ctx.agora)}.`);
-    ze(ctx, `Nesta demonstração, uso um endereço fictício: ${ctx.config.ENDERECO_DEMONSTRACAO}, ${regiao.nome}. Se precisar remarcar ou cancelar, é só me escrever aqui.`);
-    proMsg(ctx, item.id, `Confirmado ✅ Cliente de demonstração. Endereço fictício: ${ctx.config.ENDERECO_DEMONSTRACAO}, ${regiao.nome}. ${agenda.descreverVagaMaiuscula(reservado.vaga, ctx.agora)}.`);
+    ze(ctx, textoConfirmado(ctx, reservado));
+    const regiao = regiaoDe(ctx, reservado.regiao);
+    proMsg(ctx, item.id, `Confirmado ✅ ${nomeClienteDoPedido(ctx, reservado)}, ${agenda.descreverVaga(reservado.vaga, ctx.agora)}, ${regiao.em}. O endereço aparece aqui quando você pedir, com a sessão ativa.`);
   }
 
   function confirmar(ctx, pedido) {
@@ -826,13 +1317,13 @@
       lembrarEmergencia(ctx);
       return;
     }
+    if (!exigir(ctx, "confirmar", { tipo: "confirmar", pedidoId: pedido.id }, pedido)) return;
     const reservado = model.confirmar(pedido);
     if (reservado === pedido) {
       ze(ctx, fraseStatus(ctx));
       return;
     }
-    salvar(ctx, reservado);
-    confirmarReserva(ctx, reservado);
+    confirmarReserva(ctx, salvar(ctx, reservado, "cliente"));
   }
 
   function aceitarProposta(ctx, pedido) {
@@ -840,35 +1331,44 @@
       lembrarEmergencia(ctx);
       return;
     }
+    if (!exigir(ctx, "aceitar_contraproposta", { tipo: "aceitar_proposta", pedidoId: pedido.id }, pedido)) return;
+    if (!agenda.vagaLivre(pedido.vagaProposta, contextoAgenda(ctx, { excetoPedidoId: pedido.id }))) {
+      const item = pessoa(ctx, pedido.profissionalId);
+      const depois = salvar(ctx, model.verOutras(pedido), "sistema");
+      buscar(ctx, depois, { intro: `O horário que ${oNome(item)} propôs acabou de ser ocupado.` });
+      return;
+    }
     const reservado = model.aceitarProposta(pedido);
     if (reservado === pedido) {
       ze(ctx, fraseStatus(ctx));
       return;
     }
-    salvar(ctx, reservado);
-    confirmarReserva(ctx, reservado);
+    confirmarReserva(ctx, salvar(ctx, reservado, "cliente"));
   }
 
   function verOutras(ctx, pedido) {
     const antes = pedido;
-    const depois = model.verOutras(pedido);
+    if (pedido.estado === "draft") {
+      buscar(ctx, pedido);
+      return;
+    }
+    if (enviadoAoProfissional(pedido) && !exigir(ctx, "trocar_profissional", { tipo: "ver_outras", pedidoId: pedido.id }, pedido)) return;
+    let depois = model.verOutras(pedido);
+    if (depois === pedido && ["pending", "accepted"].includes(pedido.estado)) depois = model.trocarProfissional(pedido);
     if (depois === pedido) {
       ze(ctx, fraseStatus(ctx));
       return;
     }
-    salvar(ctx, depois);
+    depois = salvar(ctx, depois, "cliente");
     const item = pessoa(ctx, antes.profissionalId);
     const estado = fluxo(ctx, depois);
     if (item && !estado.excluir.includes(item.id)) estado.excluir.push(item.id);
-    if (antes.estado === "countered") {
-      proMsg(ctx, item.id, "O cliente preferiu ver outras opções e esta solicitação foi cancelada.");
-    }
+    if (item && enviadoAoProfissional(antes)) proMsg(ctx, item.id, "O cliente preferiu ver outras opções e este pedido foi cancelado.");
     buscar(ctx, depois);
   }
 
   function pedirConclusao(ctx, pedido) {
     const item = pessoa(ctx, pedido.profissionalId);
-    ctx.s.proAtivo = item.id;
     proBotoes(ctx, item.id, "Conseguiu finalizar o serviço?", [{ titulo: "Concluí", comando: { tipo: "pro_concluir" } }], vinculoPedido(pedido, ["reserved"]));
   }
 
@@ -881,32 +1381,34 @@
     ], vinculoPedido(pedido, ["reserved"]));
   }
 
+  // Conclusão: o serviço entra no histórico das duas partes neste momento (seção 6.9).
   function concluir(ctx, pedido, valorFinal) {
     const concluido = model.concluir(pedido, valorFinal);
     if (concluido === pedido) return false;
-    salvar(ctx, concluido);
+    const salvo = salvar(ctx, concluido, "profissional");
     ctx.s.aguardandoValor = null;
-    const item = pessoa(ctx, concluido.profissionalId);
-    const conta = valores(ctx, concluido);
+    const item = pessoa(ctx, salvo.profissionalId);
+    const conta = valores(ctx, salvo);
     proMsg(ctx, item.id, `Registrado. Valor final: ${moeda(conta.valorFinal, true)}. Comissão do Seu Zé (${Math.round(ctx.config.COMISSAO * 100)}%): ${moeda(conta.comissao, true)}. Você recebe: ${moeda(conta.liquido, true)}. Nesta demonstração nada é cobrado.`);
-    if (!ctx.s.planoProOferecido) {
+    if (!ctx.s.planoProOferecido && ctx.s.proAtivo === item.id) {
       ctx.s.planoProOferecido = true;
       proBotoes(ctx, item.id, `Estamos estudando um plano opcional para profissionais, com perfil e agenda, por ${moeda(ctx.config.PLANO_PRO_MENSAL)} ao mês. Ele não muda a ordem em que você aparece para os clientes. Quer saber mais?`, [
         { titulo: "Saber mais", comando: { tipo: "pro_plano", saber: true } },
         { titulo: "Agora não", comando: { tipo: "pro_plano", saber: false } },
       ], null);
     }
-    ze(ctx, `Oi! ${capitalizar(oNome(item))} marcou o serviço como concluído.`);
-    ze(ctx, `Valor final de mão de obra informado ${pelo(item)} ${nome(item)}: ${moeda(conta.valorFinal)} (simulado). Materiais, se houver, são combinados diretamente.`);
-    zeBotoes(ctx, "Deu tudo certo?", [
-      { titulo: "Deu certo", comando: { tipo: "deu_certo" } },
-      { titulo: "Tive um problema", comando: { tipo: "tive_problema" } },
-    ], vinculoPedido(concluido, ["completed"]));
-    fluxo(ctx, concluido).etapa = "pos_servico";
+    naConversaDe(ctx, salvo, () => {
+      ctx.s.atualId = salvo.id;
+      zeBotoes(ctx, `${capitalizar(oNome(item))} marcou o serviço como concluído. Valor final de mão de obra: ${moeda(conta.valorFinal)} (simulado); materiais, se houver, são combinados direto. Deu tudo certo?`, [
+        { titulo: "Deu certo", comando: { tipo: "deu_certo" } },
+        { titulo: "Tive um problema", comando: { tipo: "tive_problema" } },
+      ], vinculoPedido(salvo, ["completed"]));
+      fluxo(ctx, salvo).etapa = "pos_servico";
+    });
     return true;
   }
 
-  // ---------- Emergência ----------
+  // ---------- Emergência (regras da v2, antes de qualquer interpretação) ----------
 
   const TEXTOS_EMERGENCIA = Object.freeze({
     gas: "Cheiro de gás pode ser perigoso. Não acenda fogo e não ligue nem desligue interruptores ou aparelhos. Saia do local com as pessoas e, já do lado de fora, ligue para o Corpo de Bombeiros (193) ou para o atendimento de emergência da distribuidora de gás.",
@@ -916,12 +1418,17 @@
   });
   const SEGUNDA_EMERGENCIA = "Eu não faço atendimento de emergência. Quando o local estiver seguro, posso procurar um profissional para o reparo.";
 
-  function emergencia(ctx, tipo, conversa, texto) {
+  function emergencia(ctx, tipo, conversa, analise) {
     const destino = conversa === "profissional" ? ctx.s.proAtivo : null;
-    const enviar = (mensagem, extra) => (conversa === "profissional" ? proMsg(ctx, destino, mensagem, extra) : ze(ctx, mensagem, extra));
+    const enviarTexto = (mensagem, extra) => (conversa === "profissional" ? proMsg(ctx, destino, mensagem, extra) : ze(ctx, mensagem, extra));
     if (conversa === "profissional") ctx.s.emergenciaPro = { tipo };
-    else ctx.s.emergencia = { tipo, texto: ctx.s.emergencia ? ctx.s.emergencia.texto : texto };
-    enviar(TEXTOS_EMERGENCIA[tipo]);
+    else {
+      const anterior = ctx.s.emergencia;
+      ctx.s.emergencia = { tipo, campos: anterior ? anterior.campos : null, categoria: anterior ? anterior.categoria : null };
+      const campos = analise ? analise.campos : null;
+      if (campos && campos.categoria) ctx.s.emergencia.categoria = campos.categoria;
+    }
+    enviarTexto(TEXTOS_EMERGENCIA[tipo]);
     emitir(ctx, {
       conversa, profissionalId: destino, tipo: "botoes", texto: SEGUNDA_EMERGENCIA,
       acoes: [{ titulo: "Já está seguro", comando: { tipo: conversa === "profissional" ? "seguro_pro" : "seguro" } }],
@@ -933,102 +1440,99 @@
     const destino = conversa === "profissional" ? ctx.s.proAtivo : null;
     emitir(ctx, {
       conversa, profissionalId: destino, tipo: "botoes",
-      texto: "Por segurança, só sigo quando o local estiver seguro. Quando estiver, toque em Já está seguro ou me escreva que está seguro.",
+      texto: "Por segurança, só sigo quando o local estiver seguro. Anotei o que você me disse. Quando estiver seguro, toque em Já está seguro.",
       acoes: [{ titulo: "Já está seguro", comando: { tipo: conversa === "profissional" ? "seguro_pro" : "seguro" } }],
       vinculo: { emergencia: conversa },
     });
   }
 
+  // B10: guarda os dados dados durante o bloqueio, sem buscar nem agendar.
+  function anotarDuranteEmergencia(ctx, analise) {
+    const campos = analise.campos;
+    const registro = ctx.s.emergencia;
+    if (!temDados(campos)) return;
+    const juntos = registro.campos ? { ...registro.campos } : { preferencia: {}, detalhes: [] };
+    for (const campo of ["categoria", "problemaId", "tipo", "urgencia", "regiao"]) if (campos[campo]) juntos[campo] = campos[campo];
+    if (campos.categoria && campos.categoria !== juntos.categoria) juntos.problemaId = campos.problemaId || null;
+    juntos.preferencia = { ...(juntos.preferencia || {}), ...campos.preferencia };
+    juntos.detalhes = [...new Set([...(juntos.detalhes || []), ...(campos.detalhes || [])])];
+    registro.campos = juntos;
+  }
+
   function liberarEmergencia(ctx) {
     const registro = ctx.s.emergencia;
     ctx.s.emergencia = null;
-    ze(ctx, "Que bom que está tudo seguro. Agora posso procurar um profissional para o reparo.");
+    const abertura = "Que bom que está tudo seguro.";
     let pedido = atual(ctx);
-    if (registro && registro.texto) {
-      const analise = nlu.analisar(registro.texto, { agora: ctx.agora, config: ctx.config });
-      analise.intencao = { nome: "dados" };
-      analise.campos = { ...analise.campos, problemaId: null };
-      if ((analise.campos.categoria || analise.campos.ambiguo) && (!pedido || !model.emAndamento(pedido) || !pedidoComDados(pedido))) {
-        if (!pedido || !model.emAndamento(pedido)) pedido = novoPedido(ctx);
-        receberProblema(ctx, pedido, analise, false);
-        return;
-      }
+    const campos = registro && registro.campos ? registro.campos : (registro && registro.categoria ? { categoria: registro.categoria, preferencia: {}, detalhes: [] } : null);
+    if (campos && (campos.categoria || campos.problemaId || campos.regiao || Object.keys(campos.preferencia || {}).length)) {
+      if (!pedido || !model.emAndamento(pedido) || pedido.estado !== "draft") pedido = novoPedido(ctx);
+      const patch = patchDeCampos(pedido, { ...campos, ambiguo: null, correcao: false, escolha: null, sinal: false, servicoTermo: true }, {});
+      salvar(ctx, model.alterar(pedido, patch).pedido);
+      avancar(ctx, pedidoPorId(ctx, pedido.id), `${abertura} `);
+      return;
     }
     if (pedido && pedido.estado === "draft" && pedidoComDados(pedido)) {
       const etapa = fluxo(ctx, pedido).etapa;
-      if (["opcoes", "sem_opcoes"].includes(etapa)) buscar(ctx, pedido);
-      else avancar(ctx, pedido);
+      if (["opcoes", "sem_opcoes"].includes(etapa)) buscar(ctx, pedido, { prefixo: `${abertura} ` });
+      else avancar(ctx, pedido, `${abertura} `);
       return;
     }
     if (pedido && model.ativoOuReservado(pedido) && pedido.estado !== "draft") {
-      ze(ctx, fraseStatus(ctx));
+      ze(ctx, `${abertura} ${fraseStatus(ctx)}`);
       return;
     }
-    if (!pedido || !model.emAndamento(pedido)) novoPedido(ctx);
-    ze(ctx, "Me conta o que precisa consertar.");
+    ze(ctx, `${abertura} Quando quiser, me conta o que precisa consertar.`);
   }
 
   // ---------- Entrada de texto do cliente ----------
 
-  function receberProblema(ctx, pedido, analise, primeira) {
-    const { campos } = analise;
-    const etapa = fluxo(ctx, pedido).etapa;
-    const patch = patchDeCampos(pedido, campos, { sobrescrever: etapa === "problema" ? ["categoria", "problemaId", "tipo"] : [] });
-    if (nlu.descreveProblema(analise)) {
-      patch.problema = limparSaudacao(analise.original).slice(0, ctx.config.LIMITE_MENSAGEM);
-      if (!pedido.tipo && !patch.tipo) patch.tipo = campos.tipo || "reparo";
-    }
-    const categoriaAntes = pedido.categoria;
-    const atualizado = model.alterar(pedido, patch).pedido;
-    salvar(ctx, atualizado);
-    const estado = fluxo(ctx, atualizado);
-    if (campos.ambiguo && !atualizado.categoria) estado.ambiguo = true;
-    if (campos.sinal) estado.sinal = true;
-    if (atualizado.categoria && atualizado.contexto === null) {
-      const resposta = contextoDoTexto(ctx, atualizado.categoria, analise.corrigido);
-      if (resposta) {
-        salvar(ctx, model.alterar(atualizado, { contexto: resposta.texto }).pedido);
-        estado.contextoPerguntado = true;
-        if (resposta.sinal) estado.sinal = true;
-      }
-    }
-    const final = pedidoPorId(ctx, atualizado.id);
-    if (final.categoria && (final.categoria !== categoriaAntes || primeira)) anunciarEntendi(ctx, final, primeira);
-    else if (primeira) ze(ctx, "Oi! Sou o Seu Zé.");
-    if (final.urgencia === "urgente" && pedido.urgencia !== "urgente") ze(ctx, "Vou procurar o horário mais cedo possível.");
-    ctx.s.naoEntendidos = 0;
-    avancar(ctx, final);
+  function contaRecorrente(ctx) {
+    return Boolean(contaCliente(ctx));
   }
 
-  // "Oi, minha torneira..." vira "Minha torneira..." no texto do problema.
-  function limparSaudacao(texto) {
-    const limpo = String(texto ?? "").trim()
-      .replace(/^(oi+e?|olá|ola|opa|e aí|eai|bom dia|boa tarde|boa noite|seu zé|seu ze)([\s,!.]+(seu zé|seu ze|tudo bem\??))*[\s,!.]+/i, "")
-      .trim();
-    if (!limpo) return String(texto ?? "").trim();
-    return limpo.charAt(0).toUpperCase() + limpo.slice(1);
-  }
-
+  // 5.8: começo com "Oi".
   function abertura(ctx) {
-    ze(ctx, "Oi! Eu sou o Seu Zé 👋");
-    zeLista(ctx, "Te ajudo a encontrar encanador, eletricista ou alguém para pequenos reparos. Me conta o que está acontecendo aí.", "Ver serviços", listaServicos(ctx), { servicos: true }, { tituloLista: "Serviços" });
+    if (contaRecorrente(ctx)) {
+      const servicos = [["torneira", "vazamento"], ["tomada", "chuveiro_eletrico"], ["prateleira", "porta"]].flat();
+      zeLista(ctx, `Oi, ${primeiroNomeCliente(ctx)}! Em que posso ajudar hoje?`, "Ver opções", [
+        {
+          titulo: "Sua conta",
+          linhas: [
+            { titulo: "Repetir um serviço", descricao: "Pedir de novo um serviço que você já fez", comando: { tipo: "repetir_lista" } },
+            { titulo: "Minha conta", descricao: "Pedidos, histórico, dados e preferências", comando: { tipo: "minha_conta" } },
+          ],
+        },
+        {
+          titulo: "Serviços",
+          linhas: servicos.map((problemaId) => {
+            const problema = ctx.catalogo.problema(problemaId);
+            return { titulo: problema.titulo, descricao: problema.descricao, comando: { tipo: "servico", problemaId } };
+          }),
+        },
+      ], { servicos: true }, { tituloLista: "Opções" });
+      return;
+    }
+    zeLista(ctx, `${SAUDACAO_NOVO} Te ajudo a contratar encanador, eletricista ou pequenos reparos. Me conta o que precisa, onde e quando. Por exemplo: torneira pingando, no Centro, amanhã à tarde.`,
+      "Ver serviços", listaServicos(ctx), { servicos: true }, { tituloLista: "Serviços" });
+  }
+
+  function saudacaoPrefixo(ctx, primeira) {
+    if (!primeira) return "";
+    return contaRecorrente(ctx) ? `Oi, ${primeiroNomeCliente(ctx)}! ` : `${SAUDACAO_NOVO} `;
   }
 
   const REFORMULACOES = {
-    problema: "Não entendi bem. Me descreve o problema em poucas palavras, por exemplo: a descarga não para de correr.",
-    categoria: "Pode me dizer se é hidráulica, eletricidade ou pequenos reparos? Por exemplo: eletricidade.",
-    ambiguo: "É um problema de aquecimento ou de vazamento? Por exemplo: não esquenta.",
-    contexto: "Pode responder em poucas palavras, por exemplo: pingando.",
-    sinal: "Se quiser o horário mais cedo, responda sim. Se prefere escolher o dia, responda pode agendar.",
-    quando: "Pode me dizer o dia e o período? Por exemplo: amanhã à tarde. Ou escreva o quanto antes.",
+    problema: "Não entendi bem. Me conta em poucas palavras, por exemplo: a descarga não para de correr.",
+    ambiguo: "Pode tocar numa das opções ou me dizer em poucas palavras o que acontece.",
+    categoria_problema: "Me diz em poucas palavras o que precisa. Por exemplo: torneira pingando.",
+    contexto: "Pode tocar numa das opções.",
+    regiao_quando: "Me diz o bairro e quando fica bom. Por exemplo: Zona Sul, sexta de manhã.",
     regiao: "Pode me dizer a região? Por exemplo: Zona Sul.",
-    dia: "Qual dia? Pode escrever, por exemplo: sexta ou amanhã.",
-    periodo: "Prefere de manhã ou à tarde?",
-    foto: "Pode mandar a foto pelo clipe, ou escrever sem foto para seguir.",
-    resumo: "Posso buscar os profissionais? Se algo estiver errado, me diga o que mudar. Por exemplo: muda pra Zona Norte.",
-    opcoes: "Qual profissional você prefere? Pode escrever o nome ou, por exemplo, a primeira.",
-    sem_opcoes: "Pode tocar em um dos horários ou escrever outro dia, por exemplo: sexta de manhã.",
-    selected: "Posso enviar o pedido? Responda sim para enviar ou ver outras para comparar de novo.",
+    quando: "Quando fica bom? Por exemplo: amanhã à tarde, ou o quanto antes.",
+    opcoes: "Pode tocar no nome de quem você prefere, ou escrever, por exemplo: a primeira.",
+    sem_opcoes: "Pode tocar num dos horários ou escrever outro dia, por exemplo: sexta de manhã.",
+    selected: "Quer continuar o pedido? Toque em Continuar ou me diga o que mudar.",
     accepted: "Posso confirmar o atendimento? Responda sim para confirmar.",
     countered: "O novo horário serve? Responda sim para confirmar ou ver outras opções.",
     declined: "Qual outra opção você prefere? Pode escrever o nome.",
@@ -1039,7 +1543,7 @@
   function ultimaDoZe(ctx, conversa = "cliente") {
     for (let i = ctx.s.mensagens.length - 1; i >= 0; i -= 1) {
       const mensagem = ctx.s.mensagens[i];
-      if (mensagem.conversa === conversa && mensagem.autor === "ze") return mensagem;
+      if (mensagem.conversa === conversa && mensagem.autor === "ze" && (conversa !== "cliente" || mensagem.perfil === perfilCliente(ctx))) return mensagem;
     }
     return null;
   }
@@ -1053,13 +1557,18 @@
     const segunda = ctx.s.naoEntendidos >= 2;
     if (segunda && pedido) {
       ctx.s.naoEntendidos = 0;
-      if (pedido.estado === "draft" && !["opcoes", "sem_opcoes"].includes(chave)) {
+      if (pedido.estado === "draft" && chave === "categoria_problema") {
+        const generico = ctx.catalogo.genericoDaCategoria[pedido.categoria];
+        salvar(ctx, model.alterar(pedido, { problemaId: generico }).pedido);
+        avancar(ctx, pedidoPorId(ctx, pedido.id), "Tudo bem, o profissional vê os detalhes com você. ");
+        return;
+      }
+      if (pedido.estado === "draft" && !["opcoes", "sem_opcoes", "escolhido", "enviado"].includes(chave)) {
         perguntar(ctx, pedido, chave);
         return;
       }
-      if (pedido.estado === "draft" || pedido.estado === "declined") {
-        if (fluxo(ctx, pedido).opcoes.length) listaEscolher(ctx, pedido, fluxo(ctx, pedido).opcoes);
-        else buscar(ctx, pedido);
+      if ((pedido.estado === "draft" || pedido.estado === "declined") && fluxo(ctx, pedido).opcoes.length) {
+        mensagemOpcoes(ctx, pedido, fluxo(ctx, pedido).opcoes);
         return;
       }
       if (reenviarInterativa(ctx, pedido)) return;
@@ -1077,27 +1586,27 @@
   }
 
   function reenviarInterativa(ctx, pedido) {
-    const item = pessoa(ctx, pedido.profissionalId);
     if (pedido.estado === "selected") {
-      escolher(ctx, model.verOutras(pedido), { profissionalId: pedido.profissionalId, vaga: pedido.vaga, estimativa: pedido.estimativa });
+      mensagemRascunho(ctx, pedido);
       return true;
     }
     if (pedido.estado === "accepted") {
-      zeBotoes(ctx, `${capitalizar(oNome(item))} aceitou. Posso confirmar?`, [
-        { titulo: "Confirmar", comando: { tipo: "confirmar" } },
-        { titulo: "Trocar profissional", comando: { tipo: "trocar" } },
-        { titulo: "Cancelar", comando: { tipo: "cancelar" } },
-      ], vinculoPedido(pedido, ["accepted"]));
+      mensagemAceite(ctx, pedido);
       return true;
     }
     if (pedido.estado === "countered") {
-      zeBotoes(ctx, `${capitalizar(oNome(item))} pode ${agenda.descreverVaga(pedido.vagaProposta, ctx.agora)}. Serve?`, [
-        { titulo: "Serve, confirmar", comando: { tipo: "aceitar_proposta" } },
-        { titulo: "Ver outras opções", comando: { tipo: "ver_outras" } },
-      ], vinculoPedido(pedido, ["countered"]));
+      mensagemContraproposta(ctx, pedido, null);
       return true;
     }
     return false;
+  }
+
+  function mensagemRascunho(ctx, pedido, prefixo = "") {
+    const item = pessoa(ctx, pedido.profissionalId);
+    zeBotoes(ctx, `${prefixo}Você estava pedindo ${paraONome(item)}, ${agenda.descreverVaga(pedido.vaga, ctx.agora)}.`, [
+      { titulo: "Continuar", comando: { tipo: "continuar_pedido" } },
+      { titulo: "Ver outras opções", comando: { tipo: "ver_outras" } },
+    ], vinculoPedido(pedido, ["selected"]));
   }
 
   function etapaParaNlu(ctx) {
@@ -1109,24 +1618,28 @@
 
   function textoCliente(ctx, texto) {
     eco(ctx, "cliente", texto);
-    const analise = nlu.analisar(texto, { agora: ctx.agora, config: ctx.config, etapa: etapaParaNlu(ctx) });
+    const analise = analisar(ctx, texto, "cliente");
     const intencao = analise.intencao.nome;
     if (intencao === "emergencia") {
       ctx.s.iniciada = true;
-      emergencia(ctx, analise.intencao.tipo, "cliente", texto);
+      emergencia(ctx, analise.intencao.tipo, "cliente", analise);
       return;
     }
     if (ctx.s.emergencia) {
       if (intencao === "seguro") liberarEmergencia(ctx);
       else if (intencao === "cancelar") intencaoCancelar(ctx);
-      else lembrarEmergencia(ctx);
+      else {
+        anotarDuranteEmergencia(ctx, analise);
+        lembrarEmergencia(ctx);
+      }
       return;
     }
     if (ctx.s.aguardandoRelato) {
       const pedido = pedidoPorId(ctx, ctx.s.aguardandoRelato);
       ctx.s.aguardandoRelato = null;
-      salvar(ctx, model.relatarProblema(pedido, texto));
-      ze(ctx, "Obrigado por contar. Registrei para a equipe (simulado). Quando precisar de outro serviço, é só mandar mensagem.");
+      if (!exigir(ctx, "relatar_problema", { tipo: "tive_problema", pedidoId: pedido.id }, pedido)) return;
+      salvar(ctx, model.relatarProblema(pedido), "cliente");
+      ze(ctx, "Obrigado por contar. Passei para a equipe (simulado). Quando precisar de outro serviço, é só mandar mensagem.");
       return;
     }
     if (!ctx.s.iniciada) {
@@ -1134,12 +1647,13 @@
       primeiraMensagem(ctx, analise);
       return;
     }
-    if (ctx.s.relay && !["cancelar", "trocar_profissional", "alterar", "status", "como_funciona", "preco", "mais_barato", "novo_pedido", "humano", "nao_atendido"].includes(intencao)) {
-      repassarResposta(ctx, texto);
+    const relay = relayDoCliente(ctx);
+    if (relay && !["cancelar", "trocar_profissional", "alterar", "status", "como_funciona", "preco", "reordenar", "novo_pedido", "humano", "nao_atendido", "minha_conta", "historico"].includes(intencao)) {
+      repassarResposta(ctx, relay, texto);
       return;
     }
     if (ctx.s.confirmacao && (intencao === "sim" || intencao === "nao")) {
-      resolverConfirmacaoPorTexto(ctx, intencao === "sim");
+      resolverConfirmacao(ctx, intencao === "sim");
       return;
     }
     if (tratarIntencaoGlobal(ctx, analise)) return;
@@ -1148,18 +1662,157 @@
 
   function primeiraMensagem(ctx, analise) {
     const intencao = analise.intencao.nome;
+    const saida = analise.interpretacao;
     if (["saudacao", "agradecimento", "despedida", "desconhecido", "sim", "nao", "nao_sei", "seguro", "pular_foto", "escolha", "status"].includes(intencao)
-      && !nlu.temDados(analise.campos)) {
+      && !temDados(analise.campos) && !saida.referencias.profissionalAnterior) {
+      if (intencao === "desconhecido" && analise.palavras >= 2 && !analise.pergunta) {
+        const pedido = novoPedido(ctx);
+        fluxo(ctx, pedido).fotoPedida = true;
+        perguntar(ctx, pedido, "problema", saudacaoPrefixo(ctx, true));
+        return;
+      }
+      if (intencao === "status" && ativos(ctx).length) {
+        ze(ctx, `${saudacaoPrefixo(ctx, true)}${fraseStatus(ctx)}`);
+        return;
+      }
       abertura(ctx);
       return;
     }
-    if (tratarIntencaoGlobal(ctx, analise)) return;
+    if (tratarIntencaoGlobal(ctx, analise, true)) return;
     const pedido = novoPedido(ctx);
     receberProblema(ctx, pedido, analise, true);
   }
 
-  function tratarIntencaoGlobal(ctx, analise) {
+  // Leva em conta o que a conta lembra (região e período), só com sessão ativa (seção 7.5).
+  function personalizar(ctx, pedido, campos, saida, patch) {
+    const estado = fluxo(ctx, pedido);
+    const conta = contaCliente(ctx);
+    const ativa = sessaoAtivaCliente(ctx);
+    if (saida.referencias.enderecoSalvo && ativa && conta.regiao && !campos.regiao) {
+      patch.regiao = conta.regiao;
+      if (!estado.personalizado.includes("regiao")) estado.personalizado.push("regiao");
+    } else if (ativa && conta.lembrarPreferencias && conta.regiao && !campos.regiao && !pedido.regiao) {
+      patch.regiao = conta.regiao;
+      if (!estado.personalizado.includes("regiao")) estado.personalizado.push("regiao");
+    }
+    const temQuandoNovo = Object.keys(campos.preferencia || {}).length || campos.urgencia === "urgente";
+    if (ativa && conta.lembrarPreferencias && conta.preferencias.periodo && !temQuandoNovo && !temQuando(pedido)) {
+      patch.preferencia = { ...(patch.preferencia || {}), periodo: conta.preferencias.periodo };
+      patch.urgencia = patch.urgencia || "normal";
+      if (!estado.personalizado.includes("periodo")) estado.personalizado.push("periodo");
+    }
+    const anterior = saida.referencias.profissionalAnterior;
+    if (ativa && typeof anterior === "string") estado.preferir = anterior;
+  }
+
+  function oferecerDuasNecessidades(ctx, saida) {
+    const itens = saida.pedidos.slice(0, 2).map((item, indice) => ({ ...camposDe(saida, indice), ambiguo: null }));
+    ctx.s.fila = itens;
+    const profissional = (categoria) => ctx.catalogo.categorias[categoria].profissional;
+    const [a, b] = itens;
+    const nomeA = NOME_CURTO[a.problemaId] || "o primeiro";
+    const nomeB = NOME_CURTO[b.problemaId] || "o segundo";
+    zeBotoes(ctx, `São dois serviços: ${nomeA} é com ${profissional(a.categoria)} e ${nomeB} com ${profissional(b.categoria)}. Começo por qual?`, itens.map((item, indice) => ({
+      titulo: capitalizar((NOME_CURTO[item.problemaId] || `Serviço ${indice + 1}`).replace(/^(a|o) /, "")).slice(0, 20),
+      comando: { tipo: "comecar_por", indice },
+    })), { fila: true });
+  }
+
+  function oferecerProximoDaFila(ctx, pedidoEnviado) {
+    if (!ctx.s.fila || !ctx.s.fila.length) return;
+    const proximo = ctx.s.fila[0];
+    const base = { ...proximo, regiao: proximo.regiao || pedidoEnviado.regiao, preferencia: Object.keys(proximo.preferencia || {}).length ? proximo.preferencia : { ...pedidoEnviado.preferencia } };
+    ctx.s.fila = [base];
+    const regiao = base.regiao ? ` ${regiaoDe(ctx, base.regiao).em}` : "";
+    const quando = Object.values(base.preferencia).some(Boolean) ? `, ${quandoTexto(ctx, { urgencia: base.urgencia, preferencia: { dia: null, periodo: null, horario: null, depoisDe: null, antesDe: null, ...base.preferencia } })}` : "";
+    zeBotoes(ctx, `Quer que eu procure também alguém ${NOME_CURTO[base.problemaId] ? `para ${NOME_CURTO[base.problemaId]}` : "para o outro serviço"}${regiao}${quando}?`, [
+      { titulo: "Procurar agora", comando: { tipo: "fila_agora" } },
+      { titulo: "Depois", comando: { tipo: "fila_depois" } },
+    ], { fila: true });
+  }
+
+  function comecarComCampos(ctx, campos, prefixo = "") {
+    const pedido = novoPedido(ctx);
+    const patch = patchDeCampos(pedido, campos, {});
+    salvar(ctx, model.alterar(pedido, patch).pedido);
+    avancar(ctx, pedidoPorId(ctx, pedido.id), prefixo);
+  }
+
+  function aplicarSinalContexto(ctx, pedido, prefixoAtual) {
+    const atualizado = pedidoPorId(ctx, pedido.id);
+    if (atualizado.urgencia === "urgente") return prefixoAtual;
+    if (atualizado.detalhes.includes("sem_parar")) {
+      salvar(ctx, model.alterar(atualizado, { urgencia: "urgente" }).pedido);
+      return `${prefixoAtual}Se der para fazer com segurança, feche o registro de água desse ponto. Vou procurar o horário mais cedo. `;
+    }
+    if (atualizado.detalhes.includes("casa_toda")) {
+      salvar(ctx, model.alterar(atualizado, { urgencia: "urgente" }).pedido);
+      return `${prefixoAtual}Vou procurar o horário mais cedo. Enquanto isso, não mexa no quadro de luz nem na fiação. `;
+    }
+    return prefixoAtual;
+  }
+
+  function receberProblema(ctx, pedido, analise, primeira) {
+    const { campos } = analise;
+    const saida = analise.interpretacao;
+    if (saida.pedidos.length > 1 && !(ctx.s.fila && ctx.s.fila.length)) {
+      if (primeira && !contaRecorrente(ctx)) ze(ctx, SAUDACAO_NOVO);
+      oferecerDuasNecessidades(ctx, saida);
+      ctx.s.pedidos = ctx.s.pedidos.filter((item) => item.id !== pedido.id);
+      ctx.s.atualId = null;
+      return;
+    }
+    const estado = fluxo(ctx, pedido);
+    const patch = patchDeCampos(pedido, campos, { sobrescrever: estado.etapa === "problema" ? ["categoria", "problemaId", "tipo"] : [] });
+    if (campos.ambiguo && !campos.problemaId && saida.confiancaProblema < ctx.config.CONFIANCA_MINIMA) {
+      estado.ambiguo = campos.ambiguo;
+      if (!patch.categoria && campos.categoria) patch.categoria = campos.categoria;
+    }
+    personalizar(ctx, pedido, campos, saida, patch);
+    const urgenteAntes = pedido.urgencia === "urgente";
+    const atualizado = salvar(ctx, model.alterar(pedido, patch).pedido);
+    ctx.s.naoEntendidos = 0;
+    let prefixo = saudacaoPrefixo(ctx, primeira);
+    if (atualizado.urgencia === "urgente" && !urgenteAntes) prefixo += "Vou procurar o horário mais cedo possível. ";
+    prefixo = aplicarSinalContexto(ctx, atualizado, prefixo);
+    const referencias = saida.referencias;
+    const precisaAcesso = analise.tipos.includes("precisa_acesso");
+    if (precisaAcesso) {
+      if (referencias.enderecoSalvo && !referencias.profissionalAnterior) pedirAcessoParaReferencia(ctx, "usar_endereco_salvo", { tipo: "usar_endereco", pedidoId: atualizado.id }, atualizado, prefixo);
+      else if (referencias.profissionalAnterior) pedirAcessoParaReferencia(ctx, "mesmo_profissional", { tipo: "mesmo_profissional", pedidoId: atualizado.id }, atualizado, prefixo);
+      else pedirAcessoParaReferencia(ctx, "ver_historico", { tipo: "historico" }, atualizado, prefixo);
+      return;
+    }
+    if (estado.preferir && !exigir(ctx, "mesmo_profissional", { tipo: "mesmo_profissional", pedidoId: atualizado.id }, null)) return;
+    const final = pedidoPorId(ctx, atualizado.id);
+    const proxima = proximaEtapa(ctx, final);
+    if (proxima === "buscar" && primeira && !contaRecorrente(ctx)) {
+      ze(ctx, prefixo.trim());
+      buscar(ctx, final);
+      return;
+    }
+    if (proxima === "buscar" && primeira && contaRecorrente(ctx) && prefixo === `Oi, ${primeiroNomeCliente(ctx)}! `) {
+      buscar(ctx, final, { saudacaoNome: true });
+      return;
+    }
+    avancar(ctx, final, prefixo);
+  }
+
+  // Referência a dado da conta sem sessão: sem conta, explica; com conta, pede acesso.
+  function pedirAcessoParaReferencia(ctx, operacao, comando, pedido, prefixo) {
+    if (!contaCliente(ctx)) {
+      ze(ctx, `${prefixo}Ainda não tenho seu endereço nem seu histórico, porque você ainda não tem conta aqui. Ela é criada no primeiro pedido.`);
+      avancar(ctx, pedido);
+      return;
+    }
+    if (prefixo) ze(ctx, prefixo.trim());
+    exigir(ctx, operacao, comando, null);
+  }
+
+  function tratarIntencaoGlobal(ctx, analise, primeira = false) {
     const intencao = analise.intencao.nome;
+    const saida = analise.interpretacao;
+    const prefixo = saudacaoPrefixo(ctx, primeira);
     switch (intencao) {
       case "cancelar":
         intencaoCancelar(ctx);
@@ -1171,38 +1824,77 @@
         intencaoAlterar(ctx, analise);
         return true;
       case "status":
-        ze(ctx, fraseStatus(ctx));
+        ze(ctx, `${prefixo}${fraseStatus(ctx)}`);
         return true;
       case "como_funciona":
-        ze(ctx, "Você me conta o que precisa.");
-        ze(ctx, "Eu indico até 3 profissionais disponíveis na sua região e horário.");
-        ze(ctx, "Você escolhe, o profissional aceita e você confirma. Fazer o pedido não tem custo.");
-        retomar(ctx);
+        ze(ctx, `${prefixo}Você me conta o que precisa, eu indico até 3 profissionais com horário na sua região e você toca no nome para pedir.`);
+        ze(ctx, "O profissional aceita e você confirma. Pedir não tem custo para você; o valor do serviço você combina com o profissional.");
+        retomar(ctx, true);
         return true;
       case "preco":
-        intencaoPreco(ctx);
+        intencaoPreco(ctx, prefixo);
         return true;
-      case "mais_barato":
-        intencaoMaisBarato(ctx);
+      case "comissao":
+        ze(ctx, `${prefixo}A proposta em estudo é o Seu Zé ficar com ${Math.round(ctx.config.COMISSAO * 100)}% do serviço concluído, pagos pelo profissional. Pedir não tem custo para você.`);
         return true;
+      case "plano_pro":
+        ze(ctx, `${prefixo}O Plano Pro é uma ideia em estudo para profissionais, de ${moeda(ctx.config.PLANO_PRO_MENSAL)} ao mês, com perfil e agenda. Ele nunca muda a ordem das indicações.`);
+        return true;
+      case "reordenar":
+        intencaoReordenar(ctx, analise);
+        return true;
+      case "detalhes":
+        return intencaoDetalhes(ctx, analise);
       case "novo_pedido":
         intencaoNovo(ctx, analise);
         return true;
       case "humano":
-        ze(ctx, "Nesta demonstração não tenho atendente. Posso continuar te ajudando por aqui.");
+        ze(ctx, `${prefixo}Nesta demonstração não tenho atendente. Posso continuar te ajudando por aqui.`);
         return true;
       case "nao_atendido":
-        ze(ctx, "Por enquanto eu atendo só hidráulica, eletricidade e pequenos reparos. Quer pedir algum desses?");
+        ze(ctx, `${prefixo}${analise.intencao.servico ? `${capitalizar(analise.intencao.servico)} eu não faço. ` : ""}Por enquanto atendo só hidráulica, eletricidade e pequenos reparos, como torneira, tomada ou prateleira.`);
+        return true;
+      case "historico":
+        if (!exigirReferencia(ctx, "ver_historico", { tipo: "historico" })) return true;
+        responderHistorico(ctx, saida, prefixo);
+        return true;
+      case "minha_conta":
+        comandoCliente(ctx, { tipo: "minha_conta" });
+        return true;
+      case "precisa_acesso": {
+        if (temDados(analise.campos)) return false;
+        const referencias = saida.referencias;
+        const operacao = referencias.pedidoAnterior ? "ver_historico" : referencias.profissionalAnterior ? "mesmo_profissional" : "usar_endereco_salvo";
+        const comando = operacao === "ver_historico" ? { tipo: "historico" } : operacao === "mesmo_profissional" ? { tipo: "mesmo_profissional" } : { tipo: "usar_endereco" };
+        exigirReferencia(ctx, operacao, comando, prefixo);
+        return true;
+      }
+      case "avaliar": {
+        const anterior = saida.referencias.profissionalAnterior;
+        const conta = contaCliente(ctx);
+        const alvo = conta && repositorio.historico(ctx.s.pedidos, conta).find((item) => item.estado === "completed" && item.avaliacao === null
+          && (!anterior || anterior === true || item.profissionalId === anterior));
+        if (!exigirReferencia(ctx, "avaliar", { tipo: "avaliar_lista" }, prefixo)) return true;
+        if (!alvo) {
+          ze(ctx, `${prefixo}Não encontrei serviço concluído sem avaliação na sua conta.`);
+          return true;
+        }
+        ctx.s.atualId = alvo.id;
+        comandoCliente(ctx, { tipo: "deu_certo" });
+        return true;
+      }
+      case "cadastro_profissional":
+        ze(ctx, `${prefixo}Para se cadastrar como profissional, use a perspectiva Profissional desta demonstração.`);
         return true;
       case "saudacao": {
         const pedido = atual(ctx);
         if (pedido && pedido.estado === "draft" && pedidoComDados(pedido)) {
           ze(ctx, "Oi! Vamos continuar.");
           retomar(ctx, true);
-        } else if (pedido && model.ativoOuReservado(pedido) && pedido.estado !== "draft") {
+        } else if (ativos(ctx).length) {
           ze(ctx, `Oi! ${fraseStatus(ctx)}`);
         } else {
-          ze(ctx, "Oi! Me conta o que está acontecendo aí.");
+          abertura(ctx);
         }
         return true;
       }
@@ -1217,29 +1909,71 @@
     }
   }
 
+  // Referência à conta: sem conta explica em uma frase; com conta, passa pelo guarda.
+  function exigirReferencia(ctx, operacao, comando, prefixo = "") {
+    if (!contaCliente(ctx)) {
+      ze(ctx, `${prefixo}Você ainda não tem conta aqui, então não tenho histórico nem endereço salvo. A conta é criada no primeiro pedido, numa tela só.`);
+      return false;
+    }
+    if (prefixo && !contas.sessaoAtiva(contaCliente(ctx), ctx.agora, ctx.config)) ze(ctx, prefixo.trim());
+    return exigir(ctx, operacao, comando, null);
+  }
+
+  function descreverHistorico(ctx, pedido) {
+    const item = pessoa(ctx, pedido.profissionalId);
+    const dias = clock.diferencaDias(clock.chaveDia(pedido.atualizadoEm || ctx.agora), clock.chaveDia(ctx.agora));
+    const quando = dias <= 0 ? "hoje" : dias === 1 ? "ontem" : `há ${dias} dias`;
+    const problema = (NOME_CURTO[pedido.problemaId] || "o serviço").replace(/^(a|o) /, "");
+    const quem = pedido.profissionalRemovido || !item ? "profissional removido" : item.nome;
+    if (pedido.estado === "cancelled") return `${capitalizar(problema)} com ${quem}, ${quando}: cancelado.`;
+    const nota = pedido.avaliacao ? `, avaliado com ${pedido.avaliacao}` : ", sem avaliação";
+    return `${capitalizar(problema)} com ${quem}, ${quando}: valor final ${moeda(pedido.valorFinal)}${nota}.`;
+  }
+
+  function responderHistorico(ctx, saida, prefixo = "") {
+    const conta = contaCliente(ctx);
+    const lista = repositorio.historico(ctx.s.pedidos, conta).filter((item) => item.estado === "completed");
+    if (!lista.length) {
+      ze(ctx, `${prefixo}Você ainda não tem serviço concluído por aqui.`);
+      return;
+    }
+    const alvo = (saida && typeof saida.referencias.pedidoAnterior === "string" && lista.find((item) => item.id === saida.referencias.pedidoAnterior)) || lista[0];
+    const item = pessoa(ctx, alvo.profissionalId);
+    zeBotoes(ctx, `${prefixo}${alvo === lista[0] ? "Seu último serviço foi: " : ""}${descreverHistorico(ctx, alvo)}`, [
+      { titulo: "Pedir de novo", comando: { tipo: "repetir", pedidoAnteriorId: alvo.id } },
+    ], null);
+    if (item) ctx.s.ultimoProfissional = item.id;
+  }
+
   // Volta à pergunta pendente depois de uma intenção global.
   function retomar(ctx, repetir = false) {
     const pedido = atual(ctx);
-    if (!pedido || !pedidoComDados(pedido) || !model.ativoOuReservado(pedido)) {
-      if (!pedido || !model.emAndamento(pedido)) {
-        ze(ctx, "Me conta o que está acontecendo aí.");
-        return;
-      }
-      ze(ctx, "Me conta o que está acontecendo aí.");
-      return;
-    }
+    if (!pedido || !pedidoComDados(pedido) || !model.ativoOuReservado(pedido)) return;
     if (pedido.estado === "draft") {
       const etapa = fluxo(ctx, pedido).etapa;
       if (["opcoes", "sem_opcoes"].includes(etapa)) {
-        if (fluxo(ctx, pedido).opcoes.length) listaEscolher(ctx, pedido, fluxo(ctx, pedido).opcoes);
+        if (fluxo(ctx, pedido).opcoes.length) mensagemOpcoes(ctx, pedido, fluxo(ctx, pedido).opcoes);
         else ze(ctx, REFORMULACOES.sem_opcoes);
         return;
       }
+      if (["escolhido", "enviado"].includes(etapa)) return;
       perguntar(ctx, pedido, etapa);
       return;
     }
     if (repetir) return;
     ze(ctx, fraseStatus(ctx));
+  }
+
+  function respostaContexto(texto, chave) {
+    if (chave === "vazao") {
+      if (/\b(sem parar|escorr\w*|jorr\w*|muito|direto|nao para)\b/.test(texto)) return "sem_parar";
+      if (/\b(ping\w*|gota\w*|gotinha|pouco|so pingando)\b/.test(texto)) return "pingando";
+    }
+    if (chave === "alcance") {
+      if (/\b(casa toda|casa inteira|tudo|toda|todos|varios|vario|mais lugares)\b/.test(texto)) return "casa_toda";
+      if (/\b(so|um|nesse|neste|esse|este|apenas|somente|ali)\b/.test(texto)) return "um_ponto";
+    }
+    return null;
   }
 
   function porEstado(ctx, analise) {
@@ -1259,9 +1993,15 @@
           return;
         }
       }
-      if (nlu.aceitaComoProblema(analise) && (analise.campos.servicoTermo || nlu.temDados(analise.campos))) {
+      if (aceitaComoProblema(analise) && (analise.campos.servicoTermo || temDados(analise.campos))) {
         pedido = novoPedido(ctx);
         receberProblema(ctx, pedido, analise, false);
+        return;
+      }
+      if (intencao === "desconhecido" && analise.palavras >= 2 && !analise.pergunta) {
+        pedido = novoPedido(ctx);
+        fluxo(ctx, pedido).fotoPedida = true;
+        perguntar(ctx, pedido, "problema");
         return;
       }
       naoEntendido(ctx);
@@ -1269,10 +2009,23 @@
     }
     const estado = fluxo(ctx, pedido);
     if (pedido.estado === "draft" && !pedidoComDados(pedido)) {
-      receberOuNaoEntender(ctx, pedido, analise);
+      if (aceitaComoProblema(analise) || analise.campos.categoria || analise.campos.ambiguo) {
+        receberProblema(ctx, pedido, analise, false);
+        return;
+      }
+      if (temDados(analise.campos)) {
+        salvar(ctx, model.alterar(pedido, patchDeCampos(pedido, analise.campos)).pedido);
+        ze(ctx, "Anotado. E qual é o problema? Me conta o que está acontecendo.");
+        return;
+      }
+      naoEntendido(ctx);
       return;
     }
-    if (estado.aguardandoAlteracao && nlu.temDados(analise.campos)) {
+    if (analise.interpretacao.mudancaDeAssunto) {
+      mudarDeAssunto(ctx, pedido, analise);
+      return;
+    }
+    if (estado.aguardandoAlteracao && temDados(analise.campos)) {
       estado.aguardandoAlteracao = false;
       alterarPedido(ctx, pedido, analise.campos);
       return;
@@ -1282,79 +2035,80 @@
         etapaDraft(ctx, pedido, analise);
         return;
       case "selected":
-        if (intencao === "sim") enviar(ctx, pedido);
+        if (intencao === "sim") comandoCliente(ctx, { tipo: "continuar_pedido" });
         else if (intencao === "nao" || /\bver outr/.test(analise.corrigido)) verOutras(ctx, pedido);
-        else if (intencao === "escolha" && analise.campos.escolha) {
-          const voltou = model.verOutras(pedido);
-          salvar(ctx, voltou);
-          if (!escolherPorTexto(ctx, voltou, analise.campos.escolha)) {
-            salvar(ctx, pedido);
-            naoEntendido(ctx);
-          }
-        } else if (nlu.temDados(analise.campos) && temCampoMaterial(analise.campos)) alterarPedido(ctx, pedido, analise.campos);
+        else if (analise.campos.escolha && escolherPorTexto(ctx, pedido, analise.campos.escolha)) return;
+        else if (temCampoMaterial(analise.campos)) alterarPedido(ctx, pedido, analise.campos);
         else naoEntendido(ctx);
         return;
       case "pending": {
-        if (nlu.temDados(analise.campos) && temCampoMaterial(analise.campos) && analise.campos.correcao) {
+        if (temCampoMaterial(analise.campos) && analise.campos.correcao) {
           alterarPedido(ctx, pedido, analise.campos);
           return;
         }
+        if (aceitaComoProblema(analise) && analise.campos.problemaId && analise.campos.problemaId !== pedido.problemaId) {
+          intencaoNovo(ctx, analise);
+          return;
+        }
         const item = pessoa(ctx, pedido.profissionalId);
-        ze(ctx, `Ainda estou esperando a resposta ${item.genero === "f" ? "da" : "do"} ${nome(item)}. Te aviso aqui assim que ${ela(item)} responder.`);
+        ze(ctx, `Ainda estou esperando a resposta ${daONome(item)}. Te aviso aqui assim que ${ela(item)} responder.`);
         return;
       }
       case "countered":
         if (intencao === "sim") aceitarProposta(ctx, pedido);
         else if (intencao === "nao" || /\bver outr/.test(analise.corrigido)) verOutras(ctx, pedido);
-        else if (nlu.temDados(analise.campos) && temCampoMaterial(analise.campos)) alterarPedido(ctx, pedido, analise.campos);
+        else if (temCampoMaterial(analise.campos)) alterarPedido(ctx, pedido, analise.campos);
         else naoEntendido(ctx);
         return;
       case "accepted":
         if (intencao === "sim") confirmar(ctx, pedido);
         else if (intencao === "nao") {
-          zeBotoes(ctx, "Sem problema. Se quiser, pode trocar de profissional ou cancelar.", [
-            { titulo: "Trocar profissional", comando: { tipo: "trocar" } },
+          zeBotoes(ctx, "Sem problema. Quer ver outras opções ou cancelar?", [
+            { titulo: "Ver outras opções", comando: { tipo: "ver_outras" } },
             { titulo: "Cancelar", comando: { tipo: "cancelar" } },
           ], vinculoPedido(pedido, ["accepted"]));
-        } else if (nlu.temDados(analise.campos) && temCampoMaterial(analise.campos)) alterarPedido(ctx, pedido, analise.campos);
+        } else if (temCampoMaterial(analise.campos)) alterarPedido(ctx, pedido, analise.campos);
         else naoEntendido(ctx);
         return;
       case "declined":
-        if (intencao === "escolha" && analise.campos.escolha && escolherPorTexto(ctx, pedido, analise.campos.escolha)) return;
-        if (nlu.temDados(analise.campos) && temCampoMaterial(analise.campos)) alterarPedido(ctx, pedido, analise.campos);
+        if (analise.campos.escolha && escolherPorTexto(ctx, pedido, analise.campos.escolha)) return;
+        if (temCampoMaterial(analise.campos)) alterarPedido(ctx, pedido, analise.campos);
         else naoEntendido(ctx);
         return;
       case "reserved":
-        if (nlu.temDados(analise.campos) && temCampoMaterial(analise.campos)) {
+        if (temCampoMaterial(analise.campos) && (analise.campos.correcao || intencao === "alterar")) {
           alterarPedido(ctx, pedido, analise.campos);
           return;
         }
-        if (nlu.aceitaComoProblema(analise) && analise.campos.categoria && analise.campos.problemaId) {
+        if (aceitaComoProblema(analise) && analise.campos.categoria) {
           intencaoNovo(ctx, analise);
           return;
         }
-        ze(ctx, `${fraseStatus(ctx)} Se precisar remarcar ou cancelar, é só me escrever aqui.`);
+        ze(ctx, `${fraseStatus(ctx)} Se precisar remarcar ou cancelar, é só me escrever.`);
         return;
       default:
         naoEntendido(ctx);
     }
   }
 
-  function temCampoMaterial(campos) {
-    return Boolean(campos.regiao || campos.categoria || campos.urgencia || Object.keys(campos.preferencia || {}).length);
-  }
-
-  function receberOuNaoEntender(ctx, pedido, analise) {
-    if (nlu.aceitaComoProblema(analise) || analise.campos.categoria || analise.campos.ambiguo) {
-      receberProblema(ctx, pedido, analise, false);
+  // "esquece o chuveiro, agora é a tomada": troca o problema do rascunho com confirmação curta.
+  function mudarDeAssunto(ctx, pedido, analise) {
+    const campos = analise.campos;
+    if (pedido.estado !== "draft") {
+      intencaoNovo(ctx, analise);
       return;
     }
-    if (nlu.temDados(analise.campos)) {
-      salvar(ctx, model.alterar(pedido, patchDeCampos(pedido, analise.campos)).pedido);
-      ze(ctx, "Anotado. E qual é o problema? Me conta o que está acontecendo.");
-      return;
-    }
-    naoEntendido(ctx);
+    const antes = NOME_CURTO[pedido.problemaId] || "o pedido anterior";
+    const patch = patchDeCampos(pedido, { ...campos, detalhes: [] }, { sobrescrever: ["categoria", "problemaId", "tipo"] });
+    if (campos.categoria && !campos.problemaId) patch.problemaId = null;
+    patch.detalhes = campos.detalhes || [];
+    const estado = fluxo(ctx, pedido);
+    estado.contextoPerguntado = false;
+    estado.ambiguo = campos.ambiguo && !campos.problemaId ? campos.ambiguo : null;
+    estado.opcoes = [];
+    const novo = salvar(ctx, model.alterar(pedido, patch).pedido);
+    const depois = NOME_CURTO[novo.problemaId] || `o serviço de ${ctx.catalogo.categorias[novo.categoria].minuscula}`;
+    avancar(ctx, novo, `Certo, troquei ${antes.replace(/^a /, "a ").replace(/^o /, "o ")} por ${depois}. `);
   }
 
   function etapaDraft(ctx, pedido, analise) {
@@ -1363,38 +2117,23 @@
     const intencao = analise.intencao.nome;
     const { campos } = analise;
 
-    if (etapa === "opcoes" || etapa === "sem_opcoes") {
-      if (intencao === "escolha" && campos.escolha && escolherPorTexto(ctx, pedido, campos.escolha)) return;
-      if (campos.escolha && campos.escolha.ids && escolherPorTexto(ctx, pedido, campos.escolha)) return;
+    if (etapa === "opcoes" || etapa === "sem_opcoes" || etapa === "escolhido") {
+      if (campos.escolha && escolherPorTexto(ctx, pedido, campos.escolha)) return;
       if (temCampoMaterial(campos)) {
         alterarPedido(ctx, pedido, campos);
         return;
       }
+      if (/\boutro horario\b/.test(analise.corrigido)) {
+        comandoCliente(ctx, { tipo: "outro_horario_cliente" });
+        return;
+      }
       if (intencao === "sim" && estado.opcoes.length) {
-        listaEscolher(ctx, pedido, estado.opcoes);
+        mensagemOpcoes(ctx, pedido, estado.opcoes);
         return;
       }
       naoEntendido(ctx);
       return;
     }
-
-    if (etapa === "resumo") {
-      if (intencao === "sim" || /\b(buscar|procurar|pode buscar)\b/.test(analise.corrigido)) {
-        buscar(ctx, pedido);
-        return;
-      }
-      if (intencao === "nao") {
-        comandoCliente(ctx, { tipo: "corrigir" });
-        return;
-      }
-      if (nlu.temDados(campos)) {
-        alterarPedido(ctx, pedido, campos);
-        return;
-      }
-      naoEntendido(ctx);
-      return;
-    }
-
     coletar(ctx, pedido, analise, etapa);
   }
 
@@ -1409,94 +2148,54 @@
 
     switch (etapa) {
       case "problema":
-        if (nlu.aceitaComoProblema(analise) || campos.categoria || campos.ambiguo) {
+        if (aceitaComoProblema(analise) || campos.categoria || campos.ambiguo) {
           receberProblema(ctx, pedido, analise, false);
           return;
         }
         break;
-      case "categoria": {
-        const escolha = campos.categoria || (/\bhidraul/.test(texto) ? "hidraulica" : /\beletric/.test(texto) ? "eletricidade" : /\b(reparo|reparos)\b/.test(texto) ? "reparos" : null);
-        if (escolha) {
-          salvar(ctx, model.alterar(pedido, { categoria: escolha, tipo: pedido.tipo || "reparo" }).pedido);
-          anunciarEntendi(ctx, pedidoPorId(ctx, pedido.id), false);
-          respondeu = true;
+      case "ambiguo":
+      case "categoria_problema": {
+        const escolhido = campos.problemaId
+          || (estado.ambiguo || []).find((id) => nlu.contem(texto, (NOME_CURTO[id] || "").replace(/^(a|o) /, "")));
+        if (escolhido) {
+          comandoCliente(ctx, { tipo: "ambiguo", problemaId: escolhido, campos }, true);
+          return;
         }
-        break;
-      }
-      case "ambiguo": {
-        const problema = nlu.extrairProblema(`chuveiro ${texto}`);
-        if (problema.problemaId) {
-          comandoCliente(ctx, { tipo: "ambiguo", problemaId: problema.problemaId });
+        if (campos.ambiguo && etapa === "categoria_problema") {
+          estado.ambiguo = campos.ambiguo;
+          perguntar(ctx, pedido, "ambiguo");
           return;
         }
         break;
       }
       case "contexto": {
-        const resposta = contextoDoTexto(ctx, pedido.categoria, texto) || (intencao === "nao_sei" ? ctx.catalogo.contexto[pedido.categoria].respostas[2] : null)
-          || respostaContextoLivre(ctx, pedido.categoria, texto, intencao);
+        const chave = ctx.catalogo.problema(pedido.problemaId).contexto;
+        const resposta = respostaContexto(texto, chave);
         if (resposta) {
-          comandoCliente(ctx, { tipo: "contexto", resposta: resposta.id }, true);
-          aplicarExtras(ctx, pedido.id, campos, correcao, []);
-          avancar(ctx, pedidoPorId(ctx, pedido.id));
+          comandoCliente(ctx, { tipo: "contexto", resposta, campos }, true);
           return;
         }
-        if (!nlu.temDados(campos) && analise.palavras >= 2) {
-          salvar(ctx, model.alterar(pedido, { contexto: analise.original.trim().slice(0, 200) }).pedido);
-          respondeu = true;
-        } else if (nlu.temDados(campos)) {
-          respondeu = true;
-        }
+        // Resposta livre: a pergunta é opcional, segue sem ela.
+        respondeu = true;
         break;
       }
-      case "sinal":
-        if (intencao === "sim" || campos.urgencia === "urgente") {
-          comandoCliente(ctx, { tipo: "urgencia", urgente: true }, true);
-          return;
-        }
-        if (intencao === "nao" || campos.urgencia === "normal" || Object.keys(campos.preferencia).length) {
-          salvar(ctx, model.alterar(pedido, { urgencia: "normal" }).pedido);
-          respondeu = true;
-        }
-        break;
+      case "regiao_quando":
+      case "regiao":
       case "quando":
         if (campos.urgencia === "urgente") {
-          comandoCliente(ctx, { tipo: "urgencia", urgente: true }, true);
-          aplicarExtras(ctx, pedido.id, campos, correcao, []);
-          return;
-        }
-        if (Object.keys(campos.preferencia).length || campos.urgencia === "normal" || /\b(escolher dia|qualquer|tanto faz|nao tenho preferencia|sem preferencia|agendar)\b/.test(texto)) {
-          salvar(ctx, model.alterar(pedido, { urgencia: "normal" }).pedido);
-          sobrescrever = ["dia", "periodo", "horario", "depoisDe", "antesDe"];
+          salvar(ctx, model.alterar(pedido, { urgencia: "urgente" }).pedido);
           respondeu = true;
         }
-        break;
-      case "regiao":
-        if (campos.regiao) {
-          sobrescrever = ["regiao"];
+        if (campos.regiao) sobrescrever.push("regiao");
+        if (Object.keys(campos.preferencia).length || campos.urgencia === "normal" || /\b(qualquer|tanto faz|nao tenho preferencia|sem preferencia)\b/.test(texto)) {
+          sobrescrever = [...sobrescrever, "dia", "periodo", "horario", "depoisDe", "antesDe"];
           respondeu = true;
-        } else if (!nlu.temDados(campos) && intencao !== "nao_sei") {
+          if (!Object.keys(campos.preferencia).length && !campos.urgencia && !temQuando(pedido)) salvar(ctx, model.alterar(pedido, { urgencia: "normal" }).pedido);
+        }
+        if (campos.regiao) respondeu = true;
+        if (etapa === "regiao" && !campos.regiao && !temDados(campos) && intencao !== "nao_sei") {
           zeLista(ctx, "Nesta demonstração eu atendo quatro regiões de exemplo. Qual delas fica mais perto de você?", "Ver regiões", regioesLista(ctx), vinculoPedido(pedido, ["draft"], { etapa: "regiao" }));
           return;
-        }
-        break;
-      case "dia":
-        if (campos.preferencia.dia) {
-          sobrescrever = ["dia", "periodo", "horario", "depoisDe", "antesDe"].filter((campo) => campos.preferencia[campo]);
-          respondeu = true;
-        }
-        break;
-      case "periodo":
-        if (campos.preferencia.periodo || campos.preferencia.horario || campos.preferencia.depoisDe || campos.preferencia.antesDe) {
-          sobrescrever = ["periodo", "horario", "depoisDe", "antesDe"];
-          respondeu = true;
-        } else if (/\b(qualquer|tanto faz|qualquer um|os dois|qualquer periodo|qualquer horario)\b/.test(texto)) {
-          estado.periodoLivre = true;
-          respondeu = true;
-        }
-        break;
-      case "foto":
-        if (intencao === "pular_foto" || intencao === "nao" || /\b(nao tenho|sem foto|seguir)\b/.test(texto)) {
-          respondeu = true;
         }
         break;
       default:
@@ -1509,21 +2208,9 @@
       return;
     }
     ctx.s.naoEntendidos = 0;
-    avancar(ctx, pedidoPorId(ctx, pedido.id));
-  }
-
-  function respostaContextoLivre(ctx, categoria, texto, intencao) {
-    const respostas = ctx.catalogo.contexto[categoria].respostas;
-    if (categoria === "eletricidade") {
-      if (/\b(so|um|nesse|neste|esse|este|apenas|somente)\b/.test(texto)) return respostas[0];
-      if (/\b(varios|vario|outros|outras|mais lugares|casa toda|todos|todas|tudo)\b/.test(texto)) return respostas[1];
-    }
-    if (categoria === "reparos") {
-      if (/\b(nao tenho|ainda nao|preciso comprar)\b/.test(texto) || intencao === "nao") return respostas[1];
-      if (/\b(ja tenho|tenho|comprei|sim)\b/.test(texto) || intencao === "sim") return respostas[0];
-    }
-    if (categoria === "hidraulica" && /\b(pinga|gota|gotinha)\b/.test(texto)) return respostas[0];
-    return null;
+    const atualizado = pedidoPorId(ctx, pedido.id);
+    if (!temQuando(atualizado) && /\b(qualquer|tanto faz)\b/.test(texto)) salvar(ctx, model.alterar(atualizado, { urgencia: "normal", preferencia: {} }).pedido);
+    avancar(ctx, pedidoPorId(ctx, pedido.id), aplicarSinalContexto(ctx, pedidoPorId(ctx, pedido.id), ""));
   }
 
   // Aplica os campos extras de uma mensagem. Devolve true se algo mudou.
@@ -1534,17 +2221,15 @@
     const resultado = model.alterar(pedido, patch);
     if (resultado.efeito === "sem_mudanca") return false;
     salvar(ctx, resultado.pedido);
-    if (campos.sinal) fluxo(ctx, pedido).sinal = true;
-    if (resultado.pedido.urgencia === "urgente" && pedido.urgencia !== "urgente") ze(ctx, "Vou procurar o horário mais cedo possível.");
     return true;
   }
 
-  // ---------- Alterações (5.5) ----------
+  // ---------- Alterações ----------
 
   function intencaoAlterar(ctx, analise) {
     const pedido = atual(ctx);
     if (!pedido || (!pedidoComDados(pedido) && pedido.estado === "draft")) {
-      if (nlu.temDados(analise.campos)) {
+      if (temDados(analise.campos)) {
         const novo = pedido || novoPedido(ctx);
         receberProblema(ctx, novo, analise, false);
         return;
@@ -1560,26 +2245,21 @@
       return;
     }
     if (!temCampoMaterial(analise.campos)) {
-      if (pedido.estado === "draft" && fluxo(ctx, pedido).etapa !== "resumo" && !["opcoes", "sem_opcoes"].includes(fluxo(ctx, pedido).etapa)) {
-        fluxo(ctx, pedido).aguardandoAlteracao = true;
-        ze(ctx, "O que você quer mudar? Pode escrever, por exemplo: sexta de manhã ou muda pra Zona Norte.");
-        return;
-      }
-      if (pedido.estado === "draft") {
-        comandoCliente(ctx, { tipo: "corrigir" });
-        return;
-      }
       fluxo(ctx, pedido).aguardandoAlteracao = true;
-      ze(ctx, "Para quando você quer mudar? Pode escrever, por exemplo: sexta de manhã.");
+      ze(ctx, pedido.estado === "draft" ? "O que você quer mudar? Pode escrever, por exemplo: sexta de manhã ou muda pra Zona Norte." : "Para quando você quer mudar? Pode escrever, por exemplo: sexta de manhã.");
       return;
     }
-    if (pedido.estado === "draft" && !["resumo", "opcoes", "sem_opcoes"].includes(fluxo(ctx, pedido).etapa)) {
+    if (pedido.estado === "draft" && !["opcoes", "sem_opcoes", "escolhido"].includes(fluxo(ctx, pedido).etapa)) {
       const mudou = aplicarExtras(ctx, pedido.id, analise.campos, true, []);
-      if (mudou) ze(ctx, descreverMudanca(ctx, pedido, pedidoPorId(ctx, pedido.id), model.camposAlterados(pedido, pedidoPorId(ctx, pedido.id)).materiais));
-      avancar(ctx, pedidoPorId(ctx, pedido.id));
+      const prefixo = mudou ? `${descreverMudanca(ctx, pedido, pedidoPorId(ctx, pedido.id), model.camposAlterados(pedido, pedidoPorId(ctx, pedido.id)).materiais)} ` : "";
+      avancar(ctx, pedidoPorId(ctx, pedido.id), prefixo);
       return;
     }
     alterarPedido(ctx, pedido, analise.campos);
+  }
+
+  function camposParaComando(campos) {
+    return { categoria: campos.categoria || null, regiao: campos.regiao || null, urgencia: campos.urgencia || null, preferencia: { ...(campos.preferencia || {}) } };
   }
 
   function alterarPedido(ctx, pedido, campos) {
@@ -1588,6 +2268,7 @@
       ze(ctx, "Isso já está assim no pedido.");
       return;
     }
+    if (enviadoAoProfissional(pedido) && !exigir(ctx, "remarcar", { tipo: "alterar_campos", pedidoId: pedido.id, campos: camposParaComando(campos) }, pedido)) return;
     const resultado = model.alterar(pedido, patch);
     const item = pessoa(ctx, pedido.profissionalId);
     switch (resultado.efeito) {
@@ -1595,34 +2276,31 @@
         ze(ctx, "Isso já está assim no pedido.");
         return;
       case "bloqueado":
-        intencaoAlterar(ctx, { campos: {} });
+        intencaoAlterar(ctx, { campos: { preferencia: {} } });
         return;
       case "nao_material":
         salvar(ctx, resultado.pedido);
         ze(ctx, "Certo, atualizei o pedido.");
         return;
       case "atualizado": {
-        salvar(ctx, resultado.pedido);
-        ze(ctx, descreverMudanca(ctx, pedido, resultado.pedido, resultado.campos));
+        const salvo = salvar(ctx, resultado.pedido);
         const etapa = fluxo(ctx, pedido).etapa;
-        if (["opcoes", "sem_opcoes"].includes(etapa)) buscar(ctx, resultado.pedido);
-        else if (etapa === "resumo") {
-          const proxima = proximaEtapa(ctx, resultado.pedido);
-          perguntar(ctx, resultado.pedido, proxima);
-        } else avancar(ctx, resultado.pedido);
+        const frase = `${descreverMudanca(ctx, pedido, salvo, resultado.campos)} `;
+        if (["opcoes", "sem_opcoes", "escolhido"].includes(etapa)) buscar(ctx, salvo, { prefixo: frase });
+        else avancar(ctx, salvo, frase);
         return;
       }
-      case "desfez_escolha":
-        salvar(ctx, resultado.pedido);
-        ze(ctx, `${descreverMudanca(ctx, pedido, resultado.pedido, resultado.campos)} Vou buscar de novo.`);
-        buscar(ctx, resultado.pedido);
+      case "desfez_escolha": {
+        const salvo = salvar(ctx, resultado.pedido);
+        buscar(ctx, salvo, { prefixo: `${descreverMudanca(ctx, pedido, salvo, resultado.campos)} ` });
         return;
-      case "invalidou":
-        salvar(ctx, resultado.pedido);
-        ze(ctx, `Como você mudou ${nomeCampos(resultado.campos)}, o pedido anterior ${paraONome(item)} foi cancelado. Vou buscar de novo.`);
-        proMsg(ctx, item.id, "O cliente alterou o pedido e esta solicitação foi cancelada.");
-        buscar(ctx, resultado.pedido, { preferir: item.id });
+      }
+      case "invalidou": {
+        const salvo = salvar(ctx, resultado.pedido, "cliente");
+        proMsg(ctx, item.id, "O cliente alterou o pedido e este pedido foi cancelado.");
+        buscar(ctx, salvo, { preferir: item.id, prefixo: `Como você mudou ${nomeCampos(resultado.campos)}, cancelei o pedido ${paraONome(item)} e busquei de novo. ` });
         return;
+      }
       case "requer_confirmacao": {
         const token = novoToken(ctx);
         ctx.s.confirmacao = { tipo: "alterar", token, pedidoId: pedido.id, versao: pedido.versao, patch, campos: resultado.campos };
@@ -1642,45 +2320,44 @@
     const item = pessoa(ctx, pedido.profissionalId);
     let vagaMesmo = null;
     if (model.soHorario(confirmacao.campos)) {
-      vagaMesmo = agenda.vagaParaPreferencia(item, model.aplicarPatch(pedido, confirmacao.patch), contextoAgenda(ctx));
+      vagaMesmo = agenda.vagaParaPreferencia(item, model.aplicarPatch(pedido, confirmacao.patch), contextoAgenda(ctx, { excetoPedidoId: pedido.id }));
     }
     const resultado = model.alterarReservado(pedido, confirmacao.patch, vagaMesmo);
     if (resultado.efeito === "sem_mudanca") {
       ze(ctx, fraseStatus(ctx));
       return;
     }
-    salvar(ctx, resultado.pedido);
+    const salvo = salvar(ctx, resultado.pedido, "cliente");
     if (resultado.efeito === "remarcacao") {
-      ze(ctx, `Certo. Pedi ${paraONome(item)} remarcar para ${agenda.descreverVaga(resultado.pedido.vaga, ctx.agora)}. Te aviso aqui quando ${ela(item)} responder.`);
+      ze(ctx, `Certo. Pedi ${paraONome(item)} remarcar para ${agenda.descreverVaga(salvo.vaga, ctx.agora)}. Até ${ela(item)} aceitar e você confirmar, o horário novo não está garantido.`);
       proMsg(ctx, item.id, "O cliente pediu para remarcar o atendimento.");
-      enviarTemplate(ctx, resultado.pedido, true);
+      enviarTemplate(ctx, salvo, true);
       return;
     }
-    ze(ctx, `Certo, cancelei a confirmação com ${oNome(item)}. Vou buscar de novo.`);
     proMsg(ctx, item.id, "O cliente alterou o pedido e o atendimento confirmado foi cancelado.");
-    buscar(ctx, resultado.pedido, { preferir: item.id });
+    buscar(ctx, salvo, { preferir: item.id, prefixo: `Certo, cancelei a confirmação com ${oNome(item)} e busquei de novo. ` });
   }
 
-  // ---------- Cancelar, trocar, preço, novo pedido ----------
+  // ---------- Cancelar, trocar, preço, reordenar, detalhes, novo pedido ----------
 
   function intencaoCancelar(ctx) {
     const lista = ativos(ctx);
     if (!lista.length) {
       const pedido = atual(ctx);
       if (pedido && pedido.estado === "draft") salvar(ctx, model.cancelar(pedido));
-      ze(ctx, "Tudo bem, cancelei. Se precisar, é só chamar.");
+      ctx.s.fila = [];
+      ze(ctx, "Tudo bem, deixei para lá. Se precisar, é só chamar.");
       return;
     }
     if (lista.length > 1) {
       zeLista(ctx, "Você tem mais de um pedido. Qual deles quer cancelar?", "Escolher pedido", [{
         titulo: "Seus pedidos",
-        linhas: lista.map((pedido) => {
+        linhas: lista.slice(0, 10).map((pedido) => {
           const item = pessoa(ctx, pedido.profissionalId);
           const categoria = ctx.catalogo.categorias[pedido.categoria];
-          const titulo = item ? `${categoria.nome}, ${nome(item)}` : categoria.nome;
-          const estadoTexto = { reserved: "confirmado", pending: "aguardando resposta", accepted: "aceito", countered: "outro horário proposto", selected: "não enviado", declined: "não enviado", draft: "não enviado" }[pedido.estado];
+          const titulo = item ? `${capitalizar((NOME_CURTO[pedido.problemaId] || categoria.nome).replace(/^(a|o) /, ""))}, ${nome(item)}` : categoria.nome;
           const quando = pedido.vaga ? `${clock.rotuloDia(pedido.vaga.dia, ctx.agora)} ${pedido.vaga.hora} · ` : "";
-          return { titulo: titulo.slice(0, 24), descricao: `${quando}${estadoTexto}`, comando: { tipo: "cancelar_pedido", pedidoId: pedido.id, versao: pedido.versao } };
+          return { titulo: titulo.slice(0, 24), descricao: `${quando}${estadoTexto(pedido.estado)}`.slice(0, 72), comando: { tipo: "cancelar_pedido", pedidoId: pedido.id, versao: pedido.versao } };
         }),
       }], null);
       return;
@@ -1695,7 +2372,7 @@
       const item = pessoa(ctx, pedido.profissionalId);
       const texto = pedido.estado === "reserved"
         ? `Quer mesmo cancelar o atendimento com ${oNome(item)}, ${agenda.descreverVaga(pedido.vaga, ctx.agora)}?`
-        : `Quer mesmo cancelar o pedido enviado ${paraONome(item)}?`;
+        : `Quer mesmo cancelar o pedido ${paraONome(item)}?`;
       zeBotoes(ctx, texto, [
         { titulo: "Sim, cancelar", comando: { tipo: "confirmacao", aceitar: true } },
         { titulo: "Não", comando: { tipo: "confirmacao", aceitar: false } },
@@ -1706,29 +2383,30 @@
   }
 
   function executarCancelamento(ctx, pedido) {
+    if (enviadoAoProfissional(pedido) && !exigir(ctx, "cancelar", { tipo: "cancelar_confirmado", pedidoId: pedido.id, versao: pedido.versao }, pedido)) return;
     const cancelado = model.cancelar(pedido);
     if (cancelado === pedido) {
       ze(ctx, fraseStatus(ctx));
       return;
     }
-    salvar(ctx, cancelado);
+    salvar(ctx, cancelado, "cliente");
     const item = pessoa(ctx, pedido.profissionalId);
     if (item && enviadoAoProfissional(pedido)) {
       proMsg(ctx, item.id, pedido.estado === "reserved"
-        ? `O cliente cancelou o atendimento de ${agenda.descreverVaga(pedido.vaga, ctx.agora)}.`
+        ? `O cliente cancelou o atendimento de ${agenda.descreverVaga(pedido.vaga, ctx.agora)}. O horário voltou a ficar livre.`
         : "O cliente cancelou o pedido.");
-      ze(ctx, `Pronto, cancelei o pedido com ${oNome(item)}. Se precisar, é só chamar.`);
+      ze(ctx, `Pronto, cancelei o pedido com ${oNome(item)}${pedido.estado === "reserved" ? " e o horário foi liberado" : ""}. Se precisar, é só chamar.`);
     } else {
       ze(ctx, "Tudo bem, cancelei. Se precisar, é só chamar.");
     }
-    if (ctx.s.relay && ctx.s.relay.pedidoId === pedido.id) ctx.s.relay = null;
+    delete ctx.s.relays[pedido.id];
   }
 
   function intencaoTrocar(ctx) {
     const pedido = atual(ctx);
     if (!pedido || !pedido.profissionalId || model.FINAIS.includes(pedido.estado)) {
       if (pedido && pedido.estado === "draft" && fluxo(ctx, pedido).opcoes.length) {
-        listaEscolher(ctx, pedido, fluxo(ctx, pedido).opcoes, "Você ainda não escolheu ninguém. Qual você prefere?");
+        mensagemOpcoes(ctx, pedido, fluxo(ctx, pedido).opcoes, "Você ainda não pediu para ninguém. Estas são as opções:");
         return;
       }
       ze(ctx, "Você ainda não escolheu um profissional.");
@@ -1749,93 +2427,106 @@
   }
 
   function trocar(ctx, pedido, forcar = false) {
+    if (enviadoAoProfissional(pedido) && !exigir(ctx, "trocar_profissional", { tipo: "trocar_confirmado", pedidoId: pedido.id, forcar }, pedido)) return;
     const item = pessoa(ctx, pedido.profissionalId);
     const trocado = model.trocarProfissional(pedido, forcar);
     if (trocado === pedido) {
       ze(ctx, fraseStatus(ctx));
       return;
     }
-    salvar(ctx, trocado);
-    const estado = fluxo(ctx, trocado);
+    const salvo = salvar(ctx, trocado, "cliente");
+    const estado = fluxo(ctx, salvo);
     if (!estado.excluir.includes(item.id)) estado.excluir.push(item.id);
     if (enviadoAoProfissional(pedido)) {
       proMsg(ctx, item.id, pedido.estado === "reserved"
         ? "O cliente escolheu outro profissional e o atendimento confirmado foi cancelado."
-        : "O cliente escolheu outro profissional e esta solicitação foi cancelada.");
-      ze(ctx, `Certo, cancelei a solicitação ${paraONome(item)}. Vou buscar outras opções.`);
+        : "O cliente escolheu outro profissional e este pedido foi cancelado.");
+      buscar(ctx, salvo, { prefixo: `Certo, cancelei o pedido ${paraONome(item)}. ` });
+      return;
     }
-    buscar(ctx, trocado);
+    buscar(ctx, salvo);
   }
 
-  function intencaoPreco(ctx) {
+  function intencaoPreco(ctx, prefixo = "") {
     const pedido = atual(ctx);
     if (pedido && pedido.profissionalId && pedido.estimativa && !model.FINAIS.includes(pedido.estado)) {
       const item = pessoa(ctx, pedido.profissionalId);
-      ze(ctx, `A estimativa de mão de obra ${item.genero === "f" ? "da" : "do"} ${nome(item)} é ${moeda(pedido.estimativa)} (ilustrativa). Materiais à parte. Fazer o pedido não tem custo.`);
+      ze(ctx, `${prefixo}A estimativa de mão de obra ${daONome(item)} é ${moeda(pedido.estimativa)} (ilustrativa), sem materiais. O valor final você combina com ${ela(item)}. Pedir não tem custo para você.`);
       return;
     }
     if (pedido && pedido.estado === "draft" && fluxo(ctx, pedido).etapa === "opcoes" && fluxo(ctx, pedido).opcoes.length) {
       const precos = fluxo(ctx, pedido).opcoes.map((opcao) => opcao.estimativa);
       const menor = Math.min(...precos);
       const maior = Math.max(...precos);
-      ze(ctx, `${menor === maior ? `A estimativa de mão de obra é ${moeda(menor)}` : `Nas opções, a estimativa de mão de obra vai de ${moeda(menor)} a ${moeda(maior)}`} (ilustrativa). Materiais à parte. Fazer o pedido não tem custo.`);
+      ze(ctx, `${prefixo}${menor === maior ? `A estimativa de mão de obra é ${moeda(menor)}` : `Nas opções, a estimativa de mão de obra vai de ${moeda(menor)} até ${moeda(maior)}`} (ilustrativa), sem materiais. Pedir não tem custo para você.`);
       return;
     }
-    ze(ctx, "O valor é combinado com o profissional. Nas opções eu mostro uma estimativa de mão de obra de cada um.");
+    ze(ctx, `${prefixo}Pedir pelo Seu Zé não tem custo para você. O valor do serviço você combina com o profissional; nas opções eu mostro uma estimativa de mão de obra de cada um.`);
     retomar(ctx, true);
   }
 
-  function intencaoMaisBarato(ctx) {
+  function intencaoReordenar(ctx, analise) {
     const pedido = atual(ctx);
+    const criterio = (analise.campos.escolha && analise.campos.escolha.criterio) || "barato";
+    const ordem = { barato: "preco", cedo: "cedo", avaliacao: "avaliacao" }[criterio] || "preco";
     const etapa = pedido && pedido.estado === "draft" ? fluxo(ctx, pedido).etapa : null;
     if (pedido && (etapa === "opcoes" || pedido.estado === "declined" || pedido.estado === "selected")) {
-      let base = pedido;
-      if (pedido.estado === "selected") {
-        base = model.verOutras(pedido);
-        salvar(ctx, base);
-      }
-      buscar(ctx, base, { ordem: "preco", reordenado: true });
+      const base = pedido.estado === "selected" ? salvar(ctx, model.verOutras(pedido)) : pedido;
+      buscar(ctx, base, { ordem, reordenado: true });
       return;
     }
-    intencaoPreco(ctx);
+    if (criterio === "barato") {
+      intencaoPreco(ctx);
+      return;
+    }
+    retomar(ctx);
+  }
+
+  function intencaoDetalhes(ctx, analise) {
+    const pedido = atual(ctx);
+    const opcoes = pedido ? fluxo(ctx, pedido).opcoes || [] : [];
+    const escolha = analise.campos.escolha || {};
+    let id = escolha.ids ? escolha.ids[0] : analise.interpretacao.referencias.pronome;
+    if (!id && escolha.criterio === "experiencia" && opcoes.length) {
+      id = [...opcoes].sort((a, b) => (pessoa(ctx, b.profissionalId).anosExperiencia || 0) - (pessoa(ctx, a.profissionalId).anosExperiencia || 0))[0].profissionalId;
+    }
+    if (!id || !pessoa(ctx, id)) return false;
+    detalhes(ctx, pedido && opcoes.some((opcao) => opcao.profissionalId === id) ? pedido : null, id);
+    return true;
   }
 
   function intencaoNovo(ctx, analise) {
     const pedido = atual(ctx);
-    if (pedido && model.emAndamento(pedido) && pedidoComDados(pedido)) {
+    if (pedido && pedido.estado === "draft" && pedidoComDados(pedido)) {
       const token = novoToken(ctx);
-      ctx.s.confirmacao = { tipo: "novo", token, pedidoId: pedido.id, versao: pedido.versao, texto: analise.original };
+      ctx.s.confirmacao = { tipo: "novo", token, pedidoId: pedido.id, versao: pedido.versao, campos: analise.campos };
       zeBotoes(ctx, "É um pedido novo ou quer mudar o atual?", [
         { titulo: "Pedido novo", comando: { tipo: "confirmacao", aceitar: true } },
         { titulo: "Mudar o atual", comando: { tipo: "confirmacao", aceitar: false } },
       ], vinculoPedido(pedido, [pedido.estado], { confirmacao: token }));
       return;
     }
-    abrirNovo(ctx, analise.original, pedido && pedido.estado === "reserved" ? pedido : null);
+    abrirNovo(ctx, analise.campos, pedido && enviadoAoProfissional(pedido) ? pedido : null);
   }
 
-  function abrirNovo(ctx, texto, reservado, cancelouAnterior = false) {
+  // Um pedido novo não cancela os já enviados (só um rascunho é substituído).
+  function abrirNovo(ctx, campos, emAndamento, substituiuRascunho = false) {
+    let prefixo;
+    if (substituiuRascunho) prefixo = "Certo, deixei o rascunho anterior de lado. ";
+    else if (emAndamento) {
+      const item = pessoa(ctx, emAndamento.profissionalId);
+      prefixo = `Certo, vamos abrir outro pedido; o ${emAndamento.estado === "reserved" ? "atendimento" : "pedido"} com ${oNome(item)} continua. `;
+    } else prefixo = "Certo, vamos abrir um pedido novo. ";
+    if (campos && (campos.categoria || campos.ambiguo || campos.problemaId)) {
+      const novo = novoPedido(ctx);
+      const patch = patchDeCampos(novo, campos, {});
+      if (campos.ambiguo && !campos.problemaId) fluxo(ctx, novo).ambiguo = campos.ambiguo;
+      salvar(ctx, model.alterar(novo, patch).pedido);
+      avancar(ctx, pedidoPorId(ctx, novo.id), prefixo);
+      return;
+    }
     const novo = novoPedido(ctx);
-    if (cancelouAnterior) {
-      ze(ctx, "Certo, cancelei o pedido anterior e vamos começar um novo.");
-    } else if (reservado) {
-      const item = pessoa(ctx, reservado.profissionalId);
-      ze(ctx, `Certo, vamos abrir outro pedido. O atendimento com ${oNome(item)} continua confirmado.`);
-    } else {
-      ze(ctx, "Certo, vamos abrir um pedido novo.");
-    }
-    if (texto) {
-      const analise = nlu.analisar(texto, { agora: ctx.agora, config: ctx.config, etapa: "problema" });
-      if (analise.campos.categoria || analise.campos.ambiguo || analise.campos.problemaId) {
-        receberProblema(ctx, novo, analise, false);
-        return;
-      }
-    }
-    perguntar(ctx, novo, "problema");
-  }
-
-  function resolverConfirmacaoPorTexto(ctx, aceitar) {
-    comandoCliente(ctx, { tipo: "confirmacao", aceitar });
+    perguntar(ctx, novo, "problema", prefixo);
   }
 
   function resolverConfirmacao(ctx, aceitar) {
@@ -1856,8 +2547,10 @@
         else ze(ctx, `Tudo certo, mantive o pedido. ${fraseStatus(ctx)}`);
         return;
       case "alterar":
-        if (aceitar) aplicarAlteracaoReservada(ctx, confirmacao);
-        else ze(ctx, `Tudo bem, mantive como está. ${fraseStatus(ctx)}`);
+        if (aceitar) {
+          if (!exigir(ctx, "remarcar", { tipo: "alterar_reservado", pedidoId: pedido.id, versao: pedido.versao, patch: { regiao: confirmacao.patch.regiao || null, urgencia: confirmacao.patch.urgencia || null, categoria: confirmacao.patch.categoria || null, preferencia: confirmacao.patch.preferencia || {} } }, pedido)) return;
+          aplicarAlteracaoReservada(ctx, confirmacao);
+        } else ze(ctx, `Tudo bem, mantive como está. ${fraseStatus(ctx)}`);
         return;
       case "trocar":
         if (aceitar) trocar(ctx, pedido, true);
@@ -1865,15 +2558,8 @@
         return;
       case "novo":
         if (aceitar) {
-          if (model.emAndamento(pedido)) {
-            const item = pessoa(ctx, pedido.profissionalId);
-            const cancelado = model.cancelar(pedido);
-            salvar(ctx, cancelado);
-            if (item && enviadoAoProfissional(pedido)) proMsg(ctx, item.id, "O cliente cancelou o pedido.");
-          }
-          abrirNovo(ctx, confirmacao.texto, null, true);
-        } else if (pedido.estado === "draft") {
-          comandoCliente(ctx, { tipo: "corrigir" });
+          salvar(ctx, model.cancelar(pedido));
+          abrirNovo(ctx, confirmacao.campos, null, true);
         } else {
           fluxo(ctx, pedido).aguardandoAlteracao = true;
           ze(ctx, "O que você quer mudar? Pode escrever, por exemplo: sexta de manhã ou muda pra Zona Norte.");
@@ -1884,26 +2570,43 @@
     }
   }
 
-  // ---------- Relay de perguntas do profissional ----------
+  // ---------- Perguntas do profissional ao cliente ----------
 
-  function repassarResposta(ctx, texto) {
-    const relay = ctx.s.relay;
-    ctx.s.relay = null;
-    const item = pessoa(ctx, relay.profissionalId);
+  function relayDoCliente(ctx) {
+    const id = contaIdCliente(ctx);
+    const pedidoId = Object.keys(ctx.s.relays).find((chave) => {
+      const pedido = pedidoPorId(ctx, chave);
+      return pedido && pedido.clienteId === id && model.ativoOuReservado(pedido);
+    });
+    return pedidoId ? { pedidoId, ...ctx.s.relays[pedidoId] } : null;
+  }
+
+  function repassarResposta(ctx, relay, texto) {
+    const pedido = pedidoPorId(ctx, relay.pedidoId);
+    if (!exigir(ctx, "responder_profissional", { tipo: "responder_profissional_memoria", pedidoId: pedido.id }, pedido)) {
+      ctx.s.respostaPendente = { pedidoId: pedido.id, texto };
+      return;
+    }
+    entregarResposta(ctx, pedido, texto);
+  }
+
+  function entregarResposta(ctx, pedido, texto) {
+    delete ctx.s.relays[pedido.id];
+    const item = pessoa(ctx, pedido.profissionalId);
     ze(ctx, `Passei sua resposta ${paraONome(item)}.`);
     proMsg(ctx, item.id, `O cliente respondeu: ${texto}`);
   }
 
-  // ---------- Comandos (botões e listas) ----------
-
   function avaliarPorTexto(ctx, pedido, analise) {
     const texto = analise.corrigido;
-    const mapa = { excelente: 5, otimo: 5, bom: 4, regular: 3, ruim: 2, "muito ruim": 1, pessimo: 1 };
-    let nota = null;
-    const numero = /\b([1-5])\b/.exec(texto);
-    if (numero) nota = Number(numero[1]);
-    else if (/\bmuito ruim\b/.test(texto)) nota = 1;
-    else for (const [palavra, valor] of Object.entries(mapa)) if (new RegExp(`\\b${palavra}\\b`).test(texto)) nota = valor;
+    const mapa = { excelente: 5, otimo: 5, bom: 4, regular: 3, ruim: 2, pessimo: 1 };
+    let nota = analise.interpretacao.nota;
+    if (!nota && /\bmuito ruim\b/.test(texto)) nota = 1;
+    if (!nota) for (const [palavra, valor] of Object.entries(mapa)) if (new RegExp(`\\b${palavra}\\b`).test(texto)) nota = valor;
+    if (!nota) {
+      const numero = /\b([1-5])\b/.exec(texto);
+      if (numero) nota = Number(numero[1]);
+    }
     if (!nota) return false;
     comandoCliente(ctx, { tipo: "avaliar", nota });
     return true;
@@ -1911,9 +2614,14 @@
 
   const NOMES_NOTA = { 5: "Excelente", 4: "Bom", 3: "Regular", 2: "Ruim", 1: "Muito ruim" };
 
+  // ---------- Comandos do cliente (botões, listas e comandos pendentes) ----------
+
   function comandoCliente(ctx, comando, silencioso = false) {
+    if (comando.pedidoId && pedidoPorId(ctx, comando.pedidoId) && pedidoPorId(ctx, comando.pedidoId).clienteId === contaIdCliente(ctx)) {
+      ctx.s.atualId = comando.pedidoId;
+    }
     const pedido = atual(ctx);
-    const bloqueados = ["buscar", "escolher", "enviar", "confirmar", "aceitar_proposta", "alternativa", "dia", "periodo"];
+    const bloqueados = ["escolher", "confirmar", "aceitar_proposta", "alternativa", "dia", "continuar_pedido", "fila_agora", "comecar_por", "repetir"];
     if (ctx.s.emergencia && bloqueados.includes(comando.tipo)) {
       lembrarEmergencia(ctx);
       return;
@@ -1921,192 +2629,317 @@
     switch (comando.tipo) {
       case "servico": {
         let alvo = pedido;
-        if (!alvo || !model.emAndamento(alvo) || pedidoComDados(alvo)) {
-          if (alvo && model.emAndamento(alvo) && pedidoComDados(alvo)) {
-            ze(ctx, VENCIDA);
-            return;
-          }
-          alvo = novoPedido(ctx);
-        }
+        if (!alvo || !model.emAndamento(alvo) || alvo.estado !== "draft" || pedidoComDados(alvo)) alvo = novoPedido(ctx);
         const problema = ctx.catalogo.problema(comando.problemaId);
-        salvar(ctx, model.alterar(alvo, { categoria: problema.categoria, problemaId: problema.id, problema: problema.titulo, tipo: problema.tipo }).pedido);
+        salvar(ctx, model.alterar(alvo, { categoria: problema.categoria, problemaId: problema.id, tipo: problema.tipo }).pedido);
         ctx.s.iniciada = true;
-        anunciarEntendi(ctx, pedidoPorId(ctx, alvo.id), false);
+        const patch = {};
+        personalizar(ctx, pedidoPorId(ctx, alvo.id), { preferencia: {} }, { referencias: { enderecoSalvo: false, profissionalAnterior: null } }, patch);
+        if (Object.keys(patch).length) salvar(ctx, model.alterar(pedidoPorId(ctx, alvo.id), patch).pedido);
         avancar(ctx, pedidoPorId(ctx, alvo.id));
         return;
       }
-      case "categoria":
-        salvar(ctx, model.alterar(pedido, { categoria: comando.categoria, tipo: pedido.tipo || "reparo" }).pedido);
-        anunciarEntendi(ctx, pedidoPorId(ctx, pedido.id), false);
-        avancar(ctx, pedido);
+      case "comecar_por": {
+        const fila = ctx.s.fila || [];
+        const escolhido = fila[comando.indice];
+        if (!escolhido) {
+          ze(ctx, VENCIDA);
+          return;
+        }
+        ctx.s.fila = fila.filter((_, indice) => indice !== comando.indice);
+        comecarComCampos(ctx, escolhido);
+        return;
+      }
+      case "fila_agora": {
+        const proximo = (ctx.s.fila || [])[0];
+        ctx.s.fila = [];
+        if (!proximo) {
+          ze(ctx, VENCIDA);
+          return;
+        }
+        comecarComCampos(ctx, proximo);
+        return;
+      }
+      case "fila_depois":
+        ze(ctx, "Tudo bem. Quando quiser, é só me pedir.");
         return;
       case "ambiguo": {
+        if (!pedido) return;
         const problema = ctx.catalogo.problema(comando.problemaId);
-        salvar(ctx, model.alterar(pedido, { categoria: problema.categoria, problemaId: problema.id, tipo: pedido.tipo || problema.tipo }).pedido);
-        fluxo(ctx, pedido).ambiguo = false;
-        anunciarEntendi(ctx, pedidoPorId(ctx, pedido.id), false);
-        avancar(ctx, pedido);
+        const estado = fluxo(ctx, pedido);
+        estado.ambiguo = null;
+        const patch = { categoria: problema.categoria, problemaId: problema.id, tipo: pedido.tipo || problema.tipo };
+        salvar(ctx, model.alterar(pedido, patch).pedido);
+        if (comando.campos) aplicarExtras(ctx, pedido.id, { ...comando.campos, categoria: null, problemaId: null, ambiguo: null }, false, []);
+        avancar(ctx, pedidoPorId(ctx, pedido.id), aplicarSinalContexto(ctx, pedidoPorId(ctx, pedido.id), ""));
         return;
       }
       case "contexto": {
-        const resposta = ctx.catalogo.contexto[pedido.categoria].respostas.find((item) => item.id === comando.resposta);
-        salvar(ctx, model.alterar(pedido, { contexto: resposta.texto }).pedido);
+        if (!pedido) return;
         const estado = fluxo(ctx, pedido);
         estado.contextoPerguntado = true;
-        if (resposta.sinal) estado.sinal = true;
-        if (!silencioso) avancar(ctx, pedido);
+        salvar(ctx, model.alterar(pedido, { detalhes: [...new Set([...pedido.detalhes, comando.resposta])] }).pedido);
+        if (comando.campos) aplicarExtras(ctx, pedido.id, { ...comando.campos, categoria: null, problemaId: null, ambiguo: null, detalhes: [] }, false, []);
+        avancar(ctx, pedidoPorId(ctx, pedido.id), aplicarSinalContexto(ctx, pedidoPorId(ctx, pedido.id), ""));
         return;
       }
       case "urgencia": {
-        const urgente = comando.urgente;
-        const resultado = model.alterar(pedido, { urgencia: urgente ? "urgente" : "normal" });
+        if (!pedido) return;
+        const resultado = model.alterar(pedido, { urgencia: comando.urgente ? "urgente" : "normal" });
         salvar(ctx, resultado.pedido);
-        if (urgente) ze(ctx, "Vou procurar o horário mais cedo possível.");
-        avancar(ctx, pedido);
+        avancarOuBuscar(ctx, pedido, comando.urgente ? "Vou procurar o horário mais cedo possível. " : "");
         return;
       }
       case "regiao":
+        if (!pedido) return;
         salvar(ctx, model.alterar(pedido, { regiao: comando.regiao }).pedido);
-        if (fluxo(ctx, pedido).etapa !== "regiao" && pedido.estado === "draft") {
-          ze(ctx, descreverMudanca(ctx, pedido, pedidoPorId(ctx, pedido.id), ["regiao"]));
-        }
-        avancarOuResumo(ctx, pedido);
+        avancarOuBuscar(ctx, pedido);
         return;
-      case "dia": {
-        const pref = { dia: comando.dia };
-        salvar(ctx, model.alterar(pedido, { preferencia: pref, urgencia: pedido.urgencia === "urgente" ? "normal" : (pedido.urgencia || "normal") }).pedido);
-        avancarOuResumo(ctx, pedido);
+      case "usar_endereco": {
+        if (!pedido) return;
+        if (!exigir(ctx, "usar_endereco_salvo", { tipo: "usar_endereco", pedidoId: pedido.id }, null)) return;
+        const conta = contaCliente(ctx);
+        const estado = fluxo(ctx, pedido);
+        if (!estado.personalizado.includes("regiao")) estado.personalizado.push("regiao");
+        salvar(ctx, model.alterar(pedido, { regiao: conta.regiao }).pedido);
+        avancarOuBuscar(ctx, pedido);
         return;
       }
-      case "periodo":
-        salvar(ctx, model.alterar(pedido, { preferencia: { periodo: comando.periodo, horario: null, depoisDe: null, antesDe: null } }).pedido);
-        avancarOuResumo(ctx, pedido);
-        return;
-      case "pular_foto":
-        fluxo(ctx, pedido).fotoPerguntada = true;
-        avancar(ctx, pedido);
-        return;
-      case "buscar":
-        buscar(ctx, pedido);
-        return;
-      case "corrigir":
-        fluxo(ctx, pedido).etapa = "corrigir";
-        zeLista(ctx, "O que você quer corrigir?", "Corrigir", [{
-          titulo: "Campos do pedido",
-          linhas: [
-            { titulo: "Serviço", descricao: servicoTexto(ctx, pedido).slice(0, 72), comando: { tipo: "corrigir_campo", campo: "problema" } },
-            { titulo: "Urgência", descricao: pedido.urgencia === "urgente" ? "O quanto antes" : "Com dia marcado", comando: { tipo: "corrigir_campo", campo: "quando" } },
-            { titulo: "Região", descricao: pedido.regiao ? regiaoDe(ctx, pedido.regiao).nome : "Não informada", comando: { tipo: "corrigir_campo", campo: "regiao" } },
-            { titulo: "Dia", descricao: pedido.preferencia.dia ? clock.rotuloDia(pedido.preferencia.dia, ctx.agora) : "Não informado", comando: { tipo: "corrigir_campo", campo: "dia" } },
-            { titulo: "Período", descricao: pedido.preferencia.periodo ? ctx.config.PERIODOS[pedido.preferencia.periodo]?.nome || "Noite" : "Não informado", comando: { tipo: "corrigir_campo", campo: "periodo" } },
-            { titulo: "Fotos", descricao: pedido.fotos.length ? `${pedido.fotos.length} foto(s)` : "Nenhuma", comando: { tipo: "corrigir_campo", campo: "foto" } },
-          ],
-        }], vinculoPedido(pedido, ["draft"], { etapa: "corrigir" }));
-        return;
-      case "corrigir_campo": {
-        const campo = comando.campo;
-        if (campo === "problema") {
-          salvar(ctx, model.alterar(pedido, { problema: "" }).pedido);
-          fluxo(ctx, pedido).contextoPerguntado = true;
-        }
-        if (campo === "dia" && pedido.urgencia === "urgente") salvar(ctx, model.alterar(pedido, { urgencia: "normal" }).pedido);
-        perguntar(ctx, pedidoPorId(ctx, pedido.id), campo);
+      case "dia": {
+        if (!pedido) return;
+        salvar(ctx, model.alterar(pedido, { preferencia: { dia: comando.dia }, urgencia: "normal" }).pedido);
+        avancarOuBuscar(ctx, pedido);
         return;
       }
       case "alternativa": {
-        const resultado = model.alterar(pedido, { preferencia: { dia: comando.dia, periodo: comando.periodo, horario: null, depoisDe: null, antesDe: null }, urgencia: "normal" });
-        let atualizado = resultado.pedido;
+        if (!pedido) return;
+        let atualizado = model.alterar(pedido, { preferencia: { dia: comando.dia, periodo: comando.periodo, horario: null, depoisDe: null, antesDe: null }, urgencia: "normal" }).pedido;
         if (atualizado.estado === "declined") atualizado = model.verOutras(atualizado);
-        salvar(ctx, atualizado);
-        buscar(ctx, atualizado);
+        buscar(ctx, salvar(ctx, atualizado));
+        return;
+      }
+      case "outro_horario_cliente": {
+        if (!pedido) return;
+        const limpo = salvar(ctx, model.alterar(pedido, { preferencia: { dia: null, periodo: null, horario: null, depoisDe: null, antesDe: null }, urgencia: null }).pedido);
+        perguntar(ctx, limpo, "quando");
         return;
       }
       case "escolher": {
+        if (!pedido) return;
         let base = pedido;
-        if (pedido.estado === "selected") {
-          base = model.verOutras(pedido);
-          salvar(ctx, base);
-        }
+        if (base.estado === "selected" && (base.profissionalId !== comando.profissionalId || base.vaga.inicio !== comando.vaga.inicio)) base = salvar(ctx, model.verOutras(base));
         escolher(ctx, base, comando);
         return;
       }
-      case "enviar":
-        enviar(ctx, pedido);
+      case "continuar_pedido":
+        if (!pedido || pedido.estado !== "selected") {
+          ze(ctx, fraseStatus(ctx));
+          return;
+        }
+        escolher(ctx, pedido, { profissionalId: pedido.profissionalId, vaga: pedido.vaga, estimativa: pedido.estimativa });
         return;
       case "ver_outras":
-        verOutras(ctx, pedido);
+        if (pedido) verOutras(ctx, pedido);
         return;
       case "confirmar":
-        confirmar(ctx, pedido);
+        if (pedido) confirmar(ctx, pedido);
         return;
       case "aceitar_proposta":
-        aceitarProposta(ctx, pedido);
+        if (pedido) aceitarProposta(ctx, pedido);
         return;
       case "trocar":
         intencaoTrocar(ctx);
         return;
+      case "trocar_confirmado":
+        if (pedido) trocar(ctx, pedido, Boolean(comando.forcar));
+        return;
       case "cancelar":
-        pedirCancelamento(ctx, pedido);
+        if (pedido) pedirCancelamento(ctx, pedido);
+        return;
+      case "cancelar_confirmado":
+        if (pedido && pedido.versao === comando.versao) executarCancelamento(ctx, pedido);
+        else ze(ctx, `${VENCIDA} ${fraseStatus(ctx)}`);
         return;
       case "cancelar_pedido": {
         const alvo = pedidoPorId(ctx, comando.pedidoId);
-        if (!alvo || alvo.versao !== comando.versao || !model.ativoOuReservado(alvo)) {
+        if (!alvo || alvo.versao !== comando.versao || !model.ativoOuReservado(alvo) || alvo.clienteId !== contaIdCliente(ctx)) {
           ze(ctx, `${VENCIDA} ${fraseStatus(ctx)}`);
           return;
         }
         pedirCancelamento(ctx, alvo);
         return;
       }
+      case "alterar_campos":
+        if (pedido) alterarPedido(ctx, pedido, { ...comando.campos, preferencia: { ...(comando.campos.preferencia || {}) } });
+        return;
+      case "alterar_reservado":
+        if (pedido && pedido.versao === comando.versao) {
+          const campos = model.camposAlterados(pedido, model.aplicarPatch(pedido, comando.patch)).materiais;
+          aplicarAlteracaoReservada(ctx, { pedidoId: pedido.id, patch: comando.patch, campos });
+        } else ze(ctx, `${VENCIDA} ${fraseStatus(ctx)}`);
+        return;
       case "confirmacao":
         resolverConfirmacao(ctx, comando.aceitar);
         return;
-      case "deu_certo":
+      case "deu_certo": {
+        if (!pedido || pedido.estado !== "completed") {
+          ze(ctx, fraseStatus(ctx));
+          return;
+        }
+        const item = pessoa(ctx, pedido.profissionalId);
         fluxo(ctx, pedido).avaliando = true;
-        zeLista(ctx, `Que bom! Como você avalia o atendimento ${pessoa(ctx, pedido.profissionalId).genero === "f" ? "da" : "do"} ${nome(pessoa(ctx, pedido.profissionalId))}?`, "Avaliar", [{
+        zeLista(ctx, `Que bom! Se quiser, avalie o atendimento ${item ? daONome(item) : ""}. É opcional.`.replace("  ", " "), "Avaliar", [{
           titulo: "Sua nota",
           linhas: [5, 4, 3, 2, 1].map((nota) => ({ titulo: `${nota} ${NOMES_NOTA[nota]}`, descricao: "⭐".repeat(nota), comando: { tipo: "avaliar", nota } })),
         }], vinculoPedido(pedido, ["completed"]));
         return;
+      }
       case "tive_problema":
+        if (!pedido) return;
         ctx.s.aguardandoRelato = pedido.id;
         ze(ctx, "Sinto muito. Me conta o que aconteceu que eu passo para a equipe (simulado).");
         return;
       case "avaliar": {
+        if (!pedido) return;
+        if (!exigir(ctx, "avaliar", { tipo: "avaliar", nota: comando.nota, pedidoId: pedido.id }, pedido)) return;
         const avaliado = model.avaliar(pedido, comando.nota);
         if (avaliado === pedido) {
-          ze(ctx, "Você já avaliou este atendimento. Obrigado!");
+          ze(ctx, pedido.avaliacao ? "Você já avaliou este atendimento. Obrigado!" : fraseStatus(ctx));
           return;
         }
-        salvar(ctx, avaliado);
+        salvar(ctx, model.comEvento(avaliado, "avaliado", ctx.agora, "cliente"));
         fluxo(ctx, pedido).avaliando = false;
-        ze(ctx, "Obrigado! Quando precisar de outro serviço, é só mandar mensagem.");
+        ze(ctx, "Obrigado! 🙏 Quando precisar de outro serviço, é só mandar mensagem.");
         proMsg(ctx, pedido.profissionalId, `O cliente avaliou o atendimento: ${comando.nota} ${NOMES_NOTA[comando.nota]}.`);
+        return;
+      }
+      case "avaliar_lista": {
+        const conta = contaCliente(ctx);
+        const alvo = conta && repositorio.historico(ctx.s.pedidos, conta).find((item) => item.estado === "completed" && item.avaliacao === null);
+        if (!alvo) {
+          ze(ctx, "Não encontrei serviço concluído sem avaliação na sua conta.");
+          return;
+        }
+        ctx.s.atualId = alvo.id;
+        comandoCliente(ctx, { tipo: "deu_certo" });
+        return;
+      }
+      case "historico":
+        if (!exigir(ctx, "ver_historico", { tipo: "historico" }, null)) return;
+        responderHistorico(ctx, null);
+        return;
+      case "repetir_lista": {
+        if (!exigirReferencia(ctx, "repetir_servico", { tipo: "repetir_lista" })) return;
+        const conta = contaCliente(ctx);
+        const lista = repositorio.historico(ctx.s.pedidos, conta).filter((item) => item.estado === "completed").slice(0, 10);
+        if (!lista.length) {
+          ze(ctx, "Você ainda não tem serviço concluído para repetir.");
+          return;
+        }
+        zeLista(ctx, "Qual serviço você quer repetir?", "Ver serviços", [{
+          titulo: "Seus serviços",
+          linhas: lista.map((item) => {
+            const profissional = pessoa(ctx, item.profissionalId);
+            return {
+              titulo: `${capitalizar((NOME_CURTO[item.problemaId] || "Serviço").replace(/^(a|o) /, ""))}${profissional ? `, ${nome(profissional)}` : ""}`.slice(0, 24),
+              descricao: descreverHistorico(ctx, item).slice(0, 72),
+              comando: { tipo: "repetir", pedidoAnteriorId: item.id },
+            };
+          }),
+        }], null);
+        return;
+      }
+      case "repetir": {
+        if (!exigir(ctx, "repetir_servico", { tipo: "repetir", pedidoAnteriorId: comando.pedidoAnteriorId }, null)) return;
+        const anterior = pedidoPorId(ctx, comando.pedidoAnteriorId);
+        if (!anterior || anterior.clienteId !== contaIdCliente(ctx)) {
+          ze(ctx, VENCIDA);
+          return;
+        }
+        const novo = novoPedido(ctx, { categoria: anterior.categoria, problemaId: anterior.problemaId, tipo: anterior.tipo, detalhes: anterior.detalhes.filter((codigo) => codigo.startsWith("lugar:")), regiao: anterior.regiao });
+        const estado = fluxo(ctx, novo);
+        estado.preferir = anterior.profissionalId;
+        estado.personalizado.push("regiao");
+        const item = pessoa(ctx, anterior.profissionalId);
+        avancar(ctx, novo, item ? `Vou procurar ${oNome(item)} primeiro, como da última vez. ` : "");
+        return;
+      }
+      case "mesmo_profissional": {
+        if (!exigir(ctx, "mesmo_profissional", { tipo: "mesmo_profissional", pedidoId: comando.pedidoId || null }, null)) return;
+        const conta = contaCliente(ctx);
+        const lista = repositorio.historico(ctx.s.pedidos, conta).filter((item) => item.estado === "completed");
+        const alvo = pedido && pedido.estado === "draft" ? pedido : null;
+        const daArea = lista.filter((item) => !alvo || !alvo.categoria || item.categoria === alvo.categoria);
+        const distintos = [...new Set(daArea.map((item) => item.profissionalId))];
+        if (!distintos.length) {
+          ze(ctx, "Não encontrei serviço anterior dessa área na sua conta. Vou buscar as opções de sempre.");
+          if (alvo) avancar(ctx, alvo);
+          return;
+        }
+        if (distintos.length > 1) {
+          zeBotoes(ctx, "Você já foi atendida por mais de uma pessoa nessa área. Qual delas?", distintos.slice(0, 3).map((id) => ({
+            titulo: `Pedir ${pessoa(ctx, id).genero === "f" ? "à" : "ao"} ${nome(pessoa(ctx, id))}`.slice(0, 20), comando: { tipo: "preferir", profissionalId: id },
+          })), null);
+          return;
+        }
+        if (!alvo) {
+          const anterior = lista.find((item) => item.profissionalId === distintos[0]);
+          comandoCliente(ctx, { tipo: "repetir", pedidoAnteriorId: anterior.id });
+          return;
+        }
+        fluxo(ctx, alvo).preferir = distintos[0];
+        avancar(ctx, alvo);
+        return;
+      }
+      case "preferir":
+        if (pedido && pedido.estado === "draft") {
+          fluxo(ctx, pedido).preferir = comando.profissionalId;
+          avancar(ctx, pedido);
+        }
+        return;
+      case "minha_conta":
+        if (!exigirReferencia(ctx, "abrir_conta", { tipo: "minha_conta" })) return;
+        abrirFlow(ctx, "cliente", "conta_cliente", "Aqui estão seus pedidos, histórico, dados e preferências.", "Abrir minha conta", {});
+        return;
+      case "responder_profissional_memoria": {
+        const guardada = ctx.s.respostaPendente;
+        ctx.s.respostaPendente = null;
+        if (!guardada || !pedido) {
+          ze(ctx, "Pode mandar de novo a resposta para o profissional?");
+          return;
+        }
+        if (!exigir(ctx, "responder_profissional", comando, pedido)) return;
+        entregarResposta(ctx, pedido, guardada.texto);
         return;
       }
       case "seguro":
         liberarEmergencia(ctx);
         return;
+      case "retomar":
+        retomarConversa(ctx, "cliente", true);
+        return;
       case "novo_depois":
-        abrirNovo(ctx, "", null);
+        abrirNovo(ctx, null, null);
         return;
       case "agora_nao":
         ze(ctx, "Tudo bem. Se precisar, é só chamar.");
         return;
       case "abrir_localizacao":
+      case "abrir_flow":
         return;
       default:
         ze(ctx, fraseStatus(ctx));
     }
   }
 
-  function avancarOuResumo(ctx, pedido) {
+  function avancarOuBuscar(ctx, pedido, prefixo = "") {
     const atualizado = pedidoPorId(ctx, pedido.id);
     const etapa = fluxo(ctx, atualizado).etapa;
     if (["opcoes", "sem_opcoes"].includes(etapa)) {
-      buscar(ctx, atualizado);
+      buscar(ctx, atualizado, { prefixo });
       return;
     }
-    avancar(ctx, atualizado);
+    avancar(ctx, atualizado, prefixo);
   }
 
   // ---------- Validação de ações ----------
@@ -2114,18 +2947,20 @@
   function acaoValida(sessao, mensagem) {
     const vinculo = mensagem.vinculo;
     if (!vinculo) return true;
-    if (vinculo.emergencia) return vinculo.emergencia === "profissional" ? Boolean(sessao.emergenciaPro) : Boolean(sessao.emergencia);
-    if (vinculo.servicos) {
-      const pedido = sessao.pedidos.find((item) => item.id === sessao.atualId);
-      return !pedido || !model.emAndamento(pedido) || !(pedido.categoria || pedido.problema);
+    if (vinculo.emergencia) {
+      if (vinculo.emergencia === "profissional") return Boolean(sessao.emergenciaPro);
+      const estado = mensagem.perfil && mensagem.perfil !== sessao.perfilMontado ? (sessao.conversas[mensagem.perfil] || {}) : sessao;
+      return Boolean(estado.emergencia);
     }
+    if (vinculo.servicos || vinculo.fila) return true;
     const pedido = sessao.pedidos.find((item) => item.id === vinculo.pedidoId);
     if (!pedido) return false;
     if (pedido.versao !== vinculo.versao) return false;
     if (!vinculo.estadosValidos.includes(pedido.estado)) return false;
     if (vinculo.etapa) {
       const etapa = sessao.fluxo[pedido.id] && sessao.fluxo[pedido.id].etapa;
-      if (vinculo.etapa !== etapa) return false;
+      const etapasOpcoes = ["opcoes", "escolhido"];
+      if (vinculo.etapa !== etapa && !(etapasOpcoes.includes(vinculo.etapa) && etapasOpcoes.includes(etapa))) return false;
     }
     if (vinculo.confirmacao && (!sessao.confirmacao || sessao.confirmacao.token !== vinculo.confirmacao)) return false;
     return true;
@@ -2137,22 +2972,18 @@
     const mensagem = ctx.s.mensagens[indice];
     const escolhida = mensagem.acoes.find((item) => item.id === entrada.acaoId);
     if (!escolhida || mensagem.usada) return;
+    if (mensagem.conversa === "cliente" && mensagem.perfil !== perfilCliente(ctx)) return;
+    if (["abrir_localizacao", "abrir_flow"].includes(escolhida.comando.tipo)) return;
     const valida = acaoValida(ctx.s, mensagem);
     ctx.s.mensagens[indice] = { ...mensagem, usada: true, escolhida: valida ? escolhida.id : null, vencida: !valida };
     ctx.saidas.push({ atualizacao: true, id: mensagem.id });
     const conversa = mensagem.conversa;
-    if (escolhida.comando.tipo === "abrir_localizacao") {
-      ctx.s.mensagens[indice] = mensagem;
-      ctx.saidas.pop();
-      return;
-    }
     if (!valida) {
       eco(ctx, conversa, escolhida.titulo, { resposta: mensagem.id });
       if (conversa === "profissional") proMsg(ctx, mensagem.profissionalId, VENCIDA_PRO);
       else ze(ctx, `${VENCIDA} ${fraseStatus(ctx)}`);
       return;
     }
-    if (conversa === "profissional" && mensagem.profissionalId) ctx.s.proAtivo = mensagem.profissionalId;
     eco(ctx, conversa, escolhida.titulo, { resposta: mensagem.id, descricaoResposta: escolhida.descricao || null });
     if (conversa === "profissional") comandoProfissional(ctx, escolhida.comando, mensagem);
     else {
@@ -2164,39 +2995,76 @@
 
   // ---------- Profissional ----------
 
-  function pedidoDoProfissional(ctx, profissionalId) {
-    if (!profissionalId) return null;
-    const lista = ctx.s.pedidos.filter((item) => item.profissionalId === profissionalId
+  function pedidosDoProfissional(ctx, profissionalId) {
+    if (!profissionalId) return [];
+    return ctx.s.pedidos.filter((item) => item.profissionalId === profissionalId
       || item.profissionalAnterior === profissionalId || item.recusas.includes(profissionalId));
+  }
+
+  function pedidoDoProfissional(ctx, profissionalId) {
+    const lista = pedidosDoProfissional(ctx, profissionalId).filter((item) => item.estado !== "completed" || item.profissionalId === profissionalId);
+    const abertos = lista.filter((item) => item.profissionalId === profissionalId && model.ativoOuReservado(item) && item.estado !== "draft");
+    if (abertos.length) return abertos[abertos.length - 1];
     return lista.length ? lista[lista.length - 1] : null;
   }
 
-  function comandoProfissional(ctx, comando, mensagem) {
-    const pedido = mensagem.vinculo ? pedidoPorId(ctx, mensagem.vinculo.pedidoId) : pedidoDoProfissional(ctx, ctx.s.proAtivo);
-    const proId = mensagem.profissionalId;
+  const OPERACAO_PRO = {
+    pro_aceitar: "aceitar", pro_recusar: "recusar", pro_outro: "propor_horario", pro_propor: "propor_horario",
+    pro_concluir: "concluir", pro_valor_manter: "informar_valor", pro_valor_outro: "informar_valor",
+  };
+
+  function comandoProfissional(ctx, comando, mensagem = {}) {
+    const vinculado = comando.pedidoId || (mensagem.vinculo && mensagem.vinculo.pedidoId);
+    const pedido = vinculado ? pedidoPorId(ctx, vinculado) : pedidoDoProfissional(ctx, ctx.s.proAtivo);
+    const proId = ctx.s.proAtivo;
     const bloqueados = ["pro_aceitar", "pro_outro", "pro_propor", "pro_concluir"];
     if (ctx.s.emergenciaPro && bloqueados.includes(comando.tipo)) {
       lembrarEmergencia(ctx, "profissional");
       return;
     }
+    const operacao = OPERACAO_PRO[comando.tipo];
+    if (operacao) {
+      if (!pedido) return;
+      if (!exigir(ctx, operacao, { ...comando, pedidoId: pedido.id }, pedido)) return;
+    }
     switch (comando.tipo) {
       case "pro_aceitar":
+        if (pedido.estado !== "pending") {
+          proMsg(ctx, proId, VENCIDA_PRO);
+          return;
+        }
+        if (!agenda.vagaLivre(pedido.vaga, contextoAgenda(ctx, { excetoPedidoId: pedido.id }))) {
+          proMsg(ctx, proId, "Esse horário não está mais livre na sua agenda. Use Outro horário para propor um novo.");
+          return;
+        }
         aceitarPeloProfissional(ctx, pedido);
         return;
       case "pro_recusar":
+        if (pedido.estado !== "pending") {
+          proMsg(ctx, proId, VENCIDA_PRO);
+          return;
+        }
         recusarPeloProfissional(ctx, pedido);
         return;
       case "pro_outro":
+        if (pedido.estado !== "pending") {
+          proMsg(ctx, proId, VENCIDA_PRO);
+          return;
+        }
         listaOutroHorario(ctx, pedido);
         return;
       case "pro_propor":
         proporHorario(ctx, pedido, comando.vaga);
         return;
       case "pro_motivo":
-        salvar(ctx, model.registrarMotivo(pedido, comando.motivo));
+        if (pedido) salvar(ctx, model.registrarMotivo(pedido, comando.motivo));
         proMsg(ctx, proId, "Obrigado, anotei o motivo.");
         return;
       case "pro_concluir":
+        if (pedido.estado !== "reserved") {
+          proMsg(ctx, proId, VENCIDA_PRO);
+          return;
+        }
         if (ctx.agora < pedido.vaga.inicio) {
           proMsg(ctx, proId, `O atendimento está marcado para ${agenda.descreverVaga(pedido.vaga, ctx.agora)}. Depois desse horário, você pode me avisar por aqui.`);
           return;
@@ -2210,13 +3078,53 @@
         ctx.s.aguardandoValor = pedido.id;
         proMsg(ctx, proId, "Digite o valor final da mão de obra, em reais, um número inteiro entre 50 e 2000.");
         return;
+      case "pro_valor":
+        if (!pedido || !exigir(ctx, "informar_valor", { ...comando, pedidoId: pedido.id }, pedido)) return;
+        concluir(ctx, pedido, comando.valor);
+        return;
       case "pro_plano":
         if (comando.saber) {
-          proMsg(ctx, proId, "A ideia é um perfil com fotos dos seus trabalhos e uma agenda que você mesmo atualiza.");
-          proMsg(ctx, proId, "É só uma proposta em estudo, que ainda vamos validar com profissionais. Nesta demonstração nada é cobrado e não existe assinatura.");
+          proMsg(ctx, proId, "A ideia é um perfil com fotos dos seus trabalhos e uma agenda que você mesmo atualiza. É só uma proposta em estudo; nesta demonstração nada é cobrado e não existe assinatura.");
         } else {
           proMsg(ctx, proId, "Tudo bem. Bom trabalho!");
         }
+        return;
+      case "pro_quero_cadastro":
+        iniciarCadastroProfissional(ctx);
+        return;
+      case "pro_agenda":
+        if (!exigirPro(ctx, "editar_agenda", comando)) return;
+        abrirFlow(ctx, "profissional", "conta_profissional", "Sua agenda: marque os dias e períodos em que você atende.", "Abrir agenda", {}, null, { telaInicial: "agenda" });
+        return;
+      case "pro_ganhos":
+        if (!exigirPro(ctx, "ver_ganhos", comando)) return;
+        responderGanhos(ctx);
+        return;
+      case "pro_conta":
+        if (!exigirPro(ctx, "abrir_conta_pro", comando)) return;
+        abrirFlow(ctx, "profissional", "conta_profissional", "Aqui estão seus pedidos, agenda, ganhos e perfil.", "Abrir minha conta", {});
+        return;
+      case "pro_endereco":
+        if (!pedido || !exigir(ctx, "ver_endereco", { tipo: "pro_endereco", pedidoId: pedido.id }, pedido)) return;
+        responderEndereco(ctx, pedido);
+        return;
+      case "pro_pergunta_memoria": {
+        const guardada = ctx.s.perguntaPendente;
+        ctx.s.perguntaPendente = null;
+        if (!guardada || !pedido) {
+          proMsg(ctx, proId, "Pode mandar de novo a pergunta para o cliente?");
+          return;
+        }
+        if (!exigir(ctx, "perguntar_cliente", comando, pedido)) return;
+        repassarPergunta(ctx, pedido, guardada.texto);
+        return;
+      }
+      case "retomar":
+        retomarConversa(ctx, "profissional", true);
+        return;
+      case "pro_conta_ganhos":
+        if (!exigirPro(ctx, "ver_ganhos", comando)) return;
+        abrirFlow(ctx, "profissional", "conta_profissional", "Seus ganhos do mês, serviço por serviço.", "Ver ganhos", {}, null, { telaInicial: "ganhos" });
         return;
       case "seguro_pro":
         ctx.s.emergenciaPro = null;
@@ -2227,45 +3135,164 @@
     }
   }
 
+  // Guarda das operações de conta do profissional; sem conta, explica e oferece o cadastro.
+  function exigirPro(ctx, operacao, comando) {
+    if (!contaPro(ctx)) {
+      proBotoes(ctx, ctx.s.proAtivo, "Você ainda não tem cadastro. Com ele você recebe pedidos compatíveis com seus serviços e regiões.", [
+        { titulo: "Quero me cadastrar", comando: { tipo: "pro_quero_cadastro" } },
+      ], null);
+      return false;
+    }
+    return exigir(ctx, operacao, comando, null);
+  }
+
+  function iniciarCadastroProfissional(ctx) {
+    const conta = contaPro(ctx);
+    if (conta && conta.profissional && conta.profissional.situacao === "em_analise") {
+      proMsg(ctx, ctx.s.proAtivo, "Seu cadastro está em análise. Assim que a equipe conferir seus documentos, você começa a receber pedidos. Nesta demonstração, use Aprovar cadastro no painel Demo.");
+      return;
+    }
+    if (conta) {
+      proMsg(ctx, ctx.s.proAtivo, "Você já tem cadastro aprovado. Quando chegar um pedido compatível, eu aviso aqui.");
+      return;
+    }
+    abrirCadastroProfissional(ctx);
+  }
+
+  function responderGanhos(ctx) {
+    const resumo = repositorio.ganhosDoMes(ctx.s.pedidos, ctx.s.proAtivo, ctx.agora, ctx.config);
+    const quantos = resumo.itens.length;
+    if (!quantos) {
+      proMsg(ctx, ctx.s.proAtivo, "Neste mês você ainda não tem serviço concluído pelo Seu Zé.");
+      return;
+    }
+    proBotoes(ctx, ctx.s.proAtivo, `Neste mês: ${quantos} ${quantos === 1 ? "serviço concluído" : "serviços concluídos"}, ${moeda(resumo.total, true)} de valor final. Comissão (${Math.round(ctx.config.COMISSAO * 100)}%): ${moeda(resumo.comissao, true)}. Você recebe: ${moeda(resumo.liquido, true)}. Valores simulados.`, [
+      { titulo: "Ver detalhes", comando: { tipo: "pro_conta_ganhos" } },
+    ], null, { longa: true });
+  }
+
+  function responderEndereco(ctx, pedido) {
+    const regiao = regiaoDe(ctx, pedido.regiao);
+    if (pedido.estado !== "reserved") {
+      proMsg(ctx, ctx.s.proAtivo, `O endereço vai para você depois que o cliente confirmar. Por enquanto: ${regiao.nome}.`);
+      return;
+    }
+    proMsg(ctx, ctx.s.proAtivo, `Endereço de demonstração: ${ctx.config.ENDERECO_DEMONSTRACAO}, ${regiao.nome}.`);
+  }
+
+  function repassarPergunta(ctx, pedido, texto) {
+    const item = pessoa(ctx, ctx.s.proAtivo);
+    ctx.s.relays[pedido.id] = { profissionalId: ctx.s.proAtivo };
+    proMsg(ctx, ctx.s.proAtivo, "Vou perguntar ao cliente.");
+    naConversaDe(ctx, pedido, () => {
+      ctx.s.atualId = pedido.id;
+      ze(ctx, `${capitalizar(oNome(item))} perguntou: ${texto}`);
+    });
+  }
+
+  function saudacaoProfissional(ctx) {
+    const conta = contaPro(ctx);
+    const proId = ctx.s.proAtivo;
+    if (!conta) {
+      proBotoes(ctx, proId, `${SAUDACAO_NOVO} Aqui eu mando pedidos de clientes para profissionais cadastrados de hidráulica, eletricidade e pequenos reparos.`, [
+        { titulo: "Quero me cadastrar", comando: { tipo: "pro_quero_cadastro" } },
+      ], null);
+      return;
+    }
+    const primeiro = conta.nome.split(" ")[0];
+    if (conta.profissional && conta.profissional.situacao === "em_analise") {
+      proMsg(ctx, proId, `Oi, ${primeiro}! Seu cadastro está em análise. Assim que for aprovado, você começa a receber pedidos.`);
+      return;
+    }
+    const aguardando = ctx.s.pedidos.filter((item) => item.profissionalId === proId && item.estado === "pending").length;
+    if (aguardando) {
+      proMsg(ctx, proId, `Oi, ${primeiro}! Você tem ${aguardando} ${aguardando === 1 ? "pedido aguardando" : "pedidos aguardando"} resposta.`);
+      return;
+    }
+    proBotoes(ctx, proId, `Oi, ${primeiro}! Tudo certo por aqui. Quer ver sua agenda ou seus ganhos?`, [
+      { titulo: "Minha agenda", comando: { tipo: "pro_agenda" } },
+      { titulo: "Meus ganhos", comando: { tipo: "pro_ganhos" } },
+    ], null);
+  }
+
   const PRO = {
-    endereco: /\b(endereco|onde (e|fica)|qual (a )?rua|que rua|numero da casa|localizacao exata|cep)\b/,
+    endereco: /\b(endereco|onde (e|fica) a casa|qual (a )?rua|que rua|numero da casa|localizacao exata|cep)\b/,
+    regiao: /\b(bairro|regiao|zona|onde (e|fica))\b/,
+    urgente: /\burgen\w*\b/,
     foto: /\b(tem foto|foto|fotos|imagem|imagens)\b/,
-    pagamento: /\b(quanto (paga|pagam|ganho|recebo|vou receber|vou ganhar|e o servico)|comissao|taxa|pagamento|quanto fica pra mim|valor|quanto e)\b/,
-    aceitar: /^(aceito|aceitar|posso|posso sim|consigo|consigo sim|pode ser|topo|fechado|sim|bora|vou sim|vou|pode marcar|aceito sim)\b/,
+    pagamento: /\b(quanto (paga|pagam|ganho|recebo|vou receber|vou ganhar|e o servico)|comissao|taxa|pagamento|quanto fica pra mim|quanto e)\b/,
+    aceitar: /^(aceito|aceitar|posso|posso sim|consigo|consigo sim|topo|fechado|bora|vou sim|pode marcar|aceito sim)\b/,
     recusar: /\b(recuso|recusar|nao posso|nao consigo|nao vou poder|nao da|nao aceito|nao tenho agenda)\b/,
     outro: /\b(outro horario|outro dia|outra hora|mais tarde|so (consigo|posso) (mais tarde|outro|em outro))\b/,
-    concluir: /\b(conclui|concluido|concluida|terminei|finalizei|acabei|servico feito|ja fiz|feito|pronto|terminado)\b/,
-    saberMais: /^(saber mais|quero saber|me conta|conta mais|sim)$/,
-    agoraNao: /^(agora nao|nao|nao obrigado|depois)$/,
+    concluir: /\b(conclui|concluido|concluida|terminei|finalizei|acabei|servico feito|ja fiz|terminado)\b/,
+    saberMais: /^(saber mais|quero saber|me conta|conta mais)$/,
+    agoraNao: /^(agora nao|nao obrigado|depois)$/,
   };
 
   function textoProfissional(ctx, texto) {
     const proId = ctx.s.proAtivo;
     eco(ctx, "profissional", texto);
-    const analise = nlu.analisar(texto, { agora: ctx.agora, config: ctx.config });
+    const analise = analisar(ctx, texto, "profissional");
     const normal = analise.corrigido;
-    if (analise.intencao.nome === "emergencia") {
-      emergencia(ctx, analise.intencao.tipo, "profissional", texto);
+    const intencao = analise.intencao.nome;
+    if (intencao === "emergencia") {
+      emergencia(ctx, analise.intencao.tipo, "profissional", null);
       return;
     }
     if (ctx.s.emergenciaPro) {
-      if (analise.intencao.nome === "seguro") comandoProfissional(ctx, { tipo: "seguro_pro" }, { profissionalId: proId, vinculo: null });
+      if (intencao === "seguro") comandoProfissional(ctx, { tipo: "seguro_pro" });
       else lembrarEmergencia(ctx, "profissional");
       return;
     }
+    const primeira = !ctx.s.proIniciada;
+    ctx.s.proIniciada = true;
+    const conta = contaPro(ctx);
+    if (analise.tipos.includes("cadastro_profissional")) {
+      iniciarCadastroProfissional(ctx);
+      return;
+    }
+    if (intencao === "comissao" || (PRO.pagamento.test(normal) && !conta)) {
+      proMsg(ctx, proId, `A proposta em estudo é o Seu Zé ficar com ${Math.round(ctx.config.COMISSAO * 100)}% do valor de cada serviço concluído. Não há mensalidade obrigatória; nesta demonstração nada é cobrado.`);
+      return;
+    }
+    if (intencao === "plano_pro") {
+      comandoProfissional(ctx, { tipo: "pro_plano", saber: true });
+      return;
+    }
+    if (intencao === "como_funciona") {
+      proMsg(ctx, proId, "Quando um cliente da sua região pede um serviço que você faz, eu te mando o pedido aqui. Você aceita, propõe outro horário ou recusa; o cliente confirma e o endereço chega depois da confirmação.");
+      return;
+    }
+    if (intencao === "ganhos") {
+      comandoProfissional(ctx, { tipo: "pro_ganhos" });
+      return;
+    }
+    if (intencao === "agenda") {
+      comandoProfissional(ctx, { tipo: "pro_agenda" });
+      return;
+    }
+    if (intencao === "minha_conta") {
+      comandoProfissional(ctx, { tipo: "pro_conta" });
+      return;
+    }
     const pedido = pedidoDoProfissional(ctx, proId);
-    if (!proId || !pedido) {
-      proMsg(ctx, proId, "Por aqui eu te aviso quando chegar um pedido na sua região.");
+    if (intencao === "saudacao" || (primeira && !pedido)) {
+      saudacaoProfissional(ctx);
+      return;
+    }
+    if (!conta || !pedido) {
+      if (!conta) saudacaoProfissional(ctx);
+      else proMsg(ctx, proId, "Por aqui eu te aviso quando chegar um pedido compatível com seus serviços e regiões.");
       return;
     }
     const meu = pedido.profissionalId === proId && pedido.estado !== "cancelled";
-    if (!meu && !(pedido.estado === "completed")) {
+    if (!meu) {
       proMsg(ctx, proId, "Esse pedido foi encerrado ou passou para outro profissional. Te aviso quando chegar um pedido novo.");
       return;
     }
     if (ctx.s.aguardandoValor && ctx.s.aguardandoValor === pedido.id) {
       if (/^(manter|mantem|mesmo valor|o mesmo|isso|sim|pode manter|manter o valor)\b/.test(normal)) {
-        concluir(ctx, pedido, pedido.estimativa);
+        comandoProfissional(ctx, { tipo: "pro_valor_manter", pedidoId: pedido.id });
         return;
       }
       const valor = nlu.lerValor(texto);
@@ -2273,70 +3300,75 @@
         proMsg(ctx, proId, "Não entendi o valor. Digite só o número, entre 50 e 2000. Por exemplo: 200.");
         return;
       }
-      concluir(ctx, pedido, valor);
+      comandoProfissional(ctx, { tipo: "pro_valor", valor, pedidoId: pedido.id });
       return;
     }
-    const regiao = regiaoDe(ctx, pedido.regiao);
+    // 7.8: perguntas que o próprio pedido responde, sem incomodar o cliente.
     if (PRO.endereco.test(normal)) {
-      proMsg(ctx, proId, pedido.estado === "reserved"
-        ? `Endereço fictício desta demonstração: ${ctx.config.ENDERECO_DEMONSTRACAO}, ${regiao.nome}.`
-        : `O endereço vai para você depois que o cliente confirmar. Por enquanto: região ${regiao.nome}.`);
+      comandoProfissional(ctx, { tipo: "pro_endereco", pedidoId: pedido.id });
+      return;
+    }
+    if (PRO.urgente.test(normal) && analise.pergunta) {
+      proMsg(ctx, proId, `Urgência: ${urgenciaTexto(pedido)}. Quando: ${agenda.descreverVaga(pedido.vaga, ctx.agora)}.`);
+      return;
+    }
+    if (PRO.regiao.test(normal) && analise.pergunta) {
+      proMsg(ctx, proId, `Região: ${regiaoDe(ctx, pedido.regiao).nome}. O endereço completo chega depois que o cliente confirmar.`);
       return;
     }
     if (PRO.foto.test(normal)) {
-      if (pedido.fotos.length) {
-        for (const ref of pedido.fotos) {
+      const refs = ctx.s.fotosDoPedido[pedido.id] || [];
+      if (refs.length) {
+        for (const ref of refs) {
           const foto = ctx.s.fotos[ref];
           if (foto) proMsg(ctx, proId, foto.legenda || "", { tipo: "imagem", imagem: { src: foto.src, alt: foto.alt } });
         }
+      } else if (pedido.fotos) {
+        proMsg(ctx, proId, `O cliente enviou ${pedido.fotos === 1 ? "1 foto" : `${pedido.fotos} fotos`}, que não ficam guardadas nesta demonstração depois de recarregar.`);
       } else {
         proMsg(ctx, proId, "O cliente não enviou foto deste problema.");
       }
       return;
     }
     if (PRO.pagamento.test(normal)) {
-      const conta = valores(ctx, pedido);
-      proMsg(ctx, proId, `A estimativa cadastrada para este serviço é ${moeda(pedido.estimativa)}. O valor final é você quem informa ao concluir.`);
-      proMsg(ctx, proId, `O Seu Zé fica com ${Math.round(ctx.config.COMISSAO * 100)}% sobre o serviço concluído. Com esse valor, a comissão seria ${moeda(conta.comissao, true)} e você receberia ${moeda(conta.liquido, true)}. Nesta demonstração nada é cobrado.`);
+      const conta2 = valores(ctx, pedido);
+      proMsg(ctx, proId, `A estimativa de mão de obra deste pedido é ${moeda(pedido.estimativa)}; o valor final é você quem informa ao concluir. Com esse valor, a comissão seria ${moeda(conta2.comissao, true)} e você receberia ${moeda(conta2.liquido, true)}. Nesta demonstração nada é cobrado.`);
       return;
     }
     if (pedido.estado === "pending" && PRO.recusar.test(normal)) {
-      recusarPeloProfissional(ctx, pedido);
+      comandoProfissional(ctx, { tipo: "pro_recusar", pedidoId: pedido.id });
       return;
     }
     if (pedido.estado === "pending" && PRO.outro.test(normal)) {
-      listaOutroHorario(ctx, pedido);
+      comandoProfissional(ctx, { tipo: "pro_outro", pedidoId: pedido.id });
       return;
     }
-    if (pedido.estado === "pending" && PRO.aceitar.test(normal) && !analise.pergunta) {
-      aceitarPeloProfissional(ctx, pedido);
+    if (pedido.estado === "pending" && (PRO.aceitar.test(normal) || intencao === "sim") && !analise.pergunta) {
+      comandoProfissional(ctx, { tipo: "pro_aceitar", pedidoId: pedido.id });
       return;
     }
     if (pedido.estado === "reserved" && PRO.concluir.test(normal)) {
-      comandoProfissional(ctx, { tipo: "pro_concluir" }, { profissionalId: proId, vinculo: { pedidoId: pedido.id } });
+      comandoProfissional(ctx, { tipo: "pro_concluir", pedidoId: pedido.id });
       return;
     }
     if (pedido.estado === "completed" && PRO.saberMais.test(normal)) {
-      comandoProfissional(ctx, { tipo: "pro_plano", saber: true }, { profissionalId: proId, vinculo: null });
+      comandoProfissional(ctx, { tipo: "pro_plano", saber: true });
       return;
     }
     if (pedido.estado === "completed" && PRO.agoraNao.test(normal)) {
-      comandoProfissional(ctx, { tipo: "pro_plano", saber: false }, { profissionalId: proId, vinculo: null });
+      comandoProfissional(ctx, { tipo: "pro_plano", saber: false });
       return;
     }
-    if (analise.intencao.nome === "saudacao") {
-      proMsg(ctx, proId, pedido.estado === "pending" ? "Oi! Você tem um pedido aguardando resposta. Pode usar os botões do pedido." : "Oi! Por aqui eu te aviso sobre os pedidos.");
-      return;
-    }
-    if (["agradecimento", "despedida"].includes(analise.intencao.nome)) {
+    if (["agradecimento", "despedida"].includes(intencao)) {
       proMsg(ctx, proId, "Por nada. Bom trabalho!");
       return;
     }
     if (analise.pergunta && model.ativoOuReservado(pedido)) {
-      const item = pessoa(ctx, proId);
-      ctx.s.relay = { pedidoId: pedido.id, profissionalId: proId };
-      proMsg(ctx, proId, "Vou perguntar ao cliente.");
-      ze(ctx, `${capitalizar(oNome(item))} perguntou: ${texto}`);
+      if (!exigir(ctx, "perguntar_cliente", { tipo: "pro_pergunta_memoria", pedidoId: pedido.id }, pedido)) {
+        ctx.s.perguntaPendente = { pedidoId: pedido.id, texto };
+        return;
+      }
+      repassarPergunta(ctx, pedido, texto);
       return;
     }
     proMsg(ctx, proId, model.ativoOuReservado(pedido)
@@ -2344,12 +3376,418 @@
       : "Esse pedido já foi encerrado. Te aviso quando chegar um pedido novo.");
   }
 
+  // 6.7: mudanças de agenda nunca invalidam reservas em silêncio.
+  function aplicarAgenda(ctx, ajuste) {
+    const proId = ctx.s.proAtivo;
+    const base = pessoa(ctx, proId);
+    if (!base) return;
+    const original = ctx.base.find((item) => item.id === proId) || base;
+    const pessoaBase = original.cadastrado ? { ...original, agenda: agenda.agendaDeCadastro([1, 2, 3, 4, 5, 6], ["manha", "tarde"]) } : original;
+    const { bloqueios, afetados } = agenda.consequenciasAgenda(ctx.s.pedidos, pessoaBase, ajuste, contextoAgenda(ctx));
+    ctx.s.agenda.ajustes[proId] = { dias: [...ajuste.dias], periodos: [...ajuste.periodos], inativo: false };
+    atualizarLista(ctx);
+    const partes = ["Agenda atualizada."];
+    for (const pedido of bloqueios) {
+      partes.push(`Você tem serviço com ${nomeClienteDoPedido(ctx, pedido)} ${agenda.descreverVaga(pedido.vaga, ctx.agora)}. Para tirar esse horário, remarque ou cancele esse serviço antes; ele continua marcado.`);
+    }
+    if (afetados.length) partes.push(`${afetados.length === 1 ? "Um pedido em andamento estava" : `${afetados.length} pedidos em andamento estavam`} num horário que saiu; avisei o cliente.`);
+    proMsg(ctx, proId, partes.join(" "));
+    for (const pedido of afetados) devolverAoCliente(ctx, pedido, base);
+  }
+
+  function devolverAoCliente(ctx, pedido, item) {
+    const depois = salvar(ctx, model.trocarProfissional(pedido), "profissional");
+    naConversaDe(ctx, depois, () => {
+      ctx.s.atualId = depois.id;
+      const estado = fluxo(ctx, depois);
+      estado.etapa = "opcoes";
+      const vaga = agenda.vagaParaPreferencia(item, { ...depois, preferencia: { dia: null, periodo: null, horario: null, depoisDe: null, antesDe: null }, urgencia: "urgente" }, contextoAgenda(ctx, { excetoPedidoId: depois.id }));
+      const botoes = [];
+      if (vaga) botoes.push({ titulo: `Pedir às ${vaga.hora}`, comando: { tipo: "escolher", profissionalId: item.id, vaga, estimativa: depois.estimativa || item.precoReferencia } });
+      botoes.push({ titulo: "Ver outras opções", comando: { tipo: "ver_outras" } });
+      estado.opcoes = vaga ? [{ profissionalId: item.id, vaga, estimativa: item.precoReferencia, motivo: "Mesmo profissional, novo horário." }] : [];
+      zeBotoes(ctx, `${capitalizar(oNome(item))} mudou a agenda e esse horário saiu.${vaga ? ` ${capitalizar(ela(item))} tem ${agenda.descreverVaga(vaga, ctx.agora)}, ou posso mostrar outras opções.` : " Posso mostrar outras opções."}`,
+        botoes, vinculoPedido(depois, ["draft", "declined"], { etapa: "opcoes" }));
+    });
+  }
+
+  // ---------- Conclusão de Flows e revalidação (seção 6.2) ----------
+
+  const ESTADOS_DO_COMANDO = {
+    escolher: ["selected", "draft", "declined"], continuar_pedido: ["selected"], confirmar: ["accepted"], aceitar_proposta: ["countered"],
+    cancelar_confirmado: ["pending", "countered", "accepted", "reserved"], trocar_confirmado: ["pending", "countered", "accepted", "reserved"],
+    ver_outras: ["pending", "countered", "accepted", "selected", "declined"], alterar_campos: ["pending", "countered", "accepted", "selected", "declined"],
+    alterar_reservado: ["reserved"], avaliar: ["completed"], tive_problema: ["completed"], responder_profissional_memoria: ["pending", "countered", "accepted", "reserved"],
+    pro_aceitar: ["pending"], pro_recusar: ["pending"], pro_outro: ["pending"], pro_propor: ["pending"], pro_concluir: ["reserved"],
+    pro_valor_manter: ["reserved"], pro_valor_outro: ["reserved"], pro_valor: ["reserved"], pro_endereco: ["pending", "countered", "accepted", "reserved"],
+    pro_pergunta_memoria: ["pending", "countered", "accepted", "reserved"],
+  };
+
+  const ACAO_PENDENTE = {
+    enviar_pedido: "mandar o pedido", confirmar: "confirmar o atendimento", aceitar_contraproposta: "aceitar o novo horário",
+    cancelar: "cancelar", aceitar: "aceitar o pedido", recusar: "responder o pedido", avaliar: "registrar a avaliação",
+  };
+
+  function respostaDeFlow(ctx, conversa, texto, detalhe) {
+    eco(ctx, conversa, texto, { tipo: "resposta_flow", detalhe: detalhe || "" });
+  }
+
+  function falarNaConversa(ctx, conversa, texto, extra = {}) {
+    return conversa === "profissional" ? proMsg(ctx, ctx.s.proAtivo, texto, extra) : ze(ctx, texto, extra);
+  }
+
+  // Executa o comando pendente depois de cadastro ou acesso, revalidando pedido, versão e horário.
+  function executarPendente(ctx, conversa, contaId, opcoes = {}) {
+    const pendente = pendenteDe(ctx, contaId);
+    delete ctx.s.aparelho.pendentes[contaId];
+    if (!pendente) {
+      if (opcoes.semPendente) opcoes.semPendente();
+      return;
+    }
+    const comando = pendente.comando;
+    const pedido = pendente.pedidoId ? pedidoPorId(ctx, pendente.pedidoId) : null;
+    if (pendente.pedidoId) {
+      const esperado = ESTADOS_DO_COMANDO[comando.tipo];
+      if (!pedido || (pendente.versaoPedido !== null && pedido.versao !== pendente.versaoPedido) || (esperado && !esperado.includes(pedido.estado))) {
+        falarNaConversa(ctx, conversa, `${opcoes.prefixo || ""}Enquanto você entrava, o pedido mudou. ${conversa === "cliente" ? fraseStatus(ctx) : "Veja a mensagem mais recente do pedido."}`.trim());
+        return;
+      }
+      const vaga = comando.tipo === "escolher" ? comando.vaga : comando.tipo === "aceitar_proposta" ? pedido.vagaProposta : ["confirmar", "pro_aceitar"].includes(comando.tipo) ? pedido.vaga : null;
+      if (vaga && !agenda.vagaLivre(vaga, contextoAgenda(ctx, { excetoPedidoId: pedido.id }))) {
+        horarioOcupadoDuranteFlow(ctx, conversa, pedido, vaga, opcoes.prefixo || "");
+        return;
+      }
+    }
+    if (conversa === "cliente") {
+      ctx.saudacaoEnvio = opcoes.saudacao || "";
+      comandoCliente(ctx, comando);
+      ctx.saudacaoEnvio = "";
+    } else {
+      comandoProfissional(ctx, comando);
+    }
+  }
+
+  function horarioOcupadoDuranteFlow(ctx, conversa, pedido, vaga, prefixo) {
+    const item = pessoa(ctx, vaga.profissionalId);
+    if (conversa === "profissional") {
+      proMsg(ctx, ctx.s.proAtivo, `${prefixo}Enquanto você entrava, o horário ${agenda.descreverVaga(vaga, ctx.agora)} foi ocupado na sua agenda. Use Outro horário para propor um novo.`.trim());
+      return;
+    }
+    let base = pedido;
+    if (["selected", "countered"].includes(base.estado)) base = salvar(ctx, model.verOutras(base));
+    const proxima = agenda.proximaVagaDepois(item, vaga, contextoAgenda(ctx, { excetoPedidoId: base.id }));
+    const estado = fluxo(ctx, base);
+    estado.etapa = "opcoes";
+    const botoes = [];
+    if (proxima) {
+      estado.opcoes = [{ profissionalId: item.id, vaga: proxima, estimativa: base.estimativa || item.precoReferencia, motivo: "Mesmo profissional, próximo horário livre." }];
+      botoes.push({ titulo: `Pedir às ${proxima.hora}`, comando: { tipo: "escolher", profissionalId: item.id, vaga: proxima, estimativa: base.estimativa || item.precoReferencia } });
+    }
+    botoes.push({ titulo: "Ver outras opções", comando: { tipo: "ver_outras" } });
+    zeBotoes(ctx, `${prefixo}Enquanto você entrava, o horário das ${vaga.hora} ${daONome(item)} foi ocupado.${proxima ? ` ${capitalizar(ela(item))} tem ${proxima.hora} ${clock.descreverDia(proxima.dia, ctx.agora).split(",")[0]}. Quer?` : " Posso mostrar outras opções."}`,
+      botoes, vinculoPedido(base, ["draft", "declined"], { etapa: "opcoes" }));
+  }
+
+  function erroFlow(texto, campo = null) {
+    return { ok: false, erro: texto.slice(0, 30), campo };
+  }
+
+  function concluirFlow(ctx, entrada) {
+    const token = entrada.flowToken;
+    const aberto = ctx.s.flowsAbertos[token];
+    if (!aberto) return { ok: false, erro: "Formulário indisponível" };
+    const conversa = aberto.conversa;
+    const perfilAtivo = conversa === "cliente" ? perfilCliente(ctx) : ctx.s.proMontado;
+    // 1. Token mais recente para o propósito.
+    if (ctx.s.flowTokens[aberto.proposito] !== token) {
+      falarNaConversa(ctx, conversa, FLOW_ANTIGO);
+      return { ok: true, fechar: true, aplicado: false };
+    }
+    // 2. A conta ligada ao Flow é a do perfil ativo.
+    if (aberto.perfil !== perfilAtivo) {
+      return { ok: true, fechar: true, aplicado: false };
+    }
+    const definicao = definicoesFlows.porId(aberto.flowId);
+    const contaId = contasDemo.contaIdDe(aberto.perfil);
+    // 3. Sessão, para Flows que exigem.
+    if (definicao.exigeSessao && !contas.sessaoAtiva(ctx.s.contas[contaId], ctx.agora, ctx.config)) {
+      delete ctx.s.flowTokens[aberto.proposito];
+      abrirAcesso(ctx, conversa, "Sua sessão terminou enquanto o formulário estava aberto. Confirme que é você para continuar.", contas.estadoSessao(ctx.s.contas[contaId], ctx.agora, ctx.config));
+      return { ok: true, fechar: true, aplicado: false };
+    }
+    const resposta = entrada.resposta || {};
+    const validacao = motorFlows.validarResposta(definicao, resposta, { config: ctx.config });
+    if (!validacao.ok) return erroFlow(validacao.erro, validacao.campo);
+    switch (aberto.flowId) {
+      case "cadastro_cliente": {
+        const pin = resposta.pin && /^\d{4}$/.test(resposta.pin) ? resposta.pin : contas.gerarPin(ctx.aleatorio, contas.pinsEmUso(ctx.s.contas));
+        ctx.s.contas = contas.cadastrarCliente(ctx.s.contas, aberto.perfil, { nome: resposta.nome, regiao: resposta.regiao, lembrar: resposta.lembrar === true }, ctx.agora, pin);
+        delete ctx.s.flowTokens[aberto.proposito];
+        const regiao = regiaoDe(ctx, resposta.regiao);
+        respostaDeFlow(ctx, "cliente", "Cadastro enviado ✓", `${resposta.nome} · ${regiao ? regiao.nome : ""}`);
+        const primeiro = resposta.nome.split(" ")[0];
+        const pedido = atual(ctx);
+        if (pedido && !pedido.regiao && resposta.regiao) salvar(ctx, model.alterar(pedido, { regiao: resposta.regiao }).pedido);
+        executarPendente(ctx, "cliente", contaId, {
+          saudacao: primeiro, prefixo: `Pronto, ${primeiro}. `,
+          semPendente: () => ze(ctx, `Pronto, ${primeiro}. Sua conta está ativa. Me conta o que precisa.`),
+        });
+        return { ok: true, fechar: true, aplicado: true };
+      }
+      case "acesso": {
+        const resultado = contas.conferirPin(ctx.s.contas, contaId, resposta.pin, ctx.agora, ctx.config);
+        ctx.s.contas = resultado.contas;
+        if (!resultado.ok) {
+          if (resultado.motivo === "bloqueada") return { ok: false, erro: `Tente de novo às ${clock.hora(resultado.liberaEm)}.`, campo: "pin", bloqueadoAte: clock.hora(resultado.liberaEm) };
+          return erroFlow(`PIN incorreto. Restam ${resultado.restam}.`, "pin");
+        }
+        delete ctx.s.flowTokens[aberto.proposito];
+        respostaDeFlow(ctx, conversa, "Acesso confirmado ✓", "");
+        executarPendente(ctx, conversa, contaId, {
+          semPendente: () => {
+            if (conversa === "cliente") {
+              ze(ctx, "Pronto, acesso confirmado.");
+              retomarConversa(ctx, "cliente", true);
+            } else {
+              proMsg(ctx, ctx.s.proAtivo, "Pronto, acesso confirmado.");
+              retomarConversa(ctx, "profissional", true);
+            }
+          },
+        });
+        return { ok: true, fechar: true, aplicado: true };
+      }
+      case "cadastro_profissional": {
+        const pin = resposta.pin && /^\d{4}$/.test(resposta.pin) ? resposta.pin : contas.gerarPin(ctx.aleatorio, contas.pinsEmUso(ctx.s.contas));
+        ctx.s.contas = contas.cadastrarProfissional(ctx.s.contas, aberto.perfil, {
+          nome: resposta.nome, areas: resposta.areas, especialidades: resposta.especialidades, regioes: resposta.regioes,
+          dias: resposta.dias.map(Number), periodos: resposta.periodos, valorBase: Number(resposta.valorBase),
+        }, ctx.agora, pin);
+        delete ctx.s.flowTokens[aberto.proposito];
+        delete ctx.s.aparelho.pendentes[contaId];
+        const area = resposta.areas.map((id) => ctx.catalogo.categorias[id].nome).join(", ");
+        respostaDeFlow(ctx, "profissional", "Cadastro enviado ✓", `${resposta.nome} · ${area}`);
+        proMsg(ctx, ctx.s.proAtivo, `Cadastro recebido, ${resposta.nome.split(" ")[0]}. Antes de liberar pedidos, a equipe confere seus documentos. Nesta demonstração, isso é feito pelo botão Aprovar cadastro no painel Demo.`);
+        return { ok: true, fechar: true, aplicado: true };
+      }
+      case "conta_cliente":
+        return concluirContaCliente(ctx, aberto, resposta, contaId);
+      case "conta_profissional":
+        return concluirContaProfissional(ctx, aberto, resposta, contaId);
+      default:
+        return { ok: false, erro: "Formulário desconhecido" };
+    }
+  }
+
+  function concluirContaCliente(ctx, aberto, resposta, contaId) {
+    const conta = ctx.s.contas[contaId];
+    switch (resposta.acao) {
+      case "texto":
+        return { ok: true, fechar: true, aplicado: false, texto: String(resposta.texto || "").slice(0, 120) };
+      case "dados":
+        if (!exigir(ctx, "editar_dados", { tipo: "minha_conta" }, null)) return { ok: true, fechar: true };
+        ctx.s.contas = contas.atualizar(ctx.s.contas, contaId, { nome: resposta.nome, regiao: resposta.regiao });
+        respostaDeFlow(ctx, "cliente", "Dados atualizados ✓", `${resposta.nome} · ${regiaoDe(ctx, resposta.regiao).nome}`);
+        ze(ctx, "Pronto, atualizei seus dados.");
+        return { ok: true, fechar: true, aplicado: true };
+      case "preferencias":
+        if (!exigir(ctx, "editar_dados", { tipo: "minha_conta" }, null)) return { ok: true, fechar: true };
+        ctx.s.contas = contas.atualizar(ctx.s.contas, contaId, { preferencias: { periodo: resposta.periodo || null }, lembrarPreferencias: resposta.lembrar === true });
+        respostaDeFlow(ctx, "cliente", "Preferências salvas ✓", resposta.lembrar ? "Lembrar ligado" : "Lembrar desligado");
+        ze(ctx, resposta.lembrar ? "Pronto. Nos próximos pedidos eu uso suas preferências, sempre avisando." : "Pronto. Não vou usar suas preferências nos próximos pedidos.");
+        return { ok: true, fechar: true, aplicado: true };
+      case "encerrar":
+        ctx.s.contas = contas.encerrarSessao(ctx.s.contas, contaId);
+        delete ctx.s.flowTokens[aberto.proposito];
+        respostaDeFlow(ctx, "cliente", "Sessão encerrada ✓", "");
+        ze(ctx, "Sessão encerrada. Seus pedidos e seu histórico continuam guardados; na próxima ação da conta eu peço seu PIN.");
+        return { ok: true, fechar: true, aplicado: true };
+      case "excluir":
+        if (!exigir(ctx, "excluir_dados", { tipo: "minha_conta" }, null)) return { ok: true, fechar: true };
+        excluirDados(ctx, conta);
+        delete ctx.s.flowTokens[aberto.proposito];
+        respostaDeFlow(ctx, "cliente", "Dados excluídos ✓", "");
+        ze(ctx, "Pronto, apaguei sua conta, suas preferências e seu histórico desta demonstração. Os pedidos em andamento foram cancelados e os profissionais avisados.");
+        return { ok: true, fechar: true, aplicado: true };
+      default:
+        return { ok: false, erro: "Ação desconhecida" };
+    }
+  }
+
+  function concluirContaProfissional(ctx, aberto, resposta, contaId) {
+    const conta = ctx.s.contas[contaId];
+    switch (resposta.acao) {
+      case "texto":
+        return { ok: true, fechar: true, aplicado: false, texto: String(resposta.texto || "").slice(0, 120) };
+      case "agenda":
+        if (!exigir(ctx, "editar_agenda", { tipo: "pro_agenda" }, null)) return { ok: true, fechar: true };
+        respostaDeFlow(ctx, "profissional", "Agenda enviada ✓", `${resposta.dias.length} dias · ${resposta.periodos.map((id) => ctx.config.PERIODOS[id].nome).join(" e ")}`);
+        aplicarAgenda(ctx, { dias: resposta.dias.map(Number), periodos: resposta.periodos });
+        return { ok: true, fechar: true, aplicado: true };
+      case "perfil":
+        if (!exigir(ctx, "editar_perfil", { tipo: "pro_conta" }, null)) return { ok: true, fechar: true };
+        if (conta.profissional && !conta.profissional.catalogo) {
+          ctx.s.contas = contas.atualizar(ctx.s.contas, contaId, { profissional: { ...conta.profissional, regioes: resposta.regioes, valorBase: Number(resposta.valorBase) } });
+          atualizarLista(ctx);
+          proMsg(ctx, ctx.s.proAtivo, "Pronto, atualizei suas regiões e seu valor base.");
+        } else {
+          proMsg(ctx, ctx.s.proAtivo, "Nesta demonstração, o perfil dos profissionais de exemplo é fixo. Sua agenda você pode mudar.");
+        }
+        return { ok: true, fechar: true, aplicado: true };
+      case "encerrar":
+        ctx.s.contas = contas.encerrarSessao(ctx.s.contas, contaId);
+        delete ctx.s.flowTokens[aberto.proposito];
+        respostaDeFlow(ctx, "profissional", "Sessão encerrada ✓", "");
+        proMsg(ctx, ctx.s.proAtivo, "Sessão encerrada. Na próxima resposta a um pedido eu peço seu PIN.");
+        return { ok: true, fechar: true, aplicado: true };
+      case "excluir":
+        if (!exigir(ctx, "excluir_dados_pro", { tipo: "pro_conta" }, null)) return { ok: true, fechar: true };
+        excluirDados(ctx, conta);
+        delete ctx.s.flowTokens[aberto.proposito];
+        respostaDeFlow(ctx, "profissional", "Dados excluídos ✓", "");
+        proMsg(ctx, ctx.s.proAtivo, "Pronto, apaguei sua conta desta demonstração. Os pedidos em andamento foram cancelados e os clientes avisados.");
+        return { ok: true, fechar: true, aplicado: true };
+      default:
+        return { ok: false, erro: "Ação desconhecida" };
+    }
+  }
+
+  // 6.9: excluir cancela antes os pedidos ativos (avisando a outra parte) e marca o nome como removido nos registros dela.
+  function excluirDados(ctx, conta) {
+    if (!conta) return;
+    const proprios = repositorio.daConta(ctx.s.pedidos, conta);
+    for (const pedido of proprios) {
+      if (model.ativoOuReservado(pedido) && pedido.estado !== "draft") {
+        const cancelado = salvar(ctx, model.cancelar(pedido), conta.tipo);
+        if (conta.tipo === "cliente" && enviadoAoProfissional(pedido)) proMsg(ctx, pedido.profissionalId, "O cliente excluiu os dados e o pedido foi cancelado.");
+        if (conta.tipo === "profissional") naConversaDe(ctx, cancelado, () => ze(ctx, `${capitalizar(oNome(pessoa(ctx, pedido.profissionalId)))} saiu do Seu Zé e o pedido foi cancelado. Se quiser, me peça de novo que eu busco outras opções.`));
+      }
+    }
+    ctx.s.pedidos = ctx.s.pedidos.map((pedido) => {
+      if (conta.tipo === "cliente" && pedido.clienteId === conta.id) return model.criarPedido(pedido.id, { ...pedido, clienteId: null, clienteRemovido: true });
+      if (conta.tipo === "profissional" && conta.profissional && pedido.profissionalId === conta.profissional.id) return model.criarPedido(pedido.id, { ...pedido, profissionalRemovido: true });
+      return pedido;
+    }).filter((pedido) => !(pedido.clienteRemovido && !pedido.profissionalId));
+    if (conta.tipo === "profissional" && conta.profissional) {
+      ctx.s.agenda.ajustes[conta.profissional.id] = { dias: null, periodos: null, inativo: true };
+    }
+    ctx.s.contas = contas.remover(ctx.s.contas, conta.id);
+    delete ctx.s.aparelho.pendentes[conta.id];
+    atualizarLista(ctx);
+  }
+
+  function fecharFlow(ctx, entrada) {
+    const aberto = ctx.s.flowsAbertos[entrada.flowToken];
+    if (!aberto || ctx.s.flowTokens[aberto.proposito] !== entrada.flowToken) return;
+    const contaId = contasDemo.contaIdDe(aberto.perfil);
+    const pendente = pendenteDe(ctx, contaId);
+    if (!pendente || !["cadastro_cliente", "acesso", "cadastro_profissional"].includes(aberto.flowId)) return;
+    const acaoTexto = ACAO_PENDENTE[pendente.operacao] || "continuar";
+    const botao = aberto.flowId === "acesso" ? "Entrar" : "Fazer cadastro";
+    falarNaConversa(ctx, aberto.conversa, `Sem isso eu não consigo ${acaoTexto}. Quando quiser, toque em ${botao}.`);
+  }
+
+  // Dados das telas dinâmicas (data_exchange simulado), sempre filtrados pela conta do Flow.
+  function dadosFlow(ctx, entrada) {
+    const aberto = ctx.s.flowsAbertos[entrada.flowToken];
+    if (!aberto) return { ok: false };
+    const conta = ctx.s.contas[contasDemo.contaIdDe(aberto.perfil)];
+    if (!conta || !contas.sessaoAtiva(conta, ctx.agora, ctx.config)) return { ok: false, erro: "Sessão encerrada" };
+    if (entrada.acao === "previa_agenda") {
+      const item = pessoa(ctx, conta.profissional.id);
+      const { bloqueios, afetados } = agenda.consequenciasAgenda(ctx.s.pedidos, ctx.base.find((p) => p.id === item.id) || item, { dias: entrada.dados.dias.map(Number), periodos: entrada.dados.periodos }, contextoAgenda(ctx));
+      const linhas = [];
+      for (const pedido of bloqueios) linhas.push(`Você tem serviço com ${nomeClienteDoPedido(ctx, pedido)} ${agenda.descreverVaga(pedido.vaga, ctx.agora)}. Esse horário continua marcado; para tirá-lo, remarque ou cancele o serviço antes.`);
+      for (const pedido of afetados) linhas.push(`O pedido de ${nomeClienteDoPedido(ctx, pedido)} (${agenda.descreverVaga(pedido.estado === "countered" ? pedido.vagaProposta : pedido.vaga, ctx.agora)}) volta para o cliente, com aviso.`);
+      if (!linhas.length) linhas.push("Nenhum serviço ou pedido em andamento é afetado.");
+      return { ok: true, linhas };
+    }
+    return { ok: true, ...retomada.dadosDaConta(ctx.s, conta, { agora: ctx.agora, config: ctx.config, profissionais: ctx.lista, catalogo: ctx.catalogo }) };
+  }
+
+  // ---------- Retomada depois de recarregar (seção 6.9) ----------
+
+  function retomarConversa(ctx, conversa, semAviso = false) {
+    const perfil = conversa === "cliente" ? perfilCliente(ctx) : ctx.s.proMontado;
+    const conta = ctx.s.contas[contasDemo.contaIdDe(perfil)];
+    const plano = retomada.planejar(ctx.s, perfil, { agora: ctx.agora, config: ctx.config });
+    if (!plano.itens.length) return;
+    if (!semAviso) avisoSistema(ctx, conversa, "Nesta demonstração, as mensagens não ficam guardadas. O Seu Zé retomou seus pedidos.");
+    if (plano.modo === "precisa_acesso") {
+      const quantos = plano.itens.length;
+      ctx.s.aparelho.pendentes[conta.id] = { comando: { tipo: "retomar" }, contaId: conta.id, pedidoId: null, versaoPedido: null, criadoEm: ctx.agora, proposito: "acesso", operacao: "ver_historico" };
+      abrirAcesso(ctx, conversa, `Você tem ${quantos === 1 ? "1 pedido" : `${quantos} pedidos`} em andamento. Confirme que é você para ver.`, contas.estadoSessao(conta, ctx.agora, ctx.config));
+      return;
+    }
+    for (const item of plano.itens) {
+      const pedido = pedidoPorId(ctx, item.pedidoId);
+      if (conversa === "cliente") retomarPedidoCliente(ctx, pedido, item.tipo);
+      else retomarPedidoProfissional(ctx, pedido, item.tipo);
+    }
+  }
+
+  function linhaFotos(pedido) {
+    if (!pedido.fotos) return "";
+    return ` ${pedido.fotos === 1 ? "1 foto enviada" : `${pedido.fotos} fotos enviadas`}, não guardada${pedido.fotos === 1 ? "" : "s"} nesta demonstração.`;
+  }
+
+  function retomarPedidoCliente(ctx, pedido, tipo) {
+    ctx.s.atualId = pedido.id;
+    ctx.s.iniciada = true;
+    const item = pessoa(ctx, pedido.profissionalId);
+    switch (tipo) {
+      case "rascunho":
+        mensagemRascunho(ctx, pedido);
+        return;
+      case "pendente":
+        ze(ctx, `Seu pedido ${paraONome(item)} (${problemaCurto(ctx, pedido).replace(/^(a|o) /, "")}, ${agenda.descreverVaga(pedido.vaga, ctx.agora)}) está esperando a resposta ${item.genero === "f" ? "dela" : "dele"}.${linhaFotos(pedido)}`);
+        return;
+      case "contraproposta":
+        mensagemContraproposta(ctx, pedido, pedido.vaga);
+        return;
+      case "aceito":
+        mensagemAceite(ctx, pedido);
+        return;
+      case "reservado":
+        ze(ctx, `Você tem serviço confirmado com ${oNome(item)} ${agenda.descreverVaga(pedido.vaga, ctx.agora)}.${linhaFotos(pedido)}`);
+        return;
+      case "avaliar":
+        fluxo(ctx, pedido).etapa = "pos_servico";
+        zeBotoes(ctx, `O serviço com ${oNome(item)} foi concluído. Quer avaliar? É opcional.`, [
+          { titulo: "Avaliar", comando: { tipo: "deu_certo" } },
+          { titulo: "Tive um problema", comando: { tipo: "tive_problema" } },
+        ], vinculoPedido(pedido, ["completed"]));
+        return;
+      default:
+        break;
+    }
+  }
+
+  function retomarPedidoProfissional(ctx, pedido, tipo) {
+    const cliente = nomeClienteDoPedido(ctx, pedido);
+    switch (tipo) {
+      case "pendente":
+        enviarTemplate(ctx, pedido, pedido.remarcacao);
+        return;
+      case "contraproposta":
+        proMsg(ctx, ctx.s.proAtivo, `Você propôs ${agenda.descreverVaga(pedido.vagaProposta, ctx.agora)} para ${cliente}. Falta o cliente responder.`);
+        return;
+      case "aceito":
+        proMsg(ctx, ctx.s.proAtivo, `Você aceitou o pedido de ${cliente} (${agenda.descreverVaga(pedido.vaga, ctx.agora)}). Falta o cliente confirmar.`);
+        return;
+      case "reservado":
+        if (ctx.agora >= pedido.vaga.inicio) pedirConclusao(ctx, pedido);
+        else proMsg(ctx, ctx.s.proAtivo, `Você tem serviço confirmado com ${cliente} ${agenda.descreverVaga(pedido.vaga, ctx.agora)}.`);
+        return;
+      default:
+        break;
+    }
+  }
+
   // ---------- Imagens e localização ----------
 
   function imagem(ctx, entrada) {
-    const { conversa } = entrada;
     const dados = entrada.imagem;
-    if (conversa === "profissional") {
+    if (entrada.conversa === "profissional") {
       eco(ctx, "profissional", dados.legenda || "", { tipo: "imagem", imagem: { src: dados.src, alt: dados.alt } });
       proMsg(ctx, ctx.s.proAtivo, "Recebi a imagem. Nesta demonstração, o cliente não recebe fotos do profissional.");
       return;
@@ -2361,33 +3799,30 @@
       return;
     }
     let pedido = atual(ctx);
-    if (!pedido || !model.ativoOuReservado(pedido)) {
-      pedido = novoPedido(ctx);
-    }
-    if (pedido.fotos.length >= ctx.config.MAX_FOTOS) {
+    if (!pedido || !model.ativoOuReservado(pedido)) pedido = novoPedido(ctx);
+    if (pedido.fotos >= ctx.config.MAX_FOTOS) {
       ze(ctx, `Já recebi ${ctx.config.MAX_FOTOS} fotos, que é o máximo por pedido.`);
       return;
     }
     const ref = `foto${Object.keys(ctx.s.fotos).length + 1}`;
     ctx.s.fotos[ref] = { src: dados.src, alt: dados.alt, legenda: dados.legenda || "" };
-    const resultado = model.alterar(pedido, { fotos: [...pedido.fotos, ref] });
-    salvar(ctx, resultado.pedido);
-    const item = pessoa(ctx, pedido.profissionalId);
-    if (item && enviadoAoProfissional(pedido)) {
+    ctx.s.fotosDoPedido[pedido.id] = [...(ctx.s.fotosDoPedido[pedido.id] || []), ref];
+    const salvo = salvar(ctx, model.alterar(pedido, { fotos: pedido.fotos + 1 }).pedido);
+    const item = pessoa(ctx, salvo.profissionalId);
+    if (item && enviadoAoProfissional(salvo)) {
       proMsg(ctx, item.id, "O cliente enviou uma foto.");
       proMsg(ctx, item.id, dados.legenda || "", { tipo: "imagem", imagem: { src: dados.src, alt: dados.alt } });
-    }
-    if (!pedidoComDados(pedido)) {
-      ze(ctx, "Recebi a foto. Me conta o que está acontecendo aí?");
+      ze(ctx, `Recebi a foto e mostrei ${paraONome(item)}.`);
       return;
     }
-    if (pedido.estado === "draft" && fluxo(ctx, pedido).etapa === "foto") {
-      ze(ctx, "Recebi a foto 👍");
-      fluxo(ctx, pedido).fotoPerguntada = true;
-      avancar(ctx, pedido);
+    // Não há análise do conteúdo da foto: sem descrição, o Seu Zé pede uma frase.
+    if (!pedidoComDados(salvo)) {
+      fluxo(ctx, salvo).fotoPedida = false;
+      fluxo(ctx, salvo).etapa = "problema";
+      ze(ctx, "Recebi a foto. Para eu achar o profissional certo, me conta em uma frase o que está acontecendo. Por exemplo: cano pingando embaixo da pia.");
       return;
     }
-    ze(ctx, item && enviadoAoProfissional(pedido) ? `Recebi a foto e mostrei ${paraONome(item)}.` : "Recebi a foto e juntei ao pedido.");
+    ze(ctx, "Recebi a foto, vai junto com o pedido.");
   }
 
   function localizacao(ctx, entrada) {
@@ -2413,38 +3848,24 @@
       alterarPedido(ctx, pedido, { regiao: regiao.id, preferencia: {} });
       return;
     }
-    const etapa = fluxo(ctx, pedido).etapa;
     salvar(ctx, model.alterar(pedido, { regiao: regiao.id }).pedido);
     if (!pedidoComDados(pedido)) {
       ze(ctx, `Anotei: ${regiao.nome}. Me conta o que está acontecendo aí?`);
       return;
     }
-    if (etapa !== "regiao" && etapa !== "problema") ze(ctx, descreverMudanca(ctx, pedido, pedidoPorId(ctx, pedido.id), ["regiao"]));
-    avancarOuResumo(ctx, pedido);
-  }
-
-  function localizacaoFalhou(ctx) {
-    ze(ctx, "Não consegui pegar sua localização. Pode digitar a região ou escolher uma região de demonstração.");
+    avancarOuBuscar(ctx, pedido);
   }
 
   // ---------- Controles de demonstração ----------
 
-  function pendenteMaisRecente(sessao) {
-    return [...sessao.pedidos].reverse().find((item) => item.estado === "pending") || null;
+  function pendenteMaisRecente(ctx) {
+    const meusIds = new Set(meus(ctx).map((item) => item.id));
+    return [...ctx.s.pedidos].reverse().find((item) => item.estado === "pending" && meusIds.has(item.id)) || null;
   }
 
-  function reservadoMaisRecente(sessao) {
-    return [...sessao.pedidos].reverse().find((item) => item.estado === "reserved") || null;
-  }
-
-  function estadoDemo(sessao, agora) {
-    const pendente = pendenteMaisRecente(sessao);
-    const reservado = reservadoMaisRecente(sessao);
-    return {
-      simular: Boolean(pendente || (reservado && agora >= reservado.vaga.inicio)),
-      avancar: Boolean(reservado),
-      reservado: reservado ? { id: reservado.id, inicio: reservado.vaga.inicio } : null,
-    };
+  function reservadoMaisRecente(ctx) {
+    const meusIds = new Set(meus(ctx).map((item) => item.id));
+    return [...ctx.s.pedidos].reverse().find((item) => item.estado === "reserved" && meusIds.has(item.id)) || null;
   }
 
   function marcarTemplateUsado(ctx, pedido, titulo) {
@@ -2461,51 +3882,181 @@
     return null;
   }
 
-  function demo(ctx, entrada) {
-    if (entrada.acao === "avancar_servico") {
-      const reservado = reservadoMaisRecente(ctx.s);
-      if (!reservado) return;
-      ctx.s.atualId = reservado.id;
-      pedirConclusao(ctx, reservado);
+  // Resposta simulada da outra parte (o aparelho do profissional): não passa pelo guarda da perspectiva ativa.
+  function simularResposta(ctx) {
+    const pendente = pendenteMaisRecente(ctx);
+    if (pendente) {
+      const item = pessoa(ctx, pendente.profissionalId);
+      ctx.s.atualId = pendente.id;
+      const ecoPro = (titulo, resposta) => emitir(ctx, { conversa: "profissional", profissionalId: item.id, autor: "profissional", texto: titulo, resposta, simulado: true });
+      if (item.respostaSimulada === "recusa") {
+        ecoPro("Recusar", marcarTemplateUsado(ctx, pendente, "Recusar"));
+        recusarPeloProfissional(ctx, pendente, false);
+      } else if (item.respostaSimulada === "outro_horario") {
+        const vaga = agenda.proximaVagaDepois(item, pendente.vaga, contextoAgenda(ctx, { excetoPedidoId: pendente.id }));
+        ecoPro("Outro horário", marcarTemplateUsado(ctx, pendente, "Outro horário"));
+        if (vaga) {
+          ecoPro(`${clock.rotuloDia(vaga.dia, ctx.agora)} às ${vaga.hora}`, null);
+          proporHorario(ctx, pendente, vaga);
+        } else {
+          recusarPeloProfissional(ctx, pendente, false);
+        }
+      } else {
+        ecoPro("Aceitar", marcarTemplateUsado(ctx, pendente, "Aceitar"));
+        aceitarPeloProfissional(ctx, pendente);
+      }
       return;
     }
-    if (entrada.acao === "simular_resposta") {
-      const pendente = pendenteMaisRecente(ctx.s);
-      if (pendente) {
-        const item = pessoa(ctx, pendente.profissionalId);
-        ctx.s.proAtivo = item.id;
-        ctx.s.atualId = pendente.id;
-        if (item.respostaSimulada === "recusa") {
-          const resposta = marcarTemplateUsado(ctx, pendente, "Recusar");
-          eco(ctx, "profissional", "Recusar", { resposta });
-          recusarPeloProfissional(ctx, pendente, false);
-        } else if (item.respostaSimulada === "outro_horario") {
-          const vaga = agenda.proximaVagaDepois(item, pendente.vaga, contextoAgenda(ctx));
-          const resposta = marcarTemplateUsado(ctx, pendente, "Outro horário");
-          eco(ctx, "profissional", "Outro horário", { resposta });
-          if (vaga) {
-            eco(ctx, "profissional", `${clock.rotuloDia(vaga.dia, ctx.agora)} às ${vaga.hora}`);
-            proporHorario(ctx, pendente, vaga);
-          } else {
-            recusarPeloProfissional(ctx, pendente, false);
+    const reservado = reservadoMaisRecente(ctx);
+    if (reservado && ctx.agora >= reservado.vaga.inicio) {
+      const item = pessoa(ctx, reservado.profissionalId);
+      ctx.s.atualId = reservado.id;
+      const resposta = marcarTemplateUsado(ctx, reservado, "Concluí");
+      if (!resposta) proMsg(ctx, item.id, "Conseguiu finalizar o serviço?");
+      emitir(ctx, { conversa: "profissional", profissionalId: item.id, autor: "profissional", texto: "Concluí", resposta, simulado: true });
+      concluir(ctx, reservado, reservado.estimativa);
+    }
+  }
+
+  // Conta de fábrica e histórico, criados quando o perfil é carregado pela primeira vez.
+  function materializarPerfil(ctx, perfil) {
+    const aparelho = ctx.s.aparelho;
+    if (aparelho.materializados.includes(perfil)) return;
+    aparelho.materializados.push(perfil);
+    const conta = contas.contaDeFabrica(perfil, ctx.agora);
+    if (!conta) return;
+    ctx.s.contas = { ...ctx.s.contas, [conta.id]: conta };
+    const dados = contasDemo.perfis[perfil].conta;
+    const inicioMes = clock.inicioDoDia(clock.dataDaChave(`${clock.chaveDia(ctx.agora).slice(0, 8)}01`));
+    dados.historico.forEach((item, indice) => {
+      aparelho.seq.pedido += 1;
+      const id = `P${aparelho.seq.pedido}`;
+      let em;
+      let clienteId;
+      let profissionalId;
+      if (conta.tipo === "cliente") {
+        em = clock.dataDaChave(clock.somarDias(clock.chaveDia(ctx.agora), -item.diasAtras), item.hora);
+        clienteId = conta.id;
+        profissionalId = item.profissionalId;
+      } else {
+        em = Math.round(inicioMes + (ctx.agora - inicioMes) * item.fracaoMes);
+        clienteId = `demo-cliente-${indice + 1}`;
+        profissionalId = conta.profissional.id;
+      }
+      const pro = pessoa(ctx, profissionalId);
+      const problema = ctx.catalogo.problema(item.problemaId);
+      const dia = clock.chaveDia(em);
+      const hora = clock.hora(em);
+      ctx.s.pedidos.push(model.criarPedido(id, {
+        chave: `${clienteId}-h${indice + 1}`, clienteId, profissionalId, versao: 1, estado: "completed", problemaId: item.problemaId,
+        categoria: problema.categoria, detalhes: [...item.detalhes], tipo: problema.tipo, urgencia: "normal", regiao: item.regiao || conta.regiao || "centro",
+        vaga: { profissionalId, dia, hora, inicio: em, periodo: agenda.periodoDe(hora, ctx.config) }, estimativa: pro ? pro.precoReferencia : item.valorFinal,
+        valorFinal: item.valorFinal, avaliacao: item.avaliacao ?? null,
+        eventos: [{ tipo: "completed", em, por: "profissional" }], criadoEm: em - 2 * 24 * HORA_MS, atualizadoEm: em,
+      }));
+    });
+  }
+
+  function demo(ctx, entrada) {
+    switch (entrada.acao) {
+      case "avancar_servico": {
+        const reservado = reservadoMaisRecente(ctx);
+        if (!reservado) return;
+        ctx.s.atualId = reservado.id;
+        pedirConclusao(ctx, reservado);
+        return;
+      }
+      case "simular_resposta":
+        simularResposta(ctx);
+        return;
+      case "expirar_sessao": {
+        const contaId = contasDemo.contaIdDe(ctx.s.aparelho.perspectiva === "profissional" ? ctx.s.proMontado : perfilCliente(ctx));
+        ctx.s.contas = contas.expirarSessao(ctx.s.contas, contaId, ctx.agora, ctx.config);
+        return;
+      }
+      case "desbloquear_pin": {
+        const contaId = contasDemo.contaIdDe(ctx.s.aparelho.perspectiva === "profissional" ? ctx.s.proMontado : perfilCliente(ctx));
+        ctx.s.contas = contas.desbloquear(ctx.s.contas, contaId);
+        return;
+      }
+      case "aprovar_cadastro": {
+        const contaId = contasDemo.contaIdDe(ctx.s.proMontado);
+        const antes = ctx.s.contas[contaId];
+        ctx.s.contas = contas.aprovarProfissional(ctx.s.contas, contaId);
+        if (antes && antes !== ctx.s.contas[contaId]) {
+          const conta = ctx.s.contas[contaId];
+          if (!ctx.s.agenda.ajustes[conta.profissional.id]) {
+            ctx.s.agenda.ajustes[conta.profissional.id] = { dias: [...conta.profissional.dias], periodos: [...conta.profissional.periodos], inativo: false };
           }
-        } else {
-          const resposta = marcarTemplateUsado(ctx, pendente, "Aceitar");
-          eco(ctx, "profissional", "Aceitar", { resposta });
-          aceitarPeloProfissional(ctx, pendente);
+          atualizarLista(ctx);
+          proMsg(ctx, ctx.s.proAtivo, "Seu cadastro foi aprovado. A partir de agora você recebe pedidos compatíveis.");
         }
         return;
       }
-      const reservado = reservadoMaisRecente(ctx.s);
-      if (reservado && ctx.agora >= reservado.vaga.inicio) {
-        const item = pessoa(ctx, reservado.profissionalId);
-        ctx.s.proAtivo = item.id;
-        ctx.s.atualId = reservado.id;
-        const resposta = marcarTemplateUsado(ctx, reservado, "Concluí");
-        if (!resposta) proMsg(ctx, item.id, "Conseguiu finalizar o serviço?");
-        eco(ctx, "profissional", "Concluí", { resposta });
-        concluir(ctx, reservado, reservado.estimativa);
+      case "ocupar_horario": {
+        const vaga = vagaEmEspera(ctx);
+        if (vaga) ctx.s.agenda.ocupadas.push({ profissionalId: vaga.profissionalId, inicio: vaga.inicio });
+        return;
       }
+      default:
+        break;
+    }
+  }
+
+  // Horário ligado a um comando pendente ou a um Flow aberto (para "Ocupar o horário escolhido").
+  function vagaEmEspera(ctx) {
+    for (const perfil of [perfilCliente(ctx), ctx.s.proMontado]) {
+      const pendente = pendenteDe(ctx, contasDemo.contaIdDe(perfil));
+      if (!pendente) continue;
+      if (pendente.comando.vaga) return pendente.comando.vaga;
+      const pedido = pendente.pedidoId && pedidoPorId(ctx, pendente.pedidoId);
+      if (pedido && (pedido.vagaProposta || pedido.vaga)) return pedido.estado === "countered" ? pedido.vagaProposta : pedido.vaga;
+    }
+    return null;
+  }
+
+  function sistema(ctx, entrada) {
+    const aparelho = ctx.s.aparelho;
+    switch (entrada.acao) {
+      case "perfil": {
+        const perfil = contasDemo.perfis[entrada.perfil];
+        if (!perfil) return;
+        if (perfil.tipo === "cliente") {
+          aparelho.perfilCliente = perfil.id;
+          aparelho.perspectiva = "cliente";
+          montarCliente(ctx.s, perfil.id);
+        } else {
+          aparelho.perfilProfissional = perfil.id;
+          aparelho.perspectiva = "profissional";
+          montarPro(ctx.s, perfil.id);
+        }
+        materializarPerfil(ctx, perfil.id);
+        atualizarLista(ctx);
+        return;
+      }
+      case "perspectiva":
+        if (["cliente", "profissional"].includes(entrada.perspectiva)) aparelho.perspectiva = entrada.perspectiva;
+        return;
+      case "iniciar":
+        materializarPerfil(ctx, aparelho.perfilCliente);
+        materializarPerfil(ctx, aparelho.perfilProfissional);
+        atualizarLista(ctx);
+        return;
+      case "reiniciar_interface":
+        ctx.s.mensagens = [];
+        ctx.s.conversas = {};
+        ctx.s.fluxo = {};
+        ctx.s.relays = {};
+        ctx.s.flowTokens = {};
+        ctx.s.flowsAbertos = {};
+        ctx.s.pedidos = ctx.s.pedidos.filter((pedido) => repositorio.guardavel(pedido));
+        ctx.s.perfilMontado = null;
+        ctx.s.proMontado = null;
+        montarCliente(ctx.s, aparelho.perfilCliente);
+        montarPro(ctx.s, aparelho.perfilProfissional);
+        return;
+      default:
+        break;
     }
   }
 
@@ -2531,23 +4082,94 @@
         localizacao(ctx, entrada);
         break;
       case "localizacao_falhou":
-        localizacaoFalhou(ctx);
+        ze(ctx, "Não consegui pegar sua localização. Pode digitar a região ou escolher uma região de demonstração.");
         break;
       case "demo":
         demo(ctx, entrada);
         break;
+      case "flow_concluir":
+        ctx.fluxo = concluirFlow(ctx, entrada);
+        break;
+      case "flow_fechar":
+        fecharFlow(ctx, entrada);
+        break;
+      case "flow_dados":
+        ctx.fluxo = dadosFlow(ctx, entrada);
+        break;
+      case "retomar":
+        retomarConversa(ctx, entrada.conversa || "cliente");
+        break;
+      case "sistema":
+        sistema(ctx, entrada);
+        break;
       default:
         break;
     }
-    return { sessao: ctx.s, saidas: ctx.saidas.filter((item) => !item.atualizacao), atualizadas: ctx.saidas.filter((item) => item.atualizacao).map((item) => item.id) };
+    // Guarda o estado da conversa montada antes de devolver a sessão.
+    const perfilC = ctx.s.perfilMontado;
+    const perfilP = ctx.s.proMontado;
+    montarCliente(ctx.s, "__guardar__");
+    montarPro(ctx.s, "__guardar__");
+    delete ctx.s.conversas.__guardar__;
+    ctx.s.perfilMontado = null;
+    ctx.s.proMontado = null;
+    montarCliente(ctx.s, perfilC);
+    montarPro(ctx.s, perfilP);
+    return {
+      sessao: ctx.s,
+      saidas: ctx.saidas.filter((item) => !item.atualizacao),
+      atualizadas: ctx.saidas.filter((item) => item.atualizacao).map((item) => item.id),
+      fluxo: ctx.fluxo,
+    };
   }
 
-  // Verifica os limites do nível A (seção 8.1) numa mensagem interativa.
+  // Estado usado pelos controles de demonstração.
+  function estadoDemo(sessao, agora, config = configPadrao) {
+    const ctx = criarCtx(sessao || criarSessao(), { agora, config });
+    const pendente = pendenteMaisRecente(ctx);
+    const reservado = reservadoMaisRecente(ctx);
+    const perfis = contasDemo.ordem.map((id) => {
+      const conta = ctx.s.contas[contasDemo.contaIdDe(id)];
+      const materializado = ctx.s.aparelho.materializados.includes(id);
+      const fabrica = contasDemo.perfis[id].conta;
+      const pin = conta ? conta.pinDemonstracao : (!materializado && fabrica ? fabrica.pin : null);
+      return {
+        id, tipo: contasDemo.perfis[id].tipo, nome: contasDemo.perfis[id].nomePerfil, descricao: contasDemo.perfis[id].descricao,
+        pin, sessao: conta ? contas.estadoSessao(conta, ctx.agora, ctx.config) : "sem_conta",
+        situacao: conta && conta.profissional ? conta.profissional.situacao : null,
+      };
+    });
+    const perspectiva = ctx.s.aparelho.perspectiva;
+    const ativo = perspectiva === "profissional" ? ctx.s.proMontado : perfilCliente(ctx);
+    const contaAtiva = ctx.s.contas[contasDemo.contaIdDe(ativo)];
+    return {
+      perspectiva,
+      perfilCliente: perfilCliente(ctx),
+      perfilProfissional: ctx.s.proMontado,
+      perfis,
+      simular: Boolean(pendente || (reservado && ctx.agora >= reservado.vaga.inicio)),
+      avancar: Boolean(reservado),
+      reservado: reservado ? { id: reservado.id, inicio: reservado.vaga.inicio } : null,
+      sessaoAtiva: contaAtiva ? contas.estadoSessao(contaAtiva, ctx.agora, ctx.config) : "sem_conta",
+      bloqueada: Boolean(contaAtiva && contaAtiva.bloqueadaAte && contaAtiva.bloqueadaAte > ctx.agora),
+      podeAprovar: Boolean(perspectiva === "profissional" && contaAtiva && contaAtiva.profissional && contaAtiva.profissional.situacao === "em_analise"),
+      podeOcupar: Boolean(vagaEmEspera(ctx)),
+    };
+  }
+
+  // Verifica os limites do nível A numa mensagem interativa (inclui a de Flow).
   function violacoesNivelA(mensagem) {
     const erros = [];
     if (mensagem.tipo === "botoes" || mensagem.tipo === "template") {
       if (mensagem.acoes.length > LIMITES.BOTOES) erros.push(`${mensagem.id}: mais de 3 botões`);
       for (const item of mensagem.acoes) if (item.titulo.length > LIMITES.TITULO_BOTAO) erros.push(`${mensagem.id}: botão "${item.titulo}" com mais de 20 caracteres`);
+    }
+    if (mensagem.tipo === "flow") {
+      if (mensagem.acoes.length !== 1) erros.push(`${mensagem.id}: Flow sem um único botão de chamada`);
+      for (const item of mensagem.acoes) {
+        if (item.titulo.length > LIMITES.TITULO_BOTAO) erros.push(`${mensagem.id}: botão de Flow com mais de 20 caracteres`);
+        if (/\p{Extended_Pictographic}/u.test(item.titulo)) erros.push(`${mensagem.id}: botão de Flow com emoji`);
+      }
     }
     if (mensagem.tipo === "pedido_localizacao" && mensagem.acoes.length !== 1) erros.push(`${mensagem.id}: pedido de localização sem um único botão`);
     if (mensagem.tipo === "lista") {
@@ -2558,14 +4180,15 @@
         if ((item.descricao || "").length > LIMITES.DESCRICAO_LINHA) erros.push(`${mensagem.id}: descrição de "${item.titulo}" longa`);
       }
     }
-    const interativos = ["botoes", "lista", "pedido_localizacao", "template"].includes(mensagem.tipo) ? 1 : 0;
+    const interativos = ["botoes", "lista", "pedido_localizacao", "template", "flow"].includes(mensagem.tipo) ? 1 : 0;
     if (!interativos && mensagem.acoes.length) erros.push(`${mensagem.id}: ações fora de componente interativo`);
     return erros;
   }
 
   const dialog = {
-    LIMITES, VENCIDA, VENCIDA_PRO, TEXTOS_EMERGENCIA, SEGUNDA_EMERGENCIA,
-    criarSessao, responder, acaoValida, estadoDemo, violacoesNivelA, fraseStatusSessao: (sessao, contexto) => fraseStatus(criarCtx(sessao, contexto)),
+    LIMITES, VENCIDA, VENCIDA_PRO, FLOW_ANTIGO, TEXTOS_EMERGENCIA, SEGUNDA_EMERGENCIA, NOME_CURTO,
+    criarSessao, responder, acaoValida, estadoDemo, violacoesNivelA,
+    fraseStatusSessao: (sessao, contexto) => fraseStatus(criarCtx(sessao, contexto)),
   };
 
   SeuZe.dialog = dialog;

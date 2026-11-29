@@ -1,2 +1,5 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Versão publicada: o git archive troca $Format:%h$ pelo commit.
+public/js/versao.js export-subst

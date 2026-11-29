@@ -2,13 +2,16 @@
 
 /*
  * Inicialização, eventos da interface e fila de saída com "digitando…".
+ * A interface não chama regras de negócio: toda ação vira uma entrada de
+ * dialog.responder (pelo store), que aplica sessão, versões e estados.
  */
 (function (root) {
   const SeuZe = root.SeuZe;
-  const { config, clock, cenarios, ui } = SeuZe;
+  const { config, clock, cenarios, ui, contasDemo } = SeuZe;
   const relogio = clock.relogio;
   relogio.configurarUrl(root.location.search);
-  const store = SeuZe.store.criarStore({ relogio, config });
+  const armazenamento = SeuZe.armazenamento.criarArmazenamento();
+  const store = SeuZe.store.criarStore({ relogio, config, armazenamento });
 
   const $ = (seletor) => document.querySelector(seletor);
   const areaMensagens = $("#mensagens");
@@ -19,7 +22,6 @@
   const menu = $("#menu");
   const arquivo = $("#arquivo");
 
-  let perspectiva = "cliente";
   let silenciado = false;
   let urlsTemporarias = [];
   // Coordenadas só em memória, fora do pedido; nunca vão para URL, armazenamento, console ou rede.
@@ -27,10 +29,12 @@
   const filas = new Map();
   const temporizadores = new Set();
   const elementos = new Map();
+  const retomadas = new Set();
   let chaveRenderizada = null;
   let ultimoAutor = null;
   let ultimoDia = null;
   let naoVistas = 0;
+  let avisoArmazenamento = false;
 
   // ---------- Utilidades ----------
 
@@ -43,12 +47,21 @@
     return id;
   }
 
+  function aparelho() {
+    return store.sessao().aparelho;
+  }
+
+  function perspectiva() {
+    return aparelho().perspectiva;
+  }
+
   function chaveDe(mensagem) {
-    return mensagem.conversa === "cliente" ? "cliente" : `pro:${mensagem.profissionalId || "nenhum"}`;
+    return mensagem.conversa === "cliente" ? `cliente:${mensagem.perfil}` : `pro:${mensagem.profissionalId || "nenhum"}`;
   }
 
   function chaveVisivel() {
-    return perspectiva === "cliente" ? "cliente" : `pro:${store.sessao().proAtivo || "nenhum"}`;
+    const dados = aparelho();
+    return dados.perspectiva === "cliente" ? `cliente:${dados.perfilCliente}` : `pro:${contasDemo.profissionalIdDe(dados.perfilProfissional)}`;
   }
 
   function tempoDigitacao(texto) {
@@ -74,6 +87,28 @@
     botaoIrFim.setAttribute("aria-label", naoVistas ? `Ir para a última mensagem, ${naoVistas} nova${naoVistas > 1 ? "s" : ""}` : "Ir para a última mensagem");
   }
 
+  // ---------- Flows ----------
+
+  function abrirFlow(mensagemId, origem) {
+    const mensagem = store.mensagem(mensagemId);
+    if (!mensagem || !mensagem.flow) return;
+    const definicao = SeuZe.definicoesFlows.porId(mensagem.flow.id);
+    const token = mensagem.flow.token;
+    ui.flow.abrir({
+      flow: mensagem.flow,
+      definicao,
+      origem,
+      aoDados: (acao, dados) => store.entrada({ tipo: "flow_dados", flowToken: token, acao, dados }).fluxo,
+      aoConcluir: (resposta) => {
+        const resultado = store.entrada({ tipo: "flow_concluir", flowToken: token, resposta });
+        if (resultado.fluxo && resultado.fluxo.ok) esperar(() => processar(resultado), 0);
+        return resultado.fluxo;
+      },
+      aoFechar: () => processar(store.entrada({ tipo: "flow_fechar", flowToken: token })),
+      aoTexto: (texto) => enviarTextoDireto(texto),
+    });
+  }
+
   // ---------- Renderização por acréscimo ----------
 
   const eventosMensagem = {
@@ -85,6 +120,7 @@
     },
     aoVerImagem: (src, alt, origem) => ui.folhas.visualizar(src, alt, origem),
     aoAbrirLocalizacao: (origem) => abrirLocalizacao(origem),
+    aoAbrirFlow: (mensagemId, origem) => abrirFlow(mensagemId, origem),
   };
 
   function anexar(mensagem) {
@@ -137,69 +173,77 @@
     }
   }
 
-  // ---------- Fila de saída ----------
+  // ---------- Fila de saída (seção 5.9) ----------
 
   function atualizarDigitando() {
     const fila = filas.get(chaveVisivel());
-    ui.telas.status(fila && fila.ocupada ? "digitando…" : "Conta comercial");
+    ui.telas.status(fila && fila.ocupada && fila.digitando ? "digitando…" : "Conta comercial");
   }
 
   function marcarLidas(chave) {
     for (const mensagem of store.sessao().mensagens) {
-      if (mensagem.autor !== "ze" && mensagem.exibida && chaveDe(mensagem) === chave && mensagem.status !== "lida") {
+      if (mensagem.autor !== "ze" && mensagem.autor !== "sistema" && mensagem.exibida && chaveDe(mensagem) === chave && mensagem.status !== "lida") {
         store.status(mensagem.id, "lida");
         refrescar(mensagem.id);
       }
     }
   }
 
-  // Pausa curta antes de o Seu Zé "ler" e começar a digitar, para os tiques passarem por entregue.
-  const PAUSA_LEITURA_MS = 700;
-
+  // "digitando…" antes da primeira mensagem de cada resposta; as seguintes do lote vêm com intervalo curto.
   function processarFila(chave) {
     const fila = filas.get(chave);
     if (!fila || fila.ocupada || fila.aguardando || !fila.itens.length) return;
-    if (!fila.lida) {
+    const item = fila.itens[0];
+    if (item.primeiro && !fila.lida) {
       fila.aguardando = true;
       esperar(() => {
         fila.aguardando = false;
         fila.lida = true;
         processarFila(chave);
-      }, PAUSA_LEITURA_MS);
+      }, config.PAUSA_LEITURA_MS);
       return;
     }
     fila.ocupada = true;
-    const id = fila.itens[0];
-    const mensagem = store.mensagem(id);
+    fila.digitando = item.primeiro;
+    const mensagem = store.mensagem(item.id);
     marcarLidas(chave);
     atualizarDigitando();
+    const espera = item.primeiro ? tempoDigitacao(mensagem ? mensagem.texto : "") : config.INTERVALO_LOTE_MS;
     esperar(() => {
       fila.itens.shift();
       fila.ocupada = false;
-      if (!fila.itens.length) fila.lida = false;
-      const exibida = store.exibir(id);
+      fila.digitando = false;
+      if (!fila.itens.length || fila.itens[0].primeiro) fila.lida = false;
+      const exibida = store.exibir(item.id);
       if (exibida && chave === chaveVisivel()) anexar(exibida);
       atualizarDigitando();
       atualizarDemo();
       processarFila(chave);
-    }, tempoDigitacao(mensagem ? mensagem.texto : ""));
+    }, espera);
   }
 
-  function enfileirar(mensagem) {
+  function enfileirar(mensagem, primeiro) {
     const chave = chaveDe(mensagem);
-    if (!filas.has(chave)) filas.set(chave, { itens: [], ocupada: false, aguardando: false, lida: false });
-    filas.get(chave).itens.push(mensagem.id);
+    if (!filas.has(chave)) filas.set(chave, { itens: [], ocupada: false, aguardando: false, lida: false, digitando: false });
+    filas.get(chave).itens.push({ id: mensagem.id, primeiro });
     processarFila(chave);
   }
 
   function processar(resultado) {
     for (const id of resultado.atualizadas || []) refrescar(id);
+    const lotes = new Set();
     for (const mensagem of resultado.saidas) {
       if (mensagem.autor === "ze") {
-        enfileirar(mensagem);
+        const chave = chaveDe(mensagem);
+        enfileirar(mensagem, !lotes.has(chave));
+        lotes.add(chave);
         continue;
       }
       const exibida = store.exibir(mensagem.id);
+      if (mensagem.autor === "sistema") {
+        if (chaveDe(exibida) === chaveVisivel() && chaveRenderizada === chaveVisivel()) anexar(exibida);
+        continue;
+      }
       store.status(mensagem.id, "enviada");
       if (chaveDe(exibida) === chaveVisivel() && chaveRenderizada === chaveVisivel()) anexar(exibida);
       esperar(() => {
@@ -217,6 +261,31 @@
     filas.clear();
   }
 
+  // ---------- Retomada e avisos ----------
+
+  // Reconstrói o atendimento da conversa visível na primeira vez em que ela aparece depois da carga.
+  function retomarSeNecessario() {
+    const chave = chaveVisivel();
+    if (retomadas.has(chave)) return;
+    retomadas.add(chave);
+    const temMensagens = store.sessao().mensagens.some((mensagem) => chaveDe(mensagem) === chave);
+    if (temMensagens) return;
+    processar(store.entrada({ tipo: "retomar", conversa: perspectiva() }));
+  }
+
+  function avisarArmazenamento() {
+    if (avisoArmazenamento || store.armazenamentoDisponivel()) return;
+    avisoArmazenamento = true;
+    ui.folhas.aviso("Nesta demonstração, seus dados não serão lembrados neste navegador.");
+  }
+
+  armazenamento.aoOutraAba(() => {
+    ui.folhas.aviso("Esta demonstração foi aberta em outra aba. Recarregue para continuar.");
+    document.body.classList.add("outra-aba");
+    const faixa = $("#aviso-outra-aba");
+    if (faixa) faixa.hidden = false;
+  });
+
   // ---------- Campo de mensagem ----------
 
   function atualizarBotaoEnviar() {
@@ -232,13 +301,17 @@
     campo.style.height = `${Math.min(campo.scrollHeight, linha * 5 + 4)}px`;
   }
 
+  function enviarTextoDireto(texto) {
+    processar(store.entrada({ tipo: "texto", conversa: perspectiva(), texto: String(texto).slice(0, config.LIMITE_MENSAGEM) }));
+  }
+
   function enviarTexto() {
     const texto = campo.value;
     if (!texto.trim()) return false;
     campo.value = "";
     ajustarAltura();
     atualizarBotaoEnviar();
-    processar(store.entrada({ tipo: "texto", conversa: perspectiva, texto: texto.slice(0, config.LIMITE_MENSAGEM) }));
+    enviarTextoDireto(texto);
     return true;
   }
 
@@ -257,7 +330,7 @@
   // ---------- Localização e fotos ----------
 
   function enviarLocalizacaoAtual() {
-    if (perspectiva === "profissional") {
+    if (perspectiva() === "profissional") {
       processar(store.entrada({ tipo: "localizacao", conversa: "profissional", modo: "atual" }));
       return;
     }
@@ -275,13 +348,13 @@
   function abrirLocalizacao(origem) {
     ui.folhas.abrirLocalizacao({
       aoAtual: enviarLocalizacaoAtual,
-      aoRegiao: (regiao) => processar(store.entrada({ tipo: "localizacao", conversa: perspectiva, modo: "regiao", regiao })),
+      aoRegiao: (regiao) => processar(store.entrada({ tipo: "localizacao", conversa: perspectiva(), modo: "regiao", regiao })),
     }, origem);
   }
 
   function previaFoto(imagem, aoCancelar) {
     ui.folhas.previa(imagem, (legenda) => {
-      processar(store.entrada({ tipo: "imagem", conversa: perspectiva, imagem: { src: imagem.src, alt: imagem.alt, legenda } }));
+      processar(store.entrada({ tipo: "imagem", conversa: perspectiva(), imagem: { src: imagem.src, alt: imagem.alt, legenda } }));
     }, aoCancelar);
   }
 
@@ -322,19 +395,35 @@
 
   // ---------- Telas ----------
 
+  // Prévia da lista de conversas: sem mensagens guardadas, mostra o estado do pedido mais recente.
   function resumoConversa() {
-    const lista = store.sessao().mensagens.filter((mensagem) => mensagem.exibida && chaveDe(mensagem) === chaveVisivel()).sort((a, b) => a.ordem - b.ordem);
+    const lista = store.sessao().mensagens.filter((mensagem) => mensagem.exibida && chaveDe(mensagem) === chaveVisivel() && mensagem.autor !== "sistema").sort((a, b) => a.ordem - b.ordem);
     const ultima = lista[lista.length - 1];
-    if (!ultima) return { texto: "", hora: "" };
-    let texto = ultima.texto ? ultima.texto.replace(/[*_~]/g, "").split("\n")[0] : "";
-    if (ultima.tipo === "imagem") texto = `Foto${ultima.texto ? `: ${ultima.texto}` : ""}`;
-    if (ultima.tipo === "localizacao") texto = "Localização";
-    if (ultima.autor !== "ze") texto = `Você: ${texto}`;
-    return { texto, hora: clock.hora(ultima.em) };
+    if (ultima) {
+      let texto = ultima.texto ? ultima.texto.replace(/[*_~]/g, "").split("\n")[0] : "";
+      if (ultima.tipo === "imagem") texto = `Foto${ultima.texto ? `: ${ultima.texto}` : ""}`;
+      if (ultima.tipo === "localizacao") texto = "Localização";
+      if (ultima.autor !== "ze") texto = `Você: ${texto}`;
+      return { texto, hora: clock.hora(ultima.em) };
+    }
+    const sessao = store.sessao();
+    const contaId = contasDemo.contaIdDe(perspectiva() === "cliente" ? sessao.aparelho.perfilCliente : sessao.aparelho.perfilProfissional);
+    const proId = contasDemo.profissionalIdDe(sessao.aparelho.perfilProfissional);
+    const pedidos = sessao.pedidos.filter((pedido) => (perspectiva() === "cliente" ? pedido.clienteId === contaId : pedido.profissionalId === proId)
+      && !["draft", "completed", "cancelled"].includes(pedido.estado)).sort((a, b) => (b.atualizadoEm || 0) - (a.atualizadoEm || 0));
+    if (!pedidos.length) return { texto: "", hora: "" };
+    const pedido = pedidos[0];
+    const pessoa = SeuZe.profissionais.porId(pedido.profissionalId);
+    const nome = pessoa ? pessoa.nome.split(" ")[0] : "o profissional";
+    const artigo = pessoa && pessoa.genero === "m" ? "o" : "a";
+    const texto = perspectiva() === "profissional"
+      ? { pending: "Pedido aguardando sua resposta", reserved: "Serviço confirmado", accepted: "Aguardando a confirmação do cliente", countered: "Proposta enviada ao cliente" }[pedido.estado] || "Toque para conversar"
+      : { selected: `Pedido para ${artigo} ${nome} não enviado`, pending: `Pedido aguardando ${artigo} ${nome}`, countered: `${nome} propôs outro horário`, accepted: `${nome} aceitou, falta confirmar`, reserved: `Serviço confirmado com ${artigo} ${nome}` }[pedido.estado] || "Toque para conversar";
+    return { texto, hora: "" };
   }
 
   function fotosDaSessao() {
-    return store.sessao().mensagens.filter((mensagem) => mensagem.exibida && mensagem.tipo === "imagem" && mensagem.imagem)
+    return store.sessao().mensagens.filter((mensagem) => mensagem.exibida && mensagem.tipo === "imagem" && mensagem.imagem && chaveDe(mensagem) === chaveVisivel())
       .map((mensagem) => ({ src: mensagem.imagem.src, alt: mensagem.imagem.alt }));
   }
 
@@ -387,9 +476,9 @@
       fecharMenu(false);
       ui.folhas.confirmar({
         titulo: "Limpar esta conversa?",
-        texto: "As mensagens e o pedido desta demonstração serão apagados, como no Reiniciar.",
+        texto: "As mensagens somem da tela. Contas e pedidos desta demonstração continuam guardados.",
         confirmar: "Limpar conversa",
-        aoConfirmar: reiniciar,
+        aoConfirmar: reiniciarInterface,
       }, campo);
     },
     emoji: (origem) => ui.folhas.abrirEmojis(inserirNoCampo, origem),
@@ -425,18 +514,30 @@
     if (!menu.hidden && !evento.target.closest("#menu")) fecharMenu(false);
   });
 
+  // B14: Esc fecha o menu de qualquer item, também depois de navegar com as setas.
   menu.addEventListener("keydown", (evento) => {
     const itens = [...menu.querySelectorAll("button")];
     const posicao = itens.indexOf(document.activeElement);
-    if (evento.key === "Escape") {
+    if (evento.key === "Escape" || evento.key === "Esc") {
       evento.preventDefault();
+      evento.stopPropagation();
       fecharMenu(true);
     } else if (evento.key === "ArrowDown" || evento.key === "ArrowUp") {
       evento.preventDefault();
       const passo = evento.key === "ArrowDown" ? 1 : -1;
       itens[(posicao + passo + itens.length) % itens.length].focus();
+    } else if (evento.key === "Home" || evento.key === "End") {
+      evento.preventDefault();
+      itens[evento.key === "Home" ? 0 : itens.length - 1].focus();
     } else if (evento.key === "Tab") {
       fecharMenu(false);
+    }
+  });
+
+  document.addEventListener("keydown", (evento) => {
+    if ((evento.key === "Escape" || evento.key === "Esc") && !menu.hidden) {
+      evento.preventDefault();
+      fecharMenu(true);
     }
   });
 
@@ -470,21 +571,29 @@
   function atualizarDemo() {
     const estado = store.estadoDemo();
     ui.demo.atualizar({
-      perspectiva,
-      simular: estado.simular,
-      avancar: estado.avancar,
+      ...estado,
       relogio: relogio.simulado() ? clock.rotuloRelogio(relogio.agoraMs()) : null,
-      versao: typeof root.SEUZE_VERSAO === "string" && root.SEUZE_VERSAO ? root.SEUZE_VERSAO : "local",
+      versao: typeof root.SEUZE_VERSAO === "string" && root.SEUZE_VERSAO && !root.SEUZE_VERSAO.startsWith("$Format") ? root.SEUZE_VERSAO : "local",
     });
   }
 
-  function trocarPerspectiva(nova) {
-    if (perspectiva === nova) return;
-    perspectiva = nova;
+  function mostrarConversa() {
     $("#tela-lista").hidden = true;
     $("#tela-conversa").hidden = false;
     renderizarTudo();
+    retomarSeNecessario();
     atualizarDemo();
+  }
+
+  function trocarPerspectiva(nova) {
+    if (perspectiva() === nova) return;
+    store.entrada({ tipo: "sistema", acao: "perspectiva", perspectiva: nova });
+    mostrarConversa();
+  }
+
+  function trocarPerfil(perfil) {
+    store.entrada({ tipo: "sistema", acao: "perfil", perfil });
+    mostrarConversa();
   }
 
   function zerar() {
@@ -497,45 +606,88 @@
     $("#tela-conversa").hidden = false;
   }
 
-  function reiniciar() {
+  function reiniciarInterface() {
     zerar();
-    relogio.reiniciar();
-    store.reiniciar();
-    perspectiva = "cliente";
+    store.reiniciarInterface();
+    retomadas.clear();
     campo.value = "";
     ajustarAltura();
     atualizarBotaoEnviar();
-    renderizarTudo();
-    atualizarDemo();
+    mostrarConversa();
     campo.focus();
+  }
+
+  function restaurarDemonstracao() {
+    ui.folhas.confirmar({
+      titulo: "Restaurar a demonstração?",
+      texto: "Isso apaga todas as contas, pedidos e históricos guardados neste navegador e volta aos perfis de fábrica.",
+      confirmar: "Restaurar",
+      aoConfirmar: () => {
+        zerar();
+        store.restaurar();
+        retomadas.clear();
+        campo.value = "";
+        ajustarAltura();
+        atualizarBotaoEnviar();
+        mostrarConversa();
+        campo.focus();
+      },
+    }, campo);
   }
 
   function carregarCenario(id) {
     zerar();
-    const montado = cenarios.montar(id, { config });
+    const sessao = store.sessao();
+    const montado = cenarios.montar(id, { config, agoraReal: Date.now(), perfis: { ...sessao.aparelho } });
     if (montado.relogio === null) relogio.reiniciar();
     else relogio.definirCenario(montado.relogio);
     store.carregar(montado.sessao);
-    perspectiva = montado.perspectiva;
+    retomadas.clear();
+    for (const chave of new Set(montado.sessao.mensagens.map(chaveDe))) retomadas.add(chave);
     campo.value = montado.rascunho;
     ajustarAltura();
     atualizarBotaoEnviar();
-    renderizarTudo();
-    atualizarDemo();
+    mostrarConversa();
     campo.focus();
   }
 
   ui.demo.iniciar({
     cliente: () => trocarPerspectiva("cliente"),
     profissional: () => trocarPerspectiva("profissional"),
+    perfil: (_, valor) => trocarPerfil(valor),
     cenarios: (origem) => ui.demo.abrirCenarios(origem),
-    reiniciar,
+    reiniciar: reiniciarInterface,
+    restaurar: restaurarDemonstracao,
     simular: () => processar(store.entrada({ tipo: "demo", acao: "simular_resposta" })),
     avancar: () => {
       const estado = store.estadoDemo();
       if (!estado.reservado) return;
       relogio.avancarPara(estado.reservado.inicio + 2 * 60 * clock.MINUTO);
       processar(store.entrada({ tipo: "demo", acao: "avancar_servico" }));
+      atualizarSeparadores();
+    },
+    expirar: () => {
+      store.entrada({ tipo: "demo", acao: "expirar_sessao" });
+      ui.folhas.aviso("Sessão marcada como expirada. A próxima operação protegida pede o PIN.");
+      atualizarDemo();
+    },
+    avancar24: () => {
+      relogio.avancarPara(relogio.agoraMs() + 24 * 60 * clock.MINUTO);
+      store.entrada({ tipo: "sistema", acao: "perspectiva", perspectiva: perspectiva() });
+      atualizarSeparadores();
+      ui.folhas.aviso("Relógio da demonstração avançou 24 horas.");
+      atualizarDemo();
+    },
+    desbloquear: () => {
+      store.entrada({ tipo: "demo", acao: "desbloquear_pin" });
+      ui.folhas.aviso("PIN desbloqueado.");
+      atualizarDemo();
+    },
+    aprovar: () => processar(store.entrada({ tipo: "demo", acao: "aprovar_cadastro" })),
+    ocupar: () => {
+      store.entrada({ tipo: "demo", acao: "ocupar_horario" });
+      ui.folhas.aviso("Horário ocupado por outro cliente (simulado).");
+      atualizarDemo();
     },
     carregarCenario,
   });
@@ -571,17 +723,19 @@
   ui.icone($('[data-acao="camera"]'), "camera");
   ui.icone(botaoIrFim.appendChild(document.createElement("span")), "baixo");
   ui.folhas.iniciar(campo);
+  ui.flow.iniciar();
   ui.telas.configurarAvatar(config);
   atualizarBotaoEnviar();
-  renderizarTudo();
-  atualizarDemo();
+  mostrarConversa();
+  avisarArmazenamento();
 
   // Ganchos somente para inspeção nos testes automatizados (sem dados pessoais).
   SeuZe.app = {
-    perspectiva: () => perspectiva,
+    perspectiva,
     sessao: () => store.sessao(),
     temPosicao: () => posicaoAtual !== null,
     urlsTemporarias: () => urlsTemporarias.length,
     filasVazias: () => [...filas.values()].every((fila) => !fila.itens.length),
+    estadoDemo: () => store.estadoDemo(),
   };
 })(globalThis);

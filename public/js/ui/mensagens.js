@@ -68,6 +68,13 @@
    * eventos: { aoAgir, aoAbrirLista, aoVerImagem, aoAbrirLocalizacao }
    */
   function criar(mensagem, eventos) {
+    if (mensagem.tipo === "aviso") {
+      const aviso = el("div", "linha linha-aviso");
+      aviso.dataset.id = mensagem.id;
+      aviso.dataset.autor = "sistema";
+      aviso.appendChild(el("p", "aviso-sistema", mensagem.texto));
+      return aviso;
+    }
     const saida = mensagem.autor !== "ze";
     const linha = el("div", `linha ${saida ? "linha-saida" : "linha-entrada"}`);
     linha.dataset.id = mensagem.id;
@@ -130,7 +137,15 @@
       ultimoTexto = formatar(el("div", "texto"), mensagem.texto);
       conteudo.appendChild(ultimoTexto);
     }
-    if (mensagem.tipo === "template" && mensagem.rodape) {
+    if (mensagem.tipo === "resposta_flow" && mensagem.detalhe) {
+      ultimoTexto = el("div", "resposta-flow-detalhe", mensagem.detalhe);
+      conteudo.appendChild(ultimoTexto);
+    }
+    if (mensagem.simulado) {
+      ultimoTexto = el("div", "nota-simulado", "Resposta simulada pelo painel Demo");
+      conteudo.appendChild(ultimoTexto);
+    }
+    if (mensagem.rodape) {
       ultimoTexto = el("div", "template-rodape", mensagem.rodape);
       conteudo.appendChild(ultimoTexto);
     }
@@ -159,6 +174,20 @@
         }
         grupo.appendChild(botao);
       }
+      balao.appendChild(grupo);
+    }
+    if (mensagem.tipo === "flow" && mensagem.acoes.length) {
+      const grupo = el("div", "acoes-balao");
+      const acao = mensagem.acoes[0];
+      const botao = el("button", "botao-resposta botao-flow com-icone");
+      botao.type = "button";
+      const icone = el("span", "botao-icone");
+      ui.icone(icone, "abrir");
+      botao.appendChild(icone);
+      botao.appendChild(document.createTextNode(acao.titulo));
+      botao.setAttribute("aria-haspopup", "dialog");
+      botao.addEventListener("click", () => eventos.aoAbrirFlow(mensagem.id, botao));
+      grupo.appendChild(botao);
       balao.appendChild(grupo);
     }
     if (mensagem.tipo === "lista" && mensagem.lista) {

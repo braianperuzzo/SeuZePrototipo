@@ -1,5 +1,4 @@
 "use strict";
 
-// Versão exibida nos controles de demonstração. Na publicação, este arquivo é
-// sobrescrito com o commit publicado (veja o README). Não altere em commits.
-globalThis.SEUZE_VERSAO = globalThis.SEUZE_VERSAO || "local";
+// Versão publicada. No git archive, o Git troca o marcador pelo commit (export-subst); no repositório, o app mostra "local".
+globalThis.SEUZE_VERSAO = "$Format:%h$";

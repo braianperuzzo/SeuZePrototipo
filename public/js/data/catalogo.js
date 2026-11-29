@@ -246,9 +246,9 @@
 
   // Pergunta específica quando só a área é conhecida (seção 5.1).
   const perguntaPorCategoria = Object.freeze({
-    hidraulica: Object.freeze({ pergunta: "É torneira, cano, descarga ou pia entupida?", opcoes: Object.freeze(["torneira", "vazamento", "descarga"]) }),
-    eletricidade: Object.freeze({ pergunta: "É uma tomada, um interruptor ou falta luz em algum lugar?", opcoes: Object.freeze(["tomada", "interruptor", "disjuntor"]) }),
-    reparos: Object.freeze({ pergunta: "É para instalar alguma coisa ou consertar porta, fechadura ou móvel?", opcoes: Object.freeze(["prateleira", "porta", "movel"]) }),
+    hidraulica: Object.freeze({ pergunta: "É torneira, cano vazando ou descarga? Se for outra coisa, me conta.", opcoes: Object.freeze(["torneira", "vazamento", "descarga"]), rotulos: Object.freeze({ torneira: "Torneira", vazamento: "Cano vazando", descarga: "Descarga" }) }),
+    eletricidade: Object.freeze({ pergunta: "É uma tomada, um interruptor ou falta luz em algum lugar?", opcoes: Object.freeze(["tomada", "interruptor", "disjuntor"]), rotulos: Object.freeze({ tomada: "Tomada", interruptor: "Interruptor", disjuntor: "Falta luz" }) }),
+    reparos: Object.freeze({ pergunta: "É porta, fechadura ou móvel? Se for para instalar algo, me conta o quê.", opcoes: Object.freeze(["porta", "fechadura", "movel"]), rotulos: Object.freeze({ porta: "Porta", fechadura: "Fechadura", movel: "Móvel" }) }),
   });
 
   const exemploPorCategoria = Object.freeze({
