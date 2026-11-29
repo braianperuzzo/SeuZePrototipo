@@ -1,0 +1,254 @@
+"use strict";
+
+/*
+ * Interpretador por regras locais (seção 7.1, passo 2). Transforma texto e
+ * contexto no objeto estruturado da seção 7.2. Não muda estado nem decide o
+ * próximo passo: isso é da orquestração (dialog.js) e dos serviços.
+ *
+ * As emergências não passam por aqui: as regras de risco são avaliadas antes,
+ * em interpretacao.avaliarRisco, e nada neste arquivo pode desligá-las.
+ */
+(function (root) {
+  const SeuZe = root.SeuZe || (root.SeuZe = {});
+  function dep(nome, caminho) {
+    return SeuZe[nome] || (typeof require === "function" ? require(caminho) : undefined);
+  }
+  const clock = dep("clock", "./clock.js");
+  const catalogo = dep("catalogo", "./data/catalogo.js");
+  const profissionaisPadrao = dep("profissionais", "./data/profissionais.js");
+  const nlu = dep("nlu", "./nlu.js");
+
+  const MARCA_TROCA = /\b(esquece|esquecer|deixa|nao e mais|em vez d|ao inves d|pensando bem|muda tudo|mudei de ideia|cancela (essa|esse|a|o) (busca|pedido)|nao quero mais|na verdade o problema|prefiro resolver|melhor trocar)\b/;
+  const MARCA_NOVO = /\b(tambem|outra coisa|mais uma coisa|aproveitando|alem disso)\b/;
+  const REF_PESSOA = /\b(mesm[oa] (profissional|encanador\w*|eletricista\w*|montador\w*|pessoa|moca|moco|rapaz|cara|tecnic[oa]|senhor\w*)|(o|a) mesm[oa] (da|de|do) (ultima vez|antes|sempre|mes passado)|aquel[ea] (profissional|encanador\w*|eletricista|montador\w*|moca|moco|rapaz|cara|senhor\w*|pessoa)|(a|o) (moca|moco|rapaz|cara|pessoa|profissional|senhor\w*|encanador\w*|eletricista|montador\w*) que (veio|fez|montou|consertou|arrumou|instalou|trocou|atendeu|esteve))\b/;
+  const REF_COM_NOME = /\b(de novo|novamente|outra vez|da ultima vez|chama|chamar|quero|queria|pode voltar|volta|voltar)\b/;
+  const REF_ENDERECO = /\b(mesmo endereco|endereco de sempre|meu endereco|endereco salvo|la em casa|aqui em casa|na minha casa|onde eu moro|mesmo lugar de sempre|no mesmo local)\b/;
+  const REF_PEDIDO = /\b(repete|repetir|mesmo (pedido|servico)|ultimo (pedido|servico)|pedido anterior|servico anterior|quanto (eu )?paguei|o que (foi que )?eu (pedi|contratei|chamei))\b/;
+  const REORDENAR = /\b(tem|mostra|mostrar|ordena|ordenar|ver|algum|alguem|existe)\b/;
+
+  function quandoVazio() {
+    return { dia: null, periodo: null, depoisDe: null, antesDe: null, horario: null };
+  }
+
+  function quandoDe(preferencia) {
+    const quando = quandoVazio();
+    for (const chave of Object.keys(quando)) if (preferencia[chave]) quando[chave] = preferencia[chave];
+    return quando;
+  }
+
+  // Profissional citado no histórico da conta, pelo nome, pelo problema ou pela área.
+  function resolverAnterior(conta, texto, itens, nomes) {
+    const historico = conta.historico || [];
+    const ids = [...new Set(historico.map((item) => item.profissionalId).filter(Boolean))];
+    const porNome = nomes.filter((id) => ids.includes(id));
+    if (porNome.length === 1) return { id: porNome[0] };
+    const problemas = itens.map((item) => item.problemaId).filter(Boolean);
+    const porProblema = historico.filter((item) => problemas.includes(item.problemaId));
+    if (porProblema.length) return { id: porProblema[0].profissionalId };
+    let categoria = itens.find((item) => item.categoria)?.categoria || null;
+    if (!categoria) {
+      for (const id of catalogo.ordemCategorias) {
+        if (catalogo.categorias[id].profissoes.some((termo) => nlu.contem(texto, termo))) categoria = id;
+      }
+    }
+    const candidatos = historico.filter((item) => !categoria || item.categoria === categoria);
+    const distintos = [...new Set(candidatos.map((item) => item.profissionalId))];
+    if (distintos.length === 1) return { id: distintos[0] };
+    if (distintos.length > 1) return { id: null, opcoes: distintos };
+    return { id: null };
+  }
+
+  function interpretar(texto, contexto = {}) {
+    const agora = contexto.agora;
+    const config = contexto.config;
+    const lista = contexto.profissionais || profissionaisPadrao.lista;
+    const comPausas = nlu.corrigir(nlu.normalizarComPausas(texto));
+    const corrigido = nlu.semPausas(comPausas);
+    // A negação não atravessa pausa: um "não" seguido de vírgula responde à pergunta e não nega o que vem depois.
+    const limpoPausas = nlu.removerNegacoes(comPausas);
+    const limpo = nlu.semPausas(limpoPausas);
+    const itens = nlu.extrairProblemas(limpoPausas);
+    const preferencia = nlu.extrairPreferencia(limpo, agora, config);
+    const regiao = nlu.extrairRegiao(limpo);
+    const nomes = nlu.nomesCitados(limpo, lista);
+    const escolha = nlu.extrairEscolha(limpo, lista);
+    const detalhes = nlu.extrairDetalhes(limpo);
+    const pergunta = nlu.ehPergunta(texto, corrigido);
+    const hoje = clock.chaveDia(agora);
+
+    // B1: dia ou período explícito vence uma expressão de pressa; "não é urgente" vale como não urgente.
+    const urgenciaTexto = nlu.extrairUrgencia(corrigido);
+    let urgencia = urgenciaTexto === "urgente" ? true : urgenciaTexto === "normal" ? false : null;
+    if (urgencia === true && ((preferencia.dia && preferencia.dia !== hoje) || preferencia.periodo)) urgencia = false;
+
+    const quando = quandoDe(preferencia);
+    const tipoBase = nlu.extrairTipo(limpo, itens[0] && itens[0].problemaId);
+
+    // Pedidos: um por área. Dois problemas da mesma área viram um pedido com detalhe "mais:".
+    const pedidos = [];
+    for (const item of itens) {
+      const mesmaArea = item.problemaId && pedidos.find((outro) => outro.problemaId && outro.categoria === item.categoria);
+      if (mesmaArea) {
+        mesmaArea.detalhes.push(`mais:${item.problemaId}`);
+        continue;
+      }
+      const detalhesDoTrecho = nlu.extrairDetalhes(item.trecho).filter((codigo) => !codigo.startsWith("lugar:"));
+      const lugar = nlu.lugarDe(item.trecho);
+      pedidos.push({
+        categoria: item.categoria,
+        problemaId: item.problemaId,
+        detalhes: [...(lugar ? [`lugar:${lugar}`] : []), ...detalhesDoTrecho],
+        tipo: itens.length > 1 ? nlu.extrairTipo(item.trecho, item.problemaId) : tipoBase,
+        urgencia,
+        regiao,
+        quando: { ...quando },
+        opcoes: item.opcoes,
+        confianca: item.confianca,
+      });
+    }
+    if (!pedidos.length && (regiao || Object.keys(preferencia).length || urgencia !== null)) {
+      pedidos.push({ categoria: null, problemaId: null, detalhes, tipo: null, urgencia, regiao, quando: { ...quando }, opcoes: null, confianca: 0 });
+    }
+    const servicoTermo = itens.some((item) => item.servicoTermo) || nlu.acharObjetos(limpo).objetos.length > 0;
+
+    const campos = {
+      categoria: pedidos[0]?.categoria || null, servicoTermo, regiao, preferencia, urgencia: urgenciaTexto,
+      // Correção só existe quando há um pedido em andamento para corrigir.
+      correcao: Boolean(contexto.pedido) && nlu.CORRECAO.test(corrigido),
+    };
+
+    const referencias = { profissionalAnterior: null, enderecoSalvo: false, pedidoAnterior: null, pronome: null };
+    const ambiguidades = [];
+    const intencoes = [];
+    const conta = contexto.conta || null;
+    const P = nlu.PADROES;
+
+    const refPessoa = REF_PESSOA.test(limpo) || (nomes.length && REF_COM_NOME.test(limpo) && conta
+      && (conta.historico || []).some((item) => nomes.includes(item.profissionalId)));
+    const refEndereco = REF_ENDERECO.test(limpo);
+    const refPedido = REF_PEDIDO.test(limpo);
+    const historico = P.historico.test(limpo);
+    const avaliar = P.avaliar.test(limpo) && (nomes.length > 0 || /\b(servico|atendimento)\b/.test(limpo) || !itens.length);
+
+    if (conta) {
+      if (refPessoa || avaliar) {
+        const anterior = resolverAnterior(conta, limpo, itens, nomes);
+        if (anterior.id) referencias.profissionalAnterior = anterior.id;
+        else if (anterior.opcoes) ambiguidades.push({ campo: "profissional", opcoes: anterior.opcoes });
+      }
+      if (refEndereco) referencias.enderecoSalvo = true;
+      if (refPedido || historico) {
+        const problemas = itens.map((item) => item.problemaId).filter(Boolean);
+        const achado = (conta.historico || []).find((item) => problemas.includes(item.problemaId));
+        referencias.pedidoAnterior = achado ? achado.pedidoId : (refPedido ? true : null);
+      }
+    } else if (refPessoa || refEndereco || refPedido || historico) {
+      if (refPessoa) referencias.profissionalAnterior = true;
+      if (refEndereco) referencias.enderecoSalvo = true;
+      if (refPedido || historico) referencias.pedidoAnterior = true;
+      intencoes.push({ tipo: "precisa_acesso", confianca: 0.9 });
+    }
+    if (/\b(ela|ele)\b/.test(limpo) && contexto.ultimoProfissional && !nomes.length) referencias.pronome = contexto.ultimoProfissional;
+
+    for (const pedido of pedidos) {
+      if (!pedido.problemaId && pedido.opcoes && pedido.opcoes.length > 1) ambiguidades.push({ campo: "problema", opcoes: [...pedido.opcoes] });
+    }
+
+    // Mudança de assunto e correções em relação ao pedido em andamento.
+    let mudancaDeAssunto = false;
+    const correcoes = [];
+    const atual = contexto.pedido || null;
+    const novo = pedidos[0] || null;
+    const troca = MARCA_TROCA.test(corrigido);
+    let novoPedido = false;
+    if (atual && (atual.problemaId || atual.categoria) && novo) {
+      const diferente = (novo.problemaId && novo.problemaId !== atual.problemaId)
+        || (novo.categoria && atual.categoria && novo.categoria !== atual.categoria)
+        || (!novo.problemaId && novo.opcoes && !novo.opcoes.includes(atual.problemaId));
+      if (diferente) {
+        if (MARCA_NOVO.test(corrigido) && !troca) novoPedido = true;
+        else if (troca) mudancaDeAssunto = true;
+        else if (novo.problemaId && atual.problemaId && !campos.correcao) mudancaDeAssunto = true;
+        else if (novo.categoria !== atual.categoria && !novo.problemaId) correcoes.push({ campo: "categoria", valor: novo.categoria });
+        else mudancaDeAssunto = true;
+      }
+    }
+    if (atual && !mudancaDeAssunto && !novoPedido) {
+      const antes = atual.quando || {};
+      // Só é correção quando o campo já tinha valor; preencher um campo vazio é resposta, não correção.
+      if (regiao && atual.regiao && regiao !== atual.regiao) correcoes.push({ campo: "regiao", valor: regiao });
+      const tinhaQuando = Object.values(antes).some(Boolean);
+      for (const campo of ["dia", "periodo", "horario", "depoisDe", "antesDe"]) {
+        if (quando[campo] && tinhaQuando && quando[campo] !== antes[campo] && (antes[campo] || ["dia", "periodo"].includes(campo) || campos.correcao)) {
+          correcoes.push({ campo, valor: quando[campo] });
+        }
+      }
+      if (urgencia !== null && typeof atual.urgencia === "boolean" && urgencia !== atual.urgencia) correcoes.push({ campo: "urgencia", valor: urgencia });
+    }
+
+    // Intenções, da mais específica para a mais geral.
+    const global = nlu.intencaoGlobal(limpo, { ...campos, preferencia });
+    const empurrar = (tipo, confianca = 0.9) => { if (!intencoes.some((item) => item.tipo === tipo)) intencoes.push({ tipo, confianca }); };
+    if (mudancaDeAssunto) empurrar("pedido", 0.85);
+    if (novoPedido) empurrar("novo_pedido", 0.85);
+    if (P.minhaConta.test(limpo)) empurrar("minha_conta");
+    if (historico) empurrar("historico");
+    if (avaliar) empurrar("avaliar");
+    if (P.cadastroProfissional.test(limpo)) empurrar("cadastro_profissional", 0.8);
+    if (P.ganhos.test(limpo)) empurrar("ganhos", 0.85);
+    if (P.detalhes.test(limpo) && (nomes.length || escolha?.criterio === "experiencia" || referencias.pronome)) empurrar("detalhes");
+    if (P.comissao.test(limpo)) empurrar("comissao", 0.85);
+    if (P.planoPro.test(limpo) && /\bpro\b|\bplano\b/.test(limpo) && !itens.length) empurrar("plano_pro", 0.8);
+    if (global) {
+      const nomeGlobal = { preco: "pergunta_valor", mais_barato: "reordenar" }[global.nome] || global.nome;
+      if (!(global.nome === "cancelar" && mudancaDeAssunto)) empurrar(nomeGlobal, 0.85);
+    }
+    if (correcoes.length && !intencoes.some((item) => item.tipo === "alterar")) empurrar("alterar", 0.8);
+    if (P.agenda.test(limpo) && !itens.length) empurrar("agenda", 0.8);
+    if (P.perguntaServico.test(limpo) && servicoTermo && pergunta && !regiao && !Object.keys(preferencia).length) empurrar("pergunta_servico", 0.7);
+    if (P.seguro.test(limpo)) empurrar("seguro");
+    if (P.pularFoto.test(limpo)) empurrar("pular_foto", 0.8);
+    if (P.naoSei.test(limpo)) empurrar("nao_sei", 0.8);
+    if (P.sim.test(limpo)) empurrar("sim", 0.85);
+    else if (P.nao.test(limpo)) empurrar("nao", 0.85);
+    if (escolha && escolha.criterio && ["cedo", "barato", "avaliacao"].includes(escolha.criterio) && (pergunta || REORDENAR.test(limpo))) empurrar("reordenar", 0.8);
+    else if (escolha && contexto.etapa === "opcoes") empurrar("escolha", 0.85);
+    const valor = nlu.lerValor(texto);
+    if (valor !== null) empurrar("valor", 0.7);
+    if (pedidos.some((item) => item.problemaId || item.categoria || item.opcoes || item.regiao || item.urgencia !== null
+      || Object.values(item.quando).some(Boolean))) empurrar("pedido", 0.7);
+    if (!intencoes.length) intencoes.push({ tipo: "desconhecido", confianca: 0.2 });
+
+    const naoAtendido = global && global.nome === "nao_atendido" ? global.servico : null;
+    const faltando = [];
+    const base = atual || {};
+    if (!(novo && (novo.problemaId || novo.categoria)) && !(base.problemaId || base.categoria)) faltando.push("problema");
+    if (!regiao && !base.regiao && !(referencias.enderecoSalvo && conta && conta.regiao)) faltando.push("regiao");
+    const temQuando = (q) => q && Object.values(q).some(Boolean);
+    if (!temQuando(quando) && urgencia !== true && !temQuando(base.quando) && base.urgencia !== true) faltando.push("quando");
+
+    const confiancaProblema = itens.length ? Math.max(...itens.map((item) => item.confianca)) : 0;
+    return {
+      intencoes,
+      pedidos: pedidos.map(({ opcoes, confianca, ...resto }) => resto),
+      referencias,
+      correcoes,
+      ambiguidades,
+      mudancaDeAssunto,
+      faltando,
+      confianca: itens.length ? confiancaProblema : intencoes[0].confianca,
+      confiancaProblema,
+      escolha,
+      valor,
+      nota: nlu.lerNota(limpo),
+      servicoNaoAtendido: naoAtendido,
+      sinal: catalogo.sinaisUrgencia.test(limpo),
+      pergunta,
+      normalizado: corrigido,
+    };
+  }
+
+  const interpretacaoRegras = { interpretar };
+  SeuZe.interpretacaoRegras = interpretacaoRegras;
+  if (typeof module === "object" && module.exports) module.exports = interpretacaoRegras;
+})(globalThis);
