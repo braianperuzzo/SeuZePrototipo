@@ -57,6 +57,7 @@ Registro da linha de base, das decisões (as da seção 2.2 com os ajustes do re
 | O artigo do nome do cliente segue o gênero do perfil; com nome digitado, vale o gênero do perfil | C10; o nome digitado não diz o gênero | Gênero pelo nome |
 | Barreira de erro: `store` recebe o motor por parâmetro (`opcoes.motor`), e `dialog.respostaDeFalha` mostra a mensagem e responde sem interpretar | C2, com teste que injeta um motor que falha | Tratar no próprio `dialog` |
 | "Avançar para depois do serviço" nunca volta o relógio | Mantém a regra da v3 de não voltar no tempo | Pular para o horário exato |
+| O cenário principal "Pós-serviço" já vem com o serviço concluído pela Lia (avaliação e "Tive um problema" na tela); o estado da v3, antes do "Concluí", virou o cenário "Serviço passou, falta concluir", em "Mais cenários" | Seção 12, item 8 | Manter só o estado da v3 |
 
 ## Resultados
 
@@ -80,7 +81,7 @@ Registro da linha de base, das decisões (as da seção 2.2 com os ajustes do re
 
 | Suíte | Resultado |
 | --- | --- |
-| `node --test tests/*.test.js` | 139 de 139 aprovados (inclui o teste combinatório de 1.836 combinações e a barreira de erro) |
+| `node --test tests/*.test.js` | 140 de 140 aprovados (inclui o teste combinatório de 1.836 combinações, a barreira de erro e a recuperação da 10.5) |
 | `node --test tests/browser/navegacao.test.js` | 49 de 49 aprovados, nenhum pulado (Chromium; Firefox e WebKit no teste de compatibilidade) |
 | `node --test tests/browser/metricas.test.js` | 4 de 4 aprovados |
 

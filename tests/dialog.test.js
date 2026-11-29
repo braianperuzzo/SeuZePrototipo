@@ -606,7 +606,11 @@ test("cenários montam o estado previsto", () => {
   assert.equal(estado("sessao_expirada").sessao.contas["conta-0002"].sessao.criadaEm, clock.interpretarRelogio(QUARTA) - 25 * HORA);
   assert.equal(estado("lia_expirada").perspectiva, "profissional");
   assert.equal(estado("profissional_novo").sessao.aparelho.perfilProfissional, "carlos");
-  assert.equal(estado("pos_servico").sessao.pedidos.find((item) => item.estado === "reserved").vaga.hora, "13:30");
+  // v4 (seção 12): o pós-serviço principal já vem concluído, com avaliação e "Tive um problema"; o estado da v3 virou "conclusao".
+  assert.equal(estado("conclusao").sessao.pedidos.find((item) => item.estado === "reserved").vaga.hora, "13:30");
+  const posServico = estado("pos_servico").sessao;
+  assert.equal(posServico.pedidos.find((item) => item.profissionalId === "h4" && item.vaga && item.vaga.hora === "13:30").estado, "completed");
+  assert.ok(posServico.mensagens.some((mensagem) => mensagem.acoes.some((acao) => acao.titulo === "Tive um problema")));
   assert.match(estado("retomada").sessao.mensagens.at(-1).texto, /recarregue a página/);
   for (const cenario of cenarios.lista) assert.ok(estado(cenario.id), cenario.id);
 });

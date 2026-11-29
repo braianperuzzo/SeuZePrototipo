@@ -39,7 +39,7 @@
     toque("Confirmar"),
   ];
 
-  const POS_SERVICO = [perfil("mariana"), texto("Minha torneira da cozinha está pingando, hoje à tarde, no Centro"), toque("Pedir à Lia"), toque("Aceitar", "profissional"), toque("Confirmar"), demo("avancar_servico", "15:45")];
+  const ATE_O_SERVICO = [perfil("mariana"), texto("Minha torneira da cozinha está pingando, hoje à tarde, no Centro"), toque("Pedir à Lia"), toque("Aceitar", "profissional"), toque("Confirmar"), demo("avancar_servico", "15:45")];
 
   // Os 8 cenários da seção 12, nesta ordem.
   const principais = Object.freeze([
@@ -63,14 +63,18 @@
     },
     { id: "preco_confianca", titulo: "Preço e confiança antes do pedido", descricao: "Bruno pergunta quanto custa; depois, pergunte se os profissionais são de confiança.", relogio: QUARTA_10, passos: [perfil("bruno")], rascunho: "quanto custa pra consertar uma torneira?" },
     {
-      id: "pos_servico", titulo: "Pós-serviço, avaliação e problema", descricao: "Mariana, qua 16:00. Serviço com a Lia terminou: avalie ou toque em Tive um problema.", relogio: "2026-12-02T16:00", inicio: "09:00",
-      passos: POS_SERVICO,
+      id: "pos_servico", titulo: "Pós-serviço, avaliação e problema", descricao: "Mariana, qua 16:00. A Lia marcou o serviço como concluído: avalie ou toque em Tive um problema.", relogio: "2026-12-02T16:00", inicio: "09:00",
+      passos: [...ATE_O_SERVICO, demo("simular_resposta", "15:50")],
     },
   ]);
 
   // Cenários da v3 que não coincidem com os principais.
   const mais = Object.freeze([
     { id: "livre", titulo: "Conversa livre", descricao: "Perfil atual, relógio real, conversa vazia.", relogio: null, passos: [], manterPerfil: true },
+    {
+      id: "conclusao", titulo: "Serviço passou, falta concluir", descricao: "Mariana, qua 16:00. O horário com a Lia já passou; na conversa da Lia, toque em Concluí.", relogio: "2026-12-02T16:00", inicio: "09:00",
+      passos: ATE_O_SERVICO,
+    },
     { id: "sessao_expirada", titulo: "Mariana com sessão expirada", descricao: "Sessão criada há 25 h, qua 10:00.", relogio: QUARTA_10, passos: [perfil("mariana"), expirar("mariana")], rascunho: REFERENCIA },
     { id: "duas_areas", titulo: "Duas necessidades de áreas diferentes", descricao: "Bruno, qua 10:00. Tomada e descarga na mesma mensagem.", relogio: QUARTA_10, passos: [perfil("bruno")], rascunho: "preciso trocar uma tomada e consertar a descarga, zona sul, sábado de manhã" },
     {

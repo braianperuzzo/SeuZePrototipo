@@ -535,8 +535,8 @@ for (const [largura, altura] of [[360, 640], [375, 812], [412, 915]]) {
 test("todos os cenários carregam sem erro", async () => {
   await abrir(async (pagina) => {
     const titulos = await pagina.evaluate(() => window.SeuZe.cenarios.lista.map((item) => item.titulo));
-    // v4 (seção 12): 8 cenários principais e 15 da v3 em "Mais cenários".
-    assert.equal(titulos.length, 23);
+    // v4 (seção 12): 8 cenários principais e 16 em "Mais cenários" (os 15 da v3 que não coincidem e o estado anterior à conclusão).
+    assert.equal(titulos.length, 24);
     for (const titulo of titulos) await cenario(pagina, titulo);
   }, { largura: 1280, altura: 860, busca: QUARTA });
 });

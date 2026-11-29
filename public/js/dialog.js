@@ -1703,7 +1703,7 @@
         avancar(ctx, pedidoPorId(ctx, pedido.id), "Tudo bem, o profissional vê os detalhes com você. ");
         return;
       }
-      if (pedido.estado === "draft" && !["opcoes", "sem_opcoes", "escolhido", "enviado"].includes(chave)) {
+      if (pedido.estado === "draft" && !["opcoes", "sem_opcoes", "escolhido", "enviado", "problema"].includes(chave)) {
         perguntar(ctx, pedido, chave);
         return;
       }
