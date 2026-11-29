@@ -8,13 +8,13 @@ Copie este modelo para o local de trabalho da pesquisa. Use códigos, como `C01`
 | --- | --- |
 | Rodada e data | |
 | Versão ou commit | |
-| Código e perfil do participante | |
+| Código do participante e perfil de demonstração usado | |
 | Dispositivo, navegador e largura aproximada | |
 | Cenário apresentado | |
 
 ## Observações por tarefa
 
-| Tarefa (C1 a C5, P1) | Tempo | Concluiu sem ajuda? | Onde travou | Primeira ajuda | Falas relevantes | Nota de 1 a 5 | Melhoria a considerar |
+| Tarefa (C1 a C7, P1 a P3) | Tempo | Concluiu sem ajuda? | Onde travou | Primeira ajuda | Falas relevantes | Nota de 1 a 5 | Melhoria a considerar |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | | | | | | | | |
 
@@ -28,6 +28,8 @@ Anote tarefas interrompidas, incompletas ou não realizadas. Quando as opções 
 | Mediana de tempo até as opções | | | |
 | Escolha aderente | | | |
 | Relevância da verificação | | | |
+| Tempo no Flow de cadastro e desistências | | | |
+| Pedido de PIN visto como justificado (C5) | | | |
 | Decisão com dados suficientes | | | |
 
 | Evidência observada | Impacto | Esforço estimado | Ajuste decidido | Versão do ajuste | Tarefa para verificar novamente |
