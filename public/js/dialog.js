@@ -1047,6 +1047,15 @@
       const intro = textoOpcoes(ctx, pedido, resultado, null).split("\n")[0];
       cabecalho = `Oi, ${primeiroNomeCliente(ctx)}! ${intro.replace(/ (Todos com|Com) identidade verificada \(simulado\):$/, "")}`;
     }
+    // 7.5: personalização sempre explícita no texto.
+    const preferido = estado.preferir && pessoa(ctx, estado.preferir);
+    if (preferido && !opcoes.intro && !opcoes.reordenado) {
+      const intro = (cabecalho || textoOpcoes(ctx, pedido, resultado, null).split("\n")[0]).replace(/ (Todos com|Com) identidade verificada \(simulado\):$/, "");
+      const nota = resultado[0].profissionalId === preferido.id
+        ? `${capitalizar(oNome(preferido))}, que te atendeu da última vez, está em primeiro.`
+        : `${capitalizar(oNome(preferido))}, que te atendeu da última vez, não tem horário nesse período.`;
+      cabecalho = `${intro} ${nota}`;
+    }
     if (prefixo && !cabecalho) {
       const intro = textoOpcoes(ctx, pedido, resultado, null).split("\n")[0].replace(/ (Todos com|Com) identidade verificada \(simulado\):$/, "");
       cabecalho = `${prefixo}${intro}`;
@@ -1752,7 +1761,7 @@
     return prefixoAtual;
   }
 
-  function receberProblema(ctx, pedido, analise, primeira) {
+  function receberProblema(ctx, pedido, analise, primeira, prefixoExtra = "") {
     const { campos } = analise;
     const saida = analise.interpretacao;
     if (saida.pedidos.length > 1 && !(ctx.s.fila && ctx.s.fila.length)) {
@@ -1772,7 +1781,7 @@
     const urgenteAntes = pedido.urgencia === "urgente";
     const atualizado = salvar(ctx, model.alterar(pedido, patch).pedido);
     ctx.s.naoEntendidos = 0;
-    let prefixo = saudacaoPrefixo(ctx, primeira);
+    let prefixo = `${saudacaoPrefixo(ctx, primeira)}${prefixoExtra}`;
     if (atualizado.urgencia === "urgente" && !urgenteAntes) prefixo += "Vou procurar o horário mais cedo possível. ";
     prefixo = aplicarSinalContexto(ctx, atualizado, prefixo);
     const referencias = saida.referencias;
@@ -2098,17 +2107,18 @@
       intencaoNovo(ctx, analise);
       return;
     }
+    // O rascunho anterior sai; o novo herda região e "quando" só se a mensagem não trouxer os seus.
     const antes = NOME_CURTO[pedido.problemaId] || "o pedido anterior";
-    const patch = patchDeCampos(pedido, { ...campos, detalhes: [] }, { sobrescrever: ["categoria", "problemaId", "tipo"] });
-    if (campos.categoria && !campos.problemaId) patch.problemaId = null;
-    patch.detalhes = campos.detalhes || [];
-    const estado = fluxo(ctx, pedido);
-    estado.contextoPerguntado = false;
-    estado.ambiguo = campos.ambiguo && !campos.problemaId ? campos.ambiguo : null;
-    estado.opcoes = [];
-    const novo = salvar(ctx, model.alterar(pedido, patch).pedido);
-    const depois = NOME_CURTO[novo.problemaId] || `o serviço de ${ctx.catalogo.categorias[novo.categoria].minuscula}`;
-    avancar(ctx, novo, `Certo, troquei ${antes.replace(/^a /, "a ").replace(/^o /, "o ")} por ${depois}. `);
+    salvar(ctx, model.cancelar(pedido));
+    const herdado = {};
+    if (!campos.regiao && pedido.regiao) herdado.regiao = pedido.regiao;
+    if (!Object.keys(campos.preferencia).length && !campos.urgencia) {
+      herdado.preferencia = { ...pedido.preferencia };
+      herdado.urgencia = pedido.urgencia;
+    }
+    const novo = novoPedido(ctx, herdado);
+    fluxo(ctx, novo).personalizado = [...fluxo(ctx, pedido).personalizado];
+    receberProblema(ctx, novo, analise, false, `Certo, deixei ${antes} de lado. `);
   }
 
   function etapaDraft(ctx, pedido, analise) {
