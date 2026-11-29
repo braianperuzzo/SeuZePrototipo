@@ -638,7 +638,7 @@
   function carregarCenario(id) {
     zerar();
     const sessao = store.sessao();
-    const montado = cenarios.montar(id, { config, agoraReal: Date.now(), perfis: { ...sessao.aparelho } });
+    const montado = cenarios.montar(id, { config, agoraReal: clock.agoraMs(), perfis: { ...sessao.aparelho } });
     if (montado.relogio === null) relogio.reiniciar();
     else relogio.definirCenario(montado.relogio);
     store.carregar(montado.sessao);

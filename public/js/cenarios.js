@@ -104,7 +104,7 @@
     const cenario = lista.find((item) => item.id === id);
     if (!cenario) throw new Error(`Cenário desconhecido: ${id}`);
     const relogio = cenario.relogio ? clock.interpretarRelogio(cenario.relogio) : null;
-    const fim = relogio !== null ? relogio : (contexto.agoraReal || Date.now());
+    const fim = relogio !== null ? relogio : (contexto.agoraReal || clock.agoraMs());
     const dia = clock.chaveDia(fim);
     let instante = cenario.inicio ? clock.dataDaChave(dia, cenario.inicio) : fim - (cenario.passos.length * 2 + 2) * clock.MINUTO;
     let sessao = dialog.criarSessao();

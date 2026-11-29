@@ -260,13 +260,15 @@
     let bloqueado = false;
     const ouvintesOutraAba = new Set();
 
+    // Devolve o objeto gravado, null se não houver, ou undefined se estiver corrompido.
     function lerBruto() {
       if (!armazem) return null;
+      let texto = null;
       try {
-        const texto = armazem.getItem(CHAVE);
+        texto = armazem.getItem(CHAVE);
         return texto ? JSON.parse(texto) : null;
       } catch {
-        return null;
+        return texto ? undefined : null;
       }
     }
 
@@ -293,9 +295,9 @@
       },
       carregar() {
         const bruto = lerBruto();
-        const dados = limpar(bruto);
+        const dados = bruto ? limpar(bruto) : null;
         revisao = dados ? dados.revisao : 0;
-        return { dados, descartado: Boolean(bruto) && !dados };
+        return { dados, descartado: bruto !== null && !dados };
       },
       // Gravação atômica do objeto inteiro. Se outra aba gravou depois, para de gravar.
       salvar(dados) {
