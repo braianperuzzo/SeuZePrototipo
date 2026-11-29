@@ -17,7 +17,8 @@
   const CAMPOS_PREFERENCIA = Object.freeze(["dia", "periodo", "depoisDe", "antesDe", "horario"]);
   const CAMPOS_MATERIAIS = Object.freeze(["categoria", "tipo", "regiao", "urgencia", "profissionalId", ...CAMPOS_PREFERENCIA]);
   const CAMPOS_HORARIO = Object.freeze(["dia", "periodo", "depoisDe", "antesDe", "horario"]);
-  const CAMPOS_LIVRES = Object.freeze(["problemaId", "detalhes", "localizacaoCompartilhada", "fotos"]);
+  // V5: bairro dito pela pessoa é livre (não muda quem atende, que é por cidade).
+  const CAMPOS_LIVRES = Object.freeze(["problemaId", "detalhes", "localizacaoCompartilhada", "fotos", "bairro"]);
 
   function preferenciaVazia() {
     return { dia: null, periodo: null, depoisDe: null, antesDe: null, horario: null };
@@ -55,6 +56,7 @@
       urgencia: null,
       preferencia: preferenciaVazia(),
       regiao: null,
+      bairro: null,
       localizacaoCompartilhada: false,
       fotos: 0,
       profissionalId: null,

@@ -103,7 +103,8 @@
   function motivo(pessoa, vaga, pedido, contexto, catalogo) {
     if (contexto.preferir && contexto.preferir === pessoa.id) return "Mesmo profissional, novo horário.";
     const regiao = catalogo.regioes[pedido.regiao];
-    const atende = `Atende ${regiao.artigo} ${regiao.nome}`;
+    // V5: cobertura é por cidade ("Atende Timbó"); nunca distância.
+    const atende = `Atende ${regiao.nome}`;
     if (pedido.urgencia === "urgente") return `${atende} e tem o horário mais cedo: ${descreverVaga(vaga, contexto.agora)}.`;
     return `${atende} e tem horário ${descreverQuando(vaga.dia, vaga.periodo, contexto.agora)}.`;
   }

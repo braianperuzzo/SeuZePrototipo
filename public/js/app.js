@@ -393,8 +393,10 @@
       return;
     }
     navigator.geolocation.getCurrentPosition((posicao) => {
-      posicaoAtual = { latitude: posicao.coords.latitude, longitude: posicao.coords.longitude };
-      processar(store.entrada({ tipo: "localizacao", conversa: "cliente", modo: "atual", precisao: posicao.coords.accuracy }));
+      // V5 (D6): o município sai dos limites do IBGE, aqui mesmo; as coordenadas são descartadas em seguida.
+      const resultado = SeuZe.localizacao.municipioDaPosicao({ latitude: posicao.coords.latitude, longitude: posicao.coords.longitude, precisao: posicao.coords.accuracy });
+      posicaoAtual = null;
+      processar(store.entrada({ tipo: "localizacao", conversa: "cliente", modo: "atual", precisao: posicao.coords.accuracy, municipioId: resultado.municipioId, confirmar: resultado.confirmar }));
     }, falhou, { timeout: config.TIMEOUT_LOCALIZACAO_MS, enableHighAccuracy: false, maximumAge: 0 });
   }
 

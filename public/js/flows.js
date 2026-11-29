@@ -21,7 +21,8 @@
   // Limites da plataforma (seção 6.1).
   const LIMITES = Object.freeze({
     FOOTER: 35, INPUT_ROTULO: 20, INPUT_AJUDA: 80, INPUT_ERRO: 30, OPTIN: 120, OPTINS_POR_TELA: 5,
-    LINK: 25, LINKS_POR_TELA: 2, COMPONENTES_POR_TELA: 50, OPCOES: 10, BOTAO_CHAMADA: 20,
+    // V5: Dropdown aceita até 200 opções na plataforma (as 15 cidades cabem); as outras listas seguem com 10.
+    LINK: 25, LINKS_POR_TELA: 2, COMPONENTES_POR_TELA: 50, OPCOES: 10, OPCOES_DROPDOWN: 200, BOTAO_CHAMADA: 20,
   });
   const COMPONENTES = Object.freeze(["TextHeading", "TextBody", "TextCaption", "TextInput", "Dropdown", "RadioButtonsGroup",
     "CheckboxGroup", "ChipsSelector", "OptIn", "EmbeddedLink", "NavigationList"]);
@@ -82,7 +83,7 @@
           if (componente.rotulo.length > LIMITES.LINK) erros.push(`${onde}: EmbeddedLink com mais de 25 caracteres`);
           if (!ids.has(componente.destino)) erros.push(`${onde}: EmbeddedLink para tela inexistente`);
         }
-        if (Array.isArray(componente.opcoes) && componente.opcoes.length > LIMITES.OPCOES) erros.push(`${onde}: mais de 10 opções`);
+        if (Array.isArray(componente.opcoes) && componente.opcoes.length > (componente.tipo === "Dropdown" ? LIMITES.OPCOES_DROPDOWN : LIMITES.OPCOES)) erros.push(`${onde}: mais de 10 opções`);
         if (componente.tipo === "NavigationList" && componente.itens && componente.itens.length > LIMITES.OPCOES) erros.push(`${onde}: NavigationList com mais de 10 itens`);
       }
       if (optins > LIMITES.OPTINS_POR_TELA) erros.push(`${onde}: mais de 5 OptIn`);
@@ -116,6 +117,11 @@
     const chaves = new Set();
     for (const problema of catalogo.problemas) if (areas.includes(problema.categoria) && problema.especialidade) chaves.add(problema.especialidade);
     dados.especialidadesDasAreas = [...chaves].slice(0, 10).map((id) => ({ id, titulo: catalogo.especialidades[id] }));
+    // V5: cidades do recorte escolhido (cinco por recorte), para a cobertura do profissional.
+    const recorte = valores.recorte || (dados.perfil && dados.perfil.recorte) || null;
+    dados.cidadesDoRecorte = recorte && catalogo.recortes[recorte]
+      ? catalogo.regioesDoRecorte(recorte).map((id) => ({ id, titulo: catalogo.regioes[id].nome }))
+      : [];
     if (dados.emAndamento && valores.__pedido) {
       const pedido = dados.emAndamento.find((item) => item.id === valores.__pedido);
       if (pedido) dados.pedidoSelecionado = { ...pedido, acoes: pedido.acoes.map((acao) => ({ id: acao.texto, titulo: acao.titulo })) };

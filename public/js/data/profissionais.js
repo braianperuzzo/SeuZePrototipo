@@ -5,15 +5,29 @@
  * verificações, respostas, agendas e valores são inventados para a
  * demonstração e não representam pessoas nem ofertas reais.
  *
- * Distribuição de regiões (índice dentro da categoria):
- *   0: Zona Sul e Zona Leste   1: Centro e Zona Norte   2: Zona Sul e Centro
- *   3: Centro e Zona Norte     4: Zona Sul e Zona Leste 5: Zona Norte e Zona Leste
- * Cada região fica com 3 profissionais ativos por categoria.
+ * V5 (D6): cobertura por município real, pelo código IBGE. As pessoas são
+ * fictícias; as cidades são reais. Cobertura desigual de propósito, para os
+ * percursos: Caxias do Sul tem três encanadores; Curitiba, um ativo e um
+ * inativo; Timbó, um;
+ * Rio dos Cedros, nenhum encanador (percurso sem profissionais disponíveis). Nenhuma
+ * cidade vizinha herda a cobertura da principal.
  */
 (function (root) {
   const SeuZe = root.SeuZe || (root.SeuZe = {});
 
-  const REGIOES = [["sul", "leste"], ["centro", "norte"], ["sul", "centro"], ["centro", "norte"], ["sul", "leste"], ["norte", "leste"]];
+  const C = Object.freeze({
+    caxias: "4305108", bento: "4302105", farroupilha: "4307906", flores: "4308201", garibaldi: "4308607",
+    timbo: "4218202", indaial: "4207502", pomerode: "4213203", blumenau: "4202404", cedros: "4214706",
+    curitiba: "4106902", sjp: "4125506", pinhais: "4119152", colombo: "4105805", araucaria: "4101804",
+  });
+  const COBERTURA = Object.freeze({
+    h1: [C.timbo, C.indaial], h2: [C.caxias, C.bento], h3: [C.caxias, C.garibaldi], h4: [C.caxias, C.farroupilha],
+    h5: [C.blumenau, C.pomerode], h6: [C.curitiba, C.pinhais], h0: [C.curitiba, C.sjp],
+    e1: [C.timbo, C.indaial, C.pomerode], e2: [C.curitiba, C.colombo], e3: [C.caxias, C.farroupilha], e4: [C.curitiba, C.pinhais],
+    e5: [C.blumenau], e6: [C.caxias, C.bento],
+    r1: [C.caxias, C.flores], r2: [C.curitiba, C.araucaria], r3: [C.timbo, C.cedros], r4: [C.curitiba],
+    r5: [C.blumenau, C.indaial], r6: [C.caxias, C.garibaldi, C.bento],
+  });
   const MANHA_CEDO = ["08:30", "09:00", "09:30"];
   const MANHA_TARDE = ["10:00", "10:30", "11:00"];
   const TARDE_CEDO = ["13:30", "14:00", "14:30", "15:00"];
@@ -49,7 +63,7 @@
       categoria,
       especialidades: Object.freeze(dados.especialidades),
       tipos: Object.freeze(dados.tipos || ["reparo", "instalacao", "diagnostico"]),
-      regioes: Object.freeze(dados.regioes || REGIOES[indice]),
+      regioes: Object.freeze(dados.regioes || COBERTURA[id]),
       agenda: agendaSemanal(global, indice, dados.ajustes),
       precoReferencia: dados.preco,
       avaliacaoSimulada: dados.avaliacao,
@@ -106,6 +120,7 @@
 
   const profissionais = Object.freeze({
     lista,
+    COBERTURA,
     porId: (id) => lista.find((item) => item.id === id) || null,
     iniciais, primeiroNome, artigo, ela,
   });

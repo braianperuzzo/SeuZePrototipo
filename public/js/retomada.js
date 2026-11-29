@@ -165,6 +165,8 @@
         regioes: conta.profissional.catalogo && pessoa ? [...pessoa.regioes] : [...conta.profissional.regioes],
         valorBase: conta.profissional.catalogo && pessoa ? pessoa.precoReferencia : conta.profissional.valorBase,
         editavel: !conta.profissional.catalogo,
+        // V5: recorte das cidades que atende (a tela mostra as cinco cidades dele).
+        recorte: (() => { const primeira = (conta.profissional.catalogo && pessoa ? pessoa.regioes : conta.profissional.regioes)[0]; return primeira && catalogo.regioes[primeira] ? catalogo.regioes[primeira].recorte : null; })(),
         verificado: conta.profissional.identidadeVerificada === true,
       },
     };

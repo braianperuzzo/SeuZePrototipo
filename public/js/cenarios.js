@@ -21,7 +21,7 @@
 
   // Datas concretas: quarta-feira 02/12/2026, terça-feira 01/12/2026 e domingo 06/12/2026.
   const QUARTA_10 = "2026-12-02T10:00";
-  const REFERENCIA = "Oi, preciso de um encanador para consertar uma torneira que está pingando. Moro no Centro e queria amanhã à tarde.";
+  const REFERENCIA = "Oi, preciso de um encanador para consertar uma torneira que está pingando. Moro no Centro de Caxias do Sul e queria amanhã à tarde.";
 
   const texto = (valor, conversa = "cliente") => ({ tipo: "texto", texto: valor, conversa });
   const toque = (titulo, conversa = "cliente") => ({ tipo: "toque", titulo, conversa });
@@ -56,7 +56,7 @@
       id: "sessao_encerrada", titulo: "Sessão encerrada e volta ao ponto", descricao: "Mariana encerrou a sessão com um pedido esperando a Lia. Recarregue a página: o Seu Zé pede o PIN e retoma o pedido.", relogio: QUARTA_10,
       passos: [perfil("mariana"), texto("Minha torneira da cozinha está pingando, amanhã à tarde, no Centro"), toque("Pedir à Lia"), encerrar("mariana")],
     },
-    { id: "duas_necessidades", titulo: "Duas necessidades, uma delas o chuveiro", descricao: "Bruno, qua 10:00. Chuveiro e prateleira na mesma mensagem.", relogio: QUARTA_10, passos: [perfil("bruno")], rascunho: "preciso consertar o chuveiro e instalar uma prateleira, centro, sexta" },
+    { id: "duas_necessidades", titulo: "Duas necessidades, uma delas o chuveiro", descricao: "Bruno, qua 10:00. Chuveiro e prateleira na mesma mensagem.", relogio: QUARTA_10, passos: [perfil("bruno")], rascunho: "preciso consertar o chuveiro e instalar uma prateleira, no centro de caxias do sul, sexta" },
     {
       id: "profissional_recebido", titulo: "Profissional com pedido recebido", descricao: "Mariana já pediu para a Joana. Toque em ⇄ para abrir a conversa dela e aceitar.", relogio: QUARTA_10,
       passos: [perfil("mariana"), texto("Minha torneira da cozinha está pingando, amanhã à tarde, no Centro"), toque("Pedir à Joana")],
@@ -76,14 +76,14 @@
       passos: ATE_O_SERVICO,
     },
     { id: "sessao_expirada", titulo: "Mariana com sessão expirada", descricao: "Sessão criada há 25 h, qua 10:00.", relogio: QUARTA_10, passos: [perfil("mariana"), expirar("mariana")], rascunho: REFERENCIA },
-    { id: "duas_areas", titulo: "Duas necessidades de áreas diferentes", descricao: "Bruno, qua 10:00. Tomada e descarga na mesma mensagem.", relogio: QUARTA_10, passos: [perfil("bruno")], rascunho: "preciso trocar uma tomada e consertar a descarga, zona sul, sábado de manhã" },
+    { id: "duas_areas", titulo: "Duas necessidades de áreas diferentes", descricao: "Bruno, qua 10:00. Tomada e descarga na mesma mensagem.", relogio: QUARTA_10, passos: [perfil("bruno")], rascunho: "preciso trocar uma tomada e consertar a descarga, em caxias do sul, sábado de manhã" },
     {
       id: "recusa", titulo: "Recusa", descricao: "Mariana, qua 10:00. Pedido enviado ao Rui, que vai recusar.", relogio: QUARTA_10,
-      passos: [perfil("mariana"), texto("Minha torneira está pingando, na Zona Sul, amanhã à tarde"), toque("Pedir ao Rui")],
+      passos: [perfil("mariana"), texto("Minha torneira está pingando, em Garibaldi, amanhã à tarde"), toque("Pedir ao Rui")],
     },
     {
       id: "outro_horario", titulo: "Outro horário", descricao: "Mariana, qua 10:00. Pedido enviado ao Bento, que vai propor outro horário.", relogio: QUARTA_10,
-      passos: [perfil("mariana"), texto("O cano embaixo da pia está vazando, só pingando, na Zona Sul, amanhã à tarde"), toque("Pedir ao Bento")],
+      passos: [perfil("mariana"), texto("O cano embaixo da pia está vazando, só pingando, em Blumenau, amanhã à tarde"), toque("Pedir ao Bento")],
     },
     {
       id: "sem_profissionais", titulo: "Sem profissionais", descricao: "Bruno, dom 10:00. Eletricidade para hoje: ninguém livre e alternativas.", relogio: "2026-12-06T10:00",

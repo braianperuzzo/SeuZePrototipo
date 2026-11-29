@@ -49,10 +49,11 @@ test("urgência: preferência de horário não é urgência; expressões explíc
 });
 
 test("B1: 'agora' solto não é urgência e o dia explícito vence", () => {
-  const [pedido] = ler("agora quero instalar uma prateleira na zona sul quinta de manhã").pedidos;
+  // V5 (D6): zonas fictícias deram lugar a cidades reais; o caso continua o mesmo.
+  const [pedido] = ler("agora quero instalar uma prateleira em Farroupilha quinta de manhã").pedidos;
   assert.deepEqual(
     { problemaId: pedido.problemaId, regiao: pedido.regiao, dia: pedido.quando.dia, periodo: pedido.quando.periodo, urgencia: pedido.urgencia },
-    { problemaId: "prateleira", regiao: "sul", dia: "2026-12-03", periodo: "manha", urgencia: null },
+    { problemaId: "prateleira", regiao: "4307906", dia: "2026-12-03", periodo: "manha", urgencia: null },
   );
   for (const frase of ["preciso agora, a pia entupiu", "agora mesmo", "é pra agora", "o mais rápido possível"]) {
     assert.equal(ler(frase).pedidos[0].urgencia, true, frase);
@@ -60,12 +61,12 @@ test("B1: 'agora' solto não é urgência e o dia explícito vence", () => {
   assert.equal(ler("é urgente, pode ser sexta de manhã").pedidos[0].urgencia, false, "dia explícito vence a pressa");
 });
 
-test("B2: chuveiro queimado, Zona Sul, sábado de manhã, tudo numa mensagem", () => {
-  const saida = ler("Preciso trocar um chuveiro que queimou. Moro na Zona Sul, pode ser sábado de manhã?");
+test("B2: chuveiro queimado, Bento Gonçalves, sábado de manhã, tudo numa mensagem", () => {
+  const saida = ler("Preciso trocar um chuveiro que queimou. Moro em Bento Gonçalves, pode ser sábado de manhã?");
   const [pedido] = saida.pedidos;
   assert.equal(pedido.categoria, "eletricidade");
   assert.equal(pedido.problemaId, "chuveiro_eletrico");
-  assert.equal(pedido.regiao, "sul");
+  assert.equal(pedido.regiao, "4302105");
   assert.equal(pedido.quando.dia, "2026-12-05");
   assert.equal(pedido.quando.periodo, "manha");
   assert.deepEqual(saida.faltando, []);
@@ -86,9 +87,9 @@ test("B3: horários por extenso", () => {
 });
 
 test("B4: duas necessidades viram dois pedidos com a mesma região e o mesmo quando", () => {
-  const saida = ler("preciso trocar uma tomada e consertar a descarga, zona sul, sábado de manhã");
+  const saida = ler("preciso trocar uma tomada e consertar a descarga, em caxias do sul, sábado de manhã");
   assert.deepEqual(saida.pedidos.map((pedido) => pedido.problemaId), ["tomada", "descarga"]);
-  assert.deepEqual(saida.pedidos.map((pedido) => pedido.regiao), ["sul", "sul"]);
+  assert.deepEqual(saida.pedidos.map((pedido) => pedido.regiao), ["4305108", "4305108"]);
   assert.deepEqual(saida.pedidos.map((pedido) => pedido.quando.dia), ["2026-12-05", "2026-12-05"]);
   const mesmaArea = ler("a torneira pinga e a descarga não para");
   assert.equal(mesmaArea.pedidos.length, 1, "mesma área: um pedido com o segundo problema nos detalhes");
@@ -109,7 +110,7 @@ test("B5: pingar, pingando e pinga são o mesmo sinal", () => {
 });
 
 test("B8: referências ao histórico usam a conta só quando ela vem no contexto", () => {
-  const conta = { regiao: "centro", historico: [{ pedidoId: "H1", profissionalId: "h2", problemaId: "torneira", categoria: "hidraulica" }] };
+  const conta = { regiao: "4305108", historico: [{ pedidoId: "H1", profissionalId: "h2", problemaId: "torneira", categoria: "hidraulica" }] };
   assert.equal(ler("pode ser no mesmo endereço", { conta }).referencias.enderecoSalvo, true);
   assert.equal(ler("lá em casa", { conta }).referencias.enderecoSalvo, true);
   assert.equal(ler("qual foi o último serviço que pedi?", { conta }).intencoes[0].tipo, "historico");
@@ -140,9 +141,9 @@ test("7.3: ambiguidade vira pergunta de escolha, não palpite", () => {
 });
 
 test("7.3: correções, negação, mudança de assunto e perguntas", () => {
-  const pedido = { categoria: "hidraulica", problemaId: "torneira", regiao: "centro", urgencia: null, quando: { dia: "2026-12-03", periodo: "tarde" } };
+  const pedido = { categoria: "hidraulica", problemaId: "torneira", regiao: "4305108", urgencia: null, quando: { dia: "2026-12-03", periodo: "tarde" } };
   assert.deepEqual(ler("quinta não dá, pode ser sexta?", { pedido, etapa: "opcoes" }).correcoes, [{ campo: "dia", valor: "2026-12-04" }]);
-  assert.deepEqual(ler("na verdade é na Zona Norte", { pedido }).correcoes, [{ campo: "regiao", valor: "norte" }]);
+  assert.deepEqual(ler("na verdade é em Farroupilha", { pedido }).correcoes, [{ campo: "regiao", valor: "4307906" }]);
   const troca = ler("esquece o chuveiro, agora é a tomada", { pedido: { ...pedido, categoria: "eletricidade", problemaId: "chuveiro_eletrico" } });
   assert.equal(troca.mudancaDeAssunto, true);
   assert.equal(troca.pedidos[0].problemaId, "tomada");
@@ -154,7 +155,7 @@ test("7.3: correções, negação, mudança de assunto e perguntas", () => {
 });
 
 test("esquema: saída válida passa; saída inválida vira confiança zero", () => {
-  const boa = ler("torneira pingando no centro amanhã à tarde");
+  const boa = ler("torneira pingando no centro de caxias do sul amanhã à tarde");
   assert.equal(esquema.validar(boa).valida, true);
   const estragos = [
     (saida) => { saida.pedidos[0].problemaId = "geladeira"; },
