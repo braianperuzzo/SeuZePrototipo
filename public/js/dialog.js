@@ -640,7 +640,7 @@
       tipo: "flow",
       texto,
       acoes: [{ titulo: botao, comando: { tipo: "abrir_flow" } }],
-      flow: { id: flowId, token, dadosIniciais: dadosIniciais || {}, telaInicial: extra.telaInicial || null },
+      flow: { id: flowId, token, dadosIniciais: dadosIniciais || {}, telaInicial: extra.telaInicial || null, semVolta: extra.semVolta === true },
       vinculo,
     });
   }
@@ -673,7 +673,7 @@
     };
     const final = motivo === "bloqueada" ? `${texto} Muitas tentativas: dá para tentar de novo às ${dados.bloqueadaAte}.` : texto;
     // Conta de fábrica sem senha (D5): só o coordenador restaura o acesso, em Controles.
-    abrirFlow(ctx, conversa, "acesso", final, "Entrar", dados, null, conta.credencial ? {} : { telaInicial: "sem_senha" });
+    abrirFlow(ctx, conversa, "acesso", final, "Entrar", dados, null, conta.credencial ? {} : { telaInicial: "sem_senha", semVolta: true });
   }
 
   // ---------- Textos ----------
@@ -876,7 +876,7 @@
 
   function cidadesLista(ctx, recorte) {
     return [{
-      titulo: ctx.catalogo.recortes[recorte].nome.slice(0, 24),
+      titulo: ctx.catalogo.recortes[recorte].curto,
       linhas: ctx.catalogo.regioesDoRecorte(recorte).map((id) => ({
         titulo: ctx.catalogo.regioes[id].nome,
         descricao: ctx.catalogo.regioes[id].rotulo,
@@ -4406,6 +4406,7 @@
       let pedido = atual(ctx);
       if (!pedido || !model.emAndamento(pedido)) pedido = novoPedido(ctx);
       pedido = salvar(ctx, model.alterar(pedido, { localizacaoCompartilhada: true }).pedido);
+      if (pedido.estado === "draft") fluxo(ctx, pedidoPorId(ctx, pedido.id)).etapa = "regiao";
       const vinculo = vinculoPedido(pedidoPorId(ctx, pedido.id), ["draft"], { etapa: "regiao" });
       if (!achado) {
         perguntarCidade(ctx, `Pela localização, você está fora das cidades que atendo por enquanto (${TEXTO_RECORTES}). É para alguma delas?`, vinculo);
@@ -4585,8 +4586,13 @@
       }
       // Restauração explícita do perfil de avaliação pelo coordenador (D5).
       case "restaurar_acesso": {
-        const contaId = contasDemo.contaIdDe(ctx.s.aparelho.perspectiva === "profissional" ? ctx.s.proMontado : perfilCliente(ctx));
+        const conversa = ctx.s.aparelho.perspectiva === "profissional" ? "profissional" : "cliente";
+        const contaId = contasDemo.contaIdDe(conversa === "profissional" ? ctx.s.proMontado : perfilCliente(ctx));
+        if (!ctx.s.contas[contaId]) return;
         ctx.s.contas = contas.restaurarAcesso(ctx.s.contas, contaId, ctx.agoraReal, { config: ctx.config });
+        // O Flow de acesso aberto deixa de valer; o comando pendente segue, revalidado, como depois de entrar.
+        delete ctx.s.flowTokens.acesso;
+        executarPendente(ctx, conversa, contaId, { semPendente: () => retomarConversa(ctx, conversa, true) });
         return;
       }
       case "aprovar_cadastro": {

@@ -98,7 +98,7 @@
           { tipo: "TextBody", texto: "Esta conta de teste ainda não tem senha, porque já vem pronta." },
           { tipo: "TextBody", texto: "Para continuar, use Restaurar acesso em Controles. Lá também dá para trocar de perfil." },
         ],
-        rodape: voltar,
+        rodape: null,
       },
     ],
   };

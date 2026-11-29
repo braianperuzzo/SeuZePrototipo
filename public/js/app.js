@@ -256,6 +256,11 @@
     atualizarDigitando();
     const espera = item.primeiro ? tempoDigitacao(mensagem ? mensagem.texto : "") : config.INTERVALO_LOTE_MS;
     esperar(() => {
+      if (item.gravacao && !item.gravacao.pronta) {
+        // Ainda gravando: mantém o "digitando…" e volta quando a gravação terminar.
+        fila.ocupada = false;
+        return;
+      }
       fila.itens.shift();
       fila.ocupada = false;
       fila.digitando = false;
@@ -268,10 +273,11 @@
     }, espera);
   }
 
-  function enfileirar(mensagem, primeiro) {
+  // V5: cada item sabe se a gravação da entrada que o gerou terminou; só aparece depois dela.
+  function enfileirar(mensagem, primeiro, gravacao) {
     const chave = chaveDe(mensagem);
     if (!filas.has(chave)) filas.set(chave, { itens: [], ocupada: false, aguardando: false, lida: false, digitando: false });
-    filas.get(chave).itens.push({ id: mensagem.id, primeiro });
+    filas.get(chave).itens.push({ id: mensagem.id, primeiro, gravacao });
     processarFila(chave);
   }
 
@@ -279,16 +285,22 @@
     for (const id of resultado.atualizadas || []) refrescar(id);
     const doZe = resultado.saidas.filter((mensagem) => mensagem.autor === "ze");
     if (doZe.length) {
-      aguardandoGravacao += 1;
-      Promise.resolve(resultado.gravado).then(() => {
-        aguardandoGravacao -= 1;
-        const lotes = new Set();
-        for (const mensagem of doZe) {
-          const chave = chaveDe(mensagem);
-          enfileirar(mensagem, !lotes.has(chave));
-          lotes.add(chave);
-        }
-      });
+      // O ritmo da conversa (lida, digitando) segue igual; a exibição espera a gravação.
+      const gravacao = { pronta: !resultado.gravado };
+      if (resultado.gravado) {
+        aguardandoGravacao += 1;
+        Promise.resolve(resultado.gravado).then(() => {
+          aguardandoGravacao -= 1;
+          gravacao.pronta = true;
+          for (const chave of new Set(doZe.map(chaveDe))) processarFila(chave);
+        });
+      }
+      const lotes = new Set();
+      for (const mensagem of doZe) {
+        const chave = chaveDe(mensagem);
+        enfileirar(mensagem, !lotes.has(chave), gravacao);
+        lotes.add(chave);
+      }
     }
     for (const mensagem of resultado.saidas) {
       if (mensagem.autor === "ze") continue;
@@ -740,7 +752,7 @@
     zerar();
     const sessao = store.sessao();
     const tema = sessao.aparelho.tema;
-    const montado = cenarios.montar(id, { config, agoraReal: clock.agoraMs(), perfis: { ...sessao.aparelho } });
+    const montado = cenarios.montar(id, { config, agoraReal: clock.agoraMs(), agoraRealSessao: relogio.realMs(), perfis: { ...sessao.aparelho } });
     montado.sessao.aparelho.tema = tema;
     if (montado.relogio === null) relogio.reiniciar();
     else relogio.definirCenario(montado.relogio);
@@ -800,7 +812,7 @@
       atualizarDemo();
     },
     restaurar_acesso: () => {
-      store.entrada({ tipo: "demo", acao: "restaurar_acesso" });
+      processar(store.entrada({ tipo: "demo", acao: "restaurar_acesso" }));
       ui.folhas.aviso("Acesso do perfil restaurado.");
       atualizarDemo();
     },
@@ -859,5 +871,7 @@
     urlsTemporarias: () => urlsTemporarias.length,
     filasVazias: () => aguardandoGravacao === 0 && [...filas.values()].every((fila) => !fila.itens.length),
     estadoDemo: () => store.estadoDemo(),
+    // V5: promessa da última gravação (os testes esperam antes de recarregar).
+    gravado: () => store.gravado().then(() => true),
   };
 })(globalThis);

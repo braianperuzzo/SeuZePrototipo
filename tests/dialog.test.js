@@ -635,7 +635,8 @@ test("cenários montam o estado previsto", () => {
   assert.equal(estado("recusa").sessao.pedidos.find((item) => item.profissionalId === "h3").estado, "pending");
   assert.equal(estado("outro_horario").sessao.pedidos.find((item) => item.profissionalId === "h5").estado, "pending");
   assert.equal(estado("cancelamento").sessao.pedidos.find((item) => item.profissionalId === "h4" && item.estado === "reserved").vaga.dia, "2026-12-03");
-  assert.equal(estado("sessao_expirada").sessao.contas["conta-0002"].sessao.criadaEm, clock.interpretarRelogio(QUARTA) - 25 * HORA);
+  // V5 (D7): sessão vencida no relógio real (prazo no passado), não mais "criada há 25 h" no relógio da demonstração.
+  assert.equal(require("../public/js/contas.js").estadoSessao(estado("sessao_expirada").sessao.contas["conta-0002"], clock.interpretarRelogio(QUARTA), config), "expirada");
   assert.equal(estado("lia_expirada").perspectiva, "profissional");
   assert.equal(estado("profissional_novo").sessao.aparelho.perfilProfissional, "carlos");
   // v4 (seção 12): o pós-serviço principal já vem concluído, com avaliação e "Tive um problema"; o estado da v3 virou "conclusao".

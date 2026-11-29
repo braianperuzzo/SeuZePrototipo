@@ -95,8 +95,9 @@ async function abrir(exercicio, opcoes = {}) {
     if (/^https?:$/.test(destino.protocol) && destino.origin !== origem) externas.push(pedido.url());
   });
   if (semArmazenamento) {
+    // V5: o armazenamento é IndexedDB; bloqueado, o protótipo funciona só em memória.
     await pagina.addInitScript(() => {
-      Object.defineProperty(window, "localStorage", { get() { throw new Error("armazenamento bloqueado"); } });
+      Object.defineProperty(window, "indexedDB", { get() { throw new Error("armazenamento bloqueado"); } });
     });
   }
   await pagina.addInitScript(() => {
@@ -231,14 +232,84 @@ async function abrirFlow(pagina, rotulo) {
 
 async function rodapeFlow(pagina, rotulo) {
   await flow(pagina).getByRole("button", { name: rotulo, exact: true }).click();
+  // V5: com senha, a conclusão espera a derivação (PBKDF2) antes de fechar o Flow.
+  await pagina.waitForFunction(() => {
+    const botaoFlow = document.querySelector("#flow .flow-botao-principal");
+    return !document.querySelector("#flow").open || !botaoFlow || botaoFlow.getAttribute("aria-busy") !== "true";
+  }, null, { timeout: 15000 });
   await pagina.waitForTimeout(20);
   await esperarRespostas(pagina);
 }
 
-async function entrarComPin(pagina, pin) {
+/*
+ * V5 (D5): senha criada no próprio teste automatizado, só para o servidor
+ * local dos testes. Não é credencial de avaliação nem vale fora daqui.
+ */
+const SENHA_TESTE = "teste2026x";
+
+async function preencherAcessoNovo(pagina, email = "bruno.teste@exemplo.test") {
+  const f = flow(pagina);
+  await f.getByLabel("E-mail", { exact: true }).fill(email);
+  await f.getByLabel("Senha", { exact: true }).fill(SENHA_TESTE);
+  await f.getByLabel("Confirme a senha", { exact: true }).fill(SENHA_TESTE);
+}
+
+// O código de recuperação aparece uma vez, numa folha própria; o teste confere o formato e fecha.
+async function fecharCodigo(pagina) {
+  const folha = pagina.locator("#confirmar");
+  await folha.locator(".dialogo-codigo").waitFor({ timeout: 15000 });
+  assert.match(await folha.locator(".dialogo-codigo").innerText(), /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{2}$/);
+  await folha.getByRole("button", { name: "Anotei" }).click();
+  await esperarRespostas(pagina);
+}
+
+async function cadastrarCliente(pagina, email) {
+  await abrirFlow(pagina, "Fazer cadastro");
+  await preencherAcessoNovo(pagina, email);
+  await flow(pagina).getByLabel("Li e aceito os termos e a privacidade do teste").check();
+  await rodapeFlow(pagina, "Criar conta e enviar pedido");
+  await fecharCodigo(pagina);
+}
+
+async function entrarComSenha(pagina, senha = SENHA_TESTE) {
   await abrirFlow(pagina, "Entrar");
-  await flow(pagina).getByLabel("PIN", { exact: true }).fill(pin);
+  await flow(pagina).getByLabel("Senha", { exact: true }).fill(senha);
   await rodapeFlow(pagina, "Entrar");
+}
+
+// Conta de fábrica sem senha (D5): o Flow avisa e o coordenador restaura o acesso nos controles.
+async function restaurarAcesso(pagina) {
+  await abrirFlow(pagina, "Entrar");
+  await verTextoEm(flow(pagina), /ainda não tem senha/);
+  await flow(pagina).getByRole("button", { name: "Fechar" }).click();
+  if (await pagina.locator("#flow-sair").isVisible()) await pagina.locator("#flow-sair").getByRole("button", { name: "Sair" }).click();
+  await pagina.waitForFunction(() => !document.querySelector("#flow").open);
+  await esperarRespostas(pagina);
+  await controleDemo(pagina, "Restaurar acesso");
+}
+
+// Conteúdo guardado no IndexedDB (todas as rodadas), como texto, para conferir o que nunca é gravado.
+async function guardado(pagina) {
+  await pagina.evaluate(() => window.SeuZe.app.gravado());
+  return pagina.evaluate(() => new Promise((ok) => {
+    const pedido = indexedDB.open("seuze");
+    pedido.onerror = () => ok("");
+    pedido.onsuccess = () => {
+      try {
+        const leitura = pedido.result.transaction("rodadas").objectStore("rodadas").getAll();
+        leitura.onsuccess = () => ok(JSON.stringify(leitura.result));
+        leitura.onerror = () => ok("");
+      } catch {
+        ok("");
+      }
+    };
+  }));
+}
+
+async function recarregar(pagina) {
+  await pagina.evaluate(() => window.SeuZe.app.gravado());
+  await pagina.reload();
+  await pagina.waitForFunction(() => window.SeuZe && window.SeuZe.app);
 }
 
 async function pedidos(pagina) {
@@ -251,7 +322,7 @@ async function estadoDoPedido(pagina, profissionalId = "h4", clienteId = null) {
   return achado ? achado.estado : null;
 }
 
-const REFERENCIA = "Oi, preciso de um encanador para consertar uma torneira que está pingando. Moro no Centro e queria amanhã à tarde.";
+const REFERENCIA = "Oi, preciso de um encanador para consertar uma torneira que está pingando. Moro no Centro de Caxias do Sul e queria amanhã à tarde.";
 
 // ---------- Testes ----------
 
@@ -273,15 +344,17 @@ test("caminho rápido no celular: cadastro (abrir, fechar sem enviar, reabrir, c
   await abrir(async (pagina) => {
     await digitar(pagina, REFERENCIA);
     await verTexto(pagina, "Oi! Eu sou o Seu Zé 👋");
-    await verTexto(pagina, "Achei 3 encanadores para a torneira, no Centro, amanhã à tarde.");
+    await verTexto(pagina, "Achei 3 encanadores para a torneira, no Centro de Caxias do Sul, amanhã à tarde.");
     await verTexto(pagina, "Valores e avaliações simulados");
     await tocar(pagina, "Pedir à Lia");
     await verTexto(pagina, "Para pedir para a Lia, preciso criar sua conta. É uma tela só e já vem preenchida.");
     await abrirFlow(pagina, "Fazer cadastro");
     assert.equal(await pagina.evaluate(() => document.activeElement.id), "flow-titulo", "foco inicial no título");
     assert.equal(await flow(pagina).getByLabel("Nome", { exact: true }).inputValue(), "Bruno Lima");
-    assert.equal(await flow(pagina).getByLabel("Região").inputValue(), "centro");
-    const termos = flow(pagina).getByLabel("Li e aceito os termos e a privacidade da demonstração");
+    assert.equal(await flow(pagina).getByLabel("Cidade", { exact: true }).inputValue(), "4305108");
+    assert.equal(await flow(pagina).getByLabel("Senha", { exact: true }).getAttribute("type"), "password", "senha oculta por padrão");
+    await preencherAcessoNovo(pagina);
+    const termos = flow(pagina).getByLabel("Li e aceito os termos e a privacidade do teste");
     assert.equal(await termos.isChecked(), false, "OptIn começa desmarcado");
     await rodapeFlow(pagina, "Criar conta e enviar pedido");
     assert.match(await flow(pagina).locator(".flow-erro:not([hidden])").first().innerText(), /Marque para continuar/);
@@ -295,10 +368,15 @@ test("caminho rápido no celular: cadastro (abrir, fechar sem enviar, reabrir, c
     await verTexto(pagina, "Sem isso eu não consigo mandar o pedido. Quando quiser, toque em Fazer cadastro.");
     assert.equal(await estadoDoPedido(pagina), "selected");
     await abrirFlow(pagina, "Fazer cadastro");
-    await flow(pagina).getByLabel("Li e aceito os termos e a privacidade da demonstração").check();
+    // Fechar sem enviar não guarda a senha digitada: preenche de novo.
+    await preencherAcessoNovo(pagina);
+    await flow(pagina).getByLabel("Li e aceito os termos e a privacidade do teste").check();
     await rodapeFlow(pagina, "Criar conta e enviar pedido");
+    await fecharCodigo(pagina);
     await verTexto(pagina, "Cadastro enviado ✓");
-    await verTexto(pagina, "Bruno Lima · Centro");
+    await verTexto(pagina, "Bruno Lima · Caxias do Sul");
+    const gravadoAgora = await guardado(pagina);
+    assert.ok(!gravadoAgora.includes(SENHA_TESTE), "a senha nunca é guardada");
     await verTexto(pagina, /Pronto, Bruno\. Pedi para a Lia: amanhã às 15:00\. Nada fica reservado até ela aceitar e você confirmar\./);
     assert.equal(await estadoDoPedido(pagina), "pending");
     assert.equal(await pagina.getByRole("button", { name: "Fazer cadastro" }).last().isDisabled(), true, "C9: botão do Flow concluído fica marcado como usado");
@@ -310,42 +388,55 @@ test("caminho rápido no celular: cadastro (abrir, fechar sem enviar, reabrir, c
   }, { busca: QUARTA });
 });
 
-test("envio com sessão expirada pede o PIN e volta ao ponto exato", async () => {
+// V5 (D5): o PIN da V4 deu lugar a e-mail e senha; o teste usa uma conta criada no próprio teste.
+test("envio com sessão expirada pede e-mail e senha e volta ao ponto exato", async () => {
   await abrir(async (pagina) => {
-    await cenario(pagina, "Mariana com sessão expirada");
-    await enviarCampo(pagina);
+    await digitar(pagina, REFERENCIA);
     await tocar(pagina, "Pedir à Lia");
-    await verTexto(pagina, "Pra eu mandar o pedido para a Lia, confirme que é você. Leva poucos segundos.");
-    assert.equal(await estadoDoPedido(pagina), "selected");
-    await entrarComPin(pagina, "2580");
+    await cadastrarCliente(pagina);
+    await controleDemo(pagina, "Expirar sessão agora");
+    await digitar(pagina, "Minha descarga não para, sexta à tarde, no Centro de Caxias do Sul");
+    await tocar(pagina, "Pedir à Joana");
+    await verTexto(pagina, "Pra eu mandar o pedido para a Joana, confirme que é você. Leva poucos segundos.");
+    assert.equal(await estadoDoPedido(pagina, "h2"), "selected");
+    await abrirFlow(pagina, "Entrar");
+    assert.equal(await flow(pagina).getByLabel("E-mail", { exact: true }).inputValue(), "bruno.teste@exemplo.test");
+    await flow(pagina).getByLabel("Senha", { exact: true }).fill(SENHA_TESTE);
+    await rodapeFlow(pagina, "Entrar");
     await verTexto(pagina, "Acesso confirmado ✓");
-    assert.doesNotMatch((await textos(pagina)).join(" "), /2580/, "o PIN não volta ao chat");
-    assert.equal(await estadoDoPedido(pagina), "pending");
-  });
+    assert.doesNotMatch((await textos(pagina)).join(" "), new RegExp(SENHA_TESTE), "a senha não volta ao chat");
+    assert.equal(await estadoDoPedido(pagina, "h2"), "pending");
+  }, { busca: QUARTA });
 });
 
-test("PIN errado três vezes bloqueia; o painel desbloqueia; o PIN certo entra", async () => {
+test("senha errada cinco vezes bloqueia; o painel desbloqueia; a senha certa entra", async () => {
   await abrir(async (pagina) => {
-    await cenario(pagina, "Mariana com sessão expirada");
-    await enviarCampo(pagina);
+    await digitar(pagina, REFERENCIA);
     await tocar(pagina, "Pedir à Lia");
+    await cadastrarCliente(pagina);
+    await controleDemo(pagina, "Expirar sessão agora");
+    await digitar(pagina, "Minha descarga não para, sexta à tarde, no Centro de Caxias do Sul");
+    await tocar(pagina, "Pedir à Joana");
     await abrirFlow(pagina, "Entrar");
-    const campo = flow(pagina).getByLabel("PIN", { exact: true });
-    for (const [pin, erro] of [["1111", "PIN incorreto. Restam 2."], ["2222", "PIN incorreto. Restam 1."], ["3333", /Tente de novo às \d{2}:\d{2}\./]]) {
-      await campo.fill(pin);
+    const campo = flow(pagina).getByLabel("Senha", { exact: true });
+    const erros = ["E-mail ou senha incorretos", "E-mail ou senha incorretos", "E-mail ou senha incorretos", "E-mail ou senha incorretos", /Tente de novo às \d{2}:\d{2}\./];
+    for (const [indice, erro] of erros.entries()) {
+      await campo.fill(`errada20${indice}x`);
       await flow(pagina).getByRole("button", { name: "Entrar", exact: true }).click();
+      // A senha vira verificador antes de conferir: espera o botão sair do estado ocupado.
+      await pagina.waitForFunction(() => document.querySelector("#flow .flow-botao-principal").getAttribute("aria-busy") !== "true");
       await verTextoEm(flow(pagina), erro);
     }
     assert.equal(await flow(pagina).getByRole("button", { name: "Entrar", exact: true }).isDisabled(), true);
     await flow(pagina).getByRole("button", { name: "Fechar" }).click();
     if (await pagina.locator("#flow-sair").isVisible()) await pagina.locator("#flow-sair").getByRole("button", { name: "Sair" }).click();
     await esperarRespostas(pagina);
-    await controleDemo(pagina, "Desbloquear PIN");
+    await controleDemo(pagina, "Desbloquear acesso");
     await tocar(pagina, "Continuar").catch(() => {});
-    await digitar(pagina, "quero a Lia");
-    await entrarComPin(pagina, "2580");
-    assert.equal(await estadoDoPedido(pagina), "pending");
-  });
+    await digitar(pagina, "quero a Joana");
+    await entrarComSenha(pagina);
+    assert.equal(await estadoDoPedido(pagina, "h2"), "pending");
+  }, { busca: QUARTA });
 });
 
 test("Minha conta, encerrar sessão e acessar de novo", async () => {
@@ -367,7 +458,7 @@ test("Minha conta, encerrar sessão e acessar de novo", async () => {
     await digitar(pagina, "Quero cancelar");
     await tocar(pagina, "Sim, cancelar");
     await verTexto(pagina, "Pra cancelar, confirme que é você. Leva poucos segundos.");
-    await entrarComPin(pagina, "2580");
+    await restaurarAcesso(pagina);
     await verTexto(pagina, /Pronto, cancelei o pedido com a Lia e o horário foi liberado/);
   });
 });
@@ -383,18 +474,16 @@ test("retomada depois de recarregar em cada estado do pedido", async () => {
     for (const [titulo, depois, padrao] of casos) {
       await cenario(pagina, titulo);
       if (depois) await depois();
-      await pagina.reload();
-      await pagina.waitForFunction(() => window.SeuZe && window.SeuZe.app);
+      await recarregar(pagina);
       await esperarRespostas(pagina);
       await verTexto(pagina, "Nesta demonstração, as mensagens não ficam guardadas. O Seu Zé retomou seus pedidos.");
       await verTexto(pagina, padrao);
     }
     await controleDemo(pagina, "Expirar sessão agora");
-    await pagina.reload();
-    await pagina.waitForFunction(() => window.SeuZe && window.SeuZe.app);
+    await recarregar(pagina);
     await esperarRespostas(pagina);
     await verTexto(pagina, "Você tem 1 pedido em andamento. Confirme que é você para ver.");
-    await entrarComPin(pagina, "2580");
+    await restaurarAcesso(pagina);
     await verTexto(pagina, /não consegue/);
   }, { busca: QUARTA });
 });
@@ -415,9 +504,9 @@ test("excluir meus dados e restaurar demonstração têm efeitos distintos", asy
     await controleDemo(pagina, "Restaurar demonstração");
     await pagina.locator("#confirmar").getByRole("button", { name: "Restaurar" }).click();
     await esperarRespostas(pagina);
-    const depois = await pagina.evaluate(() => ({ chave: localStorage.getItem("seuze.v4"), pedidos: window.SeuZe.app.sessao().pedidos.filter((pedido) => pedido.clienteRemovido).length }));
+    const depois = { chave: await guardado(pagina), pedidos: await pagina.evaluate(() => window.SeuZe.app.sessao().pedidos.filter((pedido) => pedido.clienteRemovido).length) };
     assert.equal(depois.pedidos, 0);
-    assert.ok(depois.chave === null || !depois.chave.includes("clienteRemovido\":true"));
+    assert.ok(!depois.chave.includes("clienteRemovido\":true"));
   });
 });
 
@@ -428,14 +517,15 @@ test("profissional se cadastra, é aprovado e recebe pedido", async () => {
     await verTexto(pagina, "Que bom! São 4 telas rápidas: seus dados, o que você faz, onde e quando, e valor.");
     await abrirFlow(pagina, "Fazer cadastro");
     const f = flow(pagina);
-    // v4 (9.3): primeira tela com nome digitável (pré-preenchido) e e-mail opcional.
+    // V5: primeira tela com nome (pré-preenchido), e-mail e senha da demonstração.
     assert.equal(await f.getByLabel("Nome", { exact: true }).inputValue(), "Carlos Mendes");
-    await f.getByLabel("E-mail (opcional)").fill("carlos.ficticio@exemplo.com");
+    await preencherAcessoNovo(pagina, "carlos.ficticio@exemplo.com");
     await rodapeFlow(pagina, "Continuar");
     await f.getByLabel("Eletricidade").check();
     await f.getByLabel("tomadas").check();
     await rodapeFlow(pagina, "Continuar");
-    await f.getByLabel("Centro").check();
+    await f.getByLabel("Região", { exact: true }).selectOption({ label: "Caxias do Sul e Serra Gaúcha" });
+    await f.getByLabel("Caxias do Sul").check();
     for (const dia of ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"]) await f.getByLabel(dia).check();
     await f.getByLabel("Manhã (8h às 12h)").check();
     await f.getByLabel("Tarde (13h às 18h)").check();
@@ -443,6 +533,7 @@ test("profissional se cadastra, é aprovado e recebe pedido", async () => {
     await f.getByLabel("Valor base (R$)").fill("150");
     await f.getByLabel(/Aceito a comissão de 15%/).check();
     await rodapeFlow(pagina, "Enviar cadastro");
+    await fecharCodigo(pagina);
     await verTexto(pagina, /Cadastro recebido, Carlos\./);
     await controleDemo(pagina, "Aprovar cadastro (simulado)");
     await verTexto(pagina, /Equipe ZeTech\s*Oi, Carlos! Conferimos seus dados e seu cadastro foi aprovado/);
@@ -451,7 +542,8 @@ test("profissional se cadastra, é aprovado e recebe pedido", async () => {
     await tocar(pagina, "Pedir ao Carlos");
     await controleDemo(pagina, /^Carlos Mendes/);
     await verTexto(pagina, "Novo pedido de Mariana 🔧");
-    assert.doesNotMatch(await pagina.evaluate(() => localStorage.getItem("seuze.v4")), /carlos\.ficticio/, "e-mail digitado nunca é guardado");
+    // V5 (D5): o e-mail fictício é o login e fica guardado; a senha nunca.
+    assert.doesNotMatch(await guardado(pagina), new RegExp(SENHA_TESTE), "a senha nunca é guardada");
   }, { busca: QUARTA });
 });
 
@@ -461,7 +553,7 @@ test("aceite do profissional com sessão expirada abre o acesso e aplica ao conc
     await tocar(pagina, "Aceitar");
     await verTexto(pagina, "Pra aceitar o pedido, confirme que é você. Leva poucos segundos.");
     assert.equal(await estadoDoPedido(pagina), "pending");
-    await entrarComPin(pagina, "1357");
+    await restaurarAcesso(pagina);
     assert.equal(await estadoDoPedido(pagina), "accepted");
   });
 });
@@ -496,7 +588,7 @@ test("foto antes da busca pede descrição; depois do envio vai para o profissio
     await verTexto(pagina, "Recebi a foto e mostrei para a Lia.");
     const sessao = await pagina.evaluate(() => window.SeuZe.app.sessao());
     assert.equal(sessao.pedidos.find((pedido) => pedido.estado === "pending").fotos, 1);
-    assert.doesNotMatch(await pagina.evaluate(() => localStorage.getItem("seuze.v4")), /blob:|\.webp|data:image/, "imagem nunca é guardada");
+    assert.doesNotMatch(await guardado(pagina), /blob:|\.webp|data:image/, "imagem nunca é guardada");
   }, { busca: QUARTA });
 });
 
@@ -558,7 +650,7 @@ for (const esquema of ["light", "dark"]) {
   });
 }
 
-test("sem localStorage, funciona em memória e avisa uma vez", async () => {
+test("sem IndexedDB, funciona em memória e avisa uma vez", async () => {
   await abrir(async (pagina) => {
     await pagina.waitForTimeout(50);
     assert.match(await pagina.locator("#aviso").innerText(), /Nesta demonstração, seus dados não serão lembrados neste navegador\./);
@@ -567,7 +659,8 @@ test("sem localStorage, funciona em memória e avisa uma vez", async () => {
   }, { busca: QUARTA, semArmazenamento: true });
 });
 
-test("outra aba: aviso e a página para de gravar", async () => {
+// V5: outra aba não sobrescreve em silêncio; a página carrega o que a outra gravou e avisa.
+test("outra aba: aviso e a página carrega o que a outra gravou", async () => {
   await abrir(async (pagina, contexto) => {
     await digitar(pagina, "Oi");
     const outra = await contexto.newPage();
@@ -576,7 +669,7 @@ test("outra aba: aviso e a página para de gravar", async () => {
     await outra.locator("#campo").fill("Oi");
     await outra.locator("#campo").press("Enter");
     await pagina.waitForTimeout(100);
-    assert.match(await pagina.locator("#aviso").innerText(), /Esta demonstração foi aberta em outra aba\. Recarregue para continuar\./);
+    assert.match(await pagina.locator("#aviso").innerText(), /Atualizei com o que foi feito em outra aba\./);
     await outra.close();
   }, { http: true });
 });
@@ -586,15 +679,18 @@ test("localização concedida: só a precisão aparece e nada de coordenadas", a
     await digitar(pagina, "minha torneira está pingando");
     assert.deepEqual(await pagina.evaluate(() => window.__permissoes), [], "nenhum pedido antes do toque");
     await botao(pagina, "Enviar localização").last().click();
-    await pagina.locator("#folha").getByRole("button", { name: /Enviar sua localização atual/ }).click();
+    await pagina.locator("#folha").getByRole("button", { name: /Usar a localização do aparelho/ }).click();
     await pagina.waitForFunction(() => document.querySelectorAll(".balao-localizacao").length > 0);
     await esperarRespostas(pagina);
     await verTexto(pagina, /Precisão de cerca de 25 m/);
     const html = await pagina.content();
     assert.doesNotMatch(html, /-23[.,]5|-46[.,]6/, "coordenadas não aparecem no DOM");
-    assert.doesNotMatch(await pagina.evaluate(() => localStorage.getItem("seuze.v4") || ""), /-23[.,]5|-46[.,]6|latitude|longitude/);
+    assert.doesNotMatch(await guardado(pagina), /-23[.,]5|-46[.,]6|latitude|longitude/);
     assert.deepEqual(await pagina.evaluate(() => window.__permissoes), ["geolocalizacao"]);
-    await escolherNaLista(pagina, "Ver regiões", /Zona Norte/);
+    // V5 (D6): a posição de teste fica fora dos recortes; o Seu Zé oferece escolher a cidade.
+    await verTexto(pagina, /fora das cidades que atendo por enquanto/);
+    await tocar(pagina, "Serra Gaúcha (RS)");
+    await escolherNaLista(pagina, "Ver cidades", /Caxias do Sul/);
     await controleDemo(pagina, "Reiniciar interface");
     assert.equal(await pagina.evaluate(() => window.SeuZe.app.temPosicao()), false, "coordenadas apagadas");
   }, { http: true, permissoes: ["geolocation"], geolocalizacao: { latitude: -23.55, longitude: -46.63, accuracy: 25 } });
@@ -606,13 +702,12 @@ test("perfil comercial e lista de conversas com a prévia do pedido", async () =
     await botao(pagina, "Dados de Seu Zé").click();
     const perfil = pagina.locator("#perfil");
     await verTextoEm(perfil, "Quando precisar, a equipe da ZeTech entra na conversa; nesta demonstração, as mensagens da equipe também são simuladas.");
-    await verTextoEm(perfil, "Nome, e-mail e ponto de referência digitados somem ao recarregar.");
+    await verTextoEm(perfil, "Mensagens, fotos, áudios e ponto de referência não são guardados.");
     const avatar = perfil.locator(".avatar-perfil");
     assert.match(await avatar.getAttribute("src"), /seu-ze-512\.webp$/);
     assert.doesNotMatch(await perfil.innerText(), /@|https?:/);
     await perfil.getByRole("button", { name: "Voltar à conversa" }).click();
-    await pagina.reload();
-    await pagina.waitForFunction(() => window.SeuZe && window.SeuZe.app);
+    await recarregar(pagina);
     await esperarRespostas(pagina);
     await pagina.evaluate(() => window.SeuZe.app.sessao());
     await controleDemo(pagina, "Reiniciar interface");
@@ -871,9 +966,7 @@ test("Firefox e WebKit: abertura e caminho rápido, quando disponíveis", async 
       await digitar(pagina, REFERENCIA);
       await verTexto(pagina, "Achei 3 encanadores");
       await tocar(pagina, "Pedir à Lia");
-      await abrirFlow(pagina, "Fazer cadastro");
-      await flow(pagina).getByLabel("Li e aceito os termos e a privacidade da demonstração").check();
-      await rodapeFlow(pagina, "Criar conta e enviar pedido");
+      await cadastrarCliente(pagina);
       await verTexto(pagina, "Cadastro enviado ✓");
     }, { navegador, http: true, busca: QUARTA });
   }
@@ -882,33 +975,18 @@ test("Firefox e WebKit: abertura e caminho rápido, quando disponíveis", async 
 // ---------- v4 (seção 14.4) ----------
 
 // Fluxo da seção 5.3 com o atalho ⇄: devolve o número de toques (sem contar digitar a mensagem inicial).
-async function jornadaCompleta(pagina, { texto, entrada, pinCliente: pinInformado }) {
+async function jornadaCompleta(pagina, { texto, entrada }) {
   let toques = 0;
-  // O PIN do cliente novo é atribuído no cadastro; a pessoa o vê no Flow e no painel.
-  const pinDoCliente = async () => pinInformado || pagina.evaluate(() => {
-    const sessao = window.SeuZe.app.sessao();
-    return sessao.contas[window.SeuZe.contasDemo.contaIdDe(sessao.aparelho.perfilCliente)].pinDemonstracao;
-  });
   const toque = async (nome, local = pagina) => {
     await local.getByRole("button", typeof nome === "string" ? { name: nome, exact: true } : { name: nome }).last().click();
     toques += 1;
     await esperarRespostas(pagina);
   };
-  const pinDoPro = async () => pagina.evaluate(() => {
-    const sessao = window.SeuZe.app.sessao();
-    return window.SeuZe.contasDemo.PINS[window.SeuZe.contasDemo.profissionalIdDe(sessao.aparelho.perfilProfissional)];
-  });
-  // Com a sessão de 24 h (N2), a ação depois do serviço pode pedir o PIN: digitado como faria a pessoa.
-  const entrarSePedir = async (pin) => {
-    const entrar = botao(pagina, "Entrar");
-    if (!(await entrar.count())) return;
-    if (await entrar.last().isDisabled()) return;
-    await abrirFlow(pagina, "Entrar");
-    toques += 1;
-    await flow(pagina).getByLabel("PIN", { exact: true }).fill(pin);
-    toques += 1;
-    await rodapeFlow(pagina, "Entrar");
-    toques += 1;
+  // V5 (D7): a sessão segue o relógio real; avançar o atendimento não pede login de novo.
+  let pedidosDeAcesso = 0;
+  const semPedidoDeAcesso = async () => {
+    // Só conta pedidos de acesso novos (o de antes de restaurar o acesso continua na conversa).
+    assert.ok((await botao(pagina, "Entrar").count()) <= pedidosDeAcesso, "avançar o relógio do atendimento não pede login");
   };
   await digitar(pagina, texto);
   const pedir = pagina.getByRole("button", { name: /^Pedir (à|ao) / }).last();
@@ -919,12 +997,20 @@ async function jornadaCompleta(pagina, { texto, entrada, pinCliente: pinInformad
   if (entrada === "cadastro") {
     await abrirFlow(pagina, "Fazer cadastro");
     toques += 1;
-    await flow(pagina).getByLabel("Li e aceito os termos e a privacidade da demonstração").check();
+    // V5: e-mail, senha e confirmação (3 ações digitadas), aceite e envio; depois fecha o código de recuperação.
+    await preencherAcessoNovo(pagina);
+    toques += 3;
+    await flow(pagina).getByLabel("Li e aceito os termos e a privacidade do teste").check();
     toques += 1;
     await rodapeFlow(pagina, "Criar conta e enviar pedido");
     toques += 1;
-  } else if (entrada === "pin") {
-    await entrarSePedir(await pinDoCliente());
+    await fecharCodigo(pagina);
+    toques += 1;
+  } else if (entrada === "restaurar") {
+    // Conta de fábrica com sessão encerrada: o coordenador restaura o acesso (D5).
+    await restaurarAcesso(pagina);
+    toques += 3;
+    pedidosDeAcesso = await botao(pagina, "Entrar").count();
   }
   assert.equal(await pagina.evaluate(() => window.SeuZe.app.estadoDemo().atendimento.estado), "pending", "pedido enviado");
   await toque(new RegExp(`^Abrir conversa d[ao] ${profissional}`), pagina.locator("#barra-demo"));
@@ -943,23 +1029,23 @@ async function jornadaCompleta(pagina, { texto, entrada, pinCliente: pinInformad
   await fecharPainel(pagina);
   await toque(new RegExp(`^Abrir conversa d[ao] ${profissional}`), pagina.locator("#barra-demo"));
   await toque("Concluí");
-  await entrarSePedir(await pinDoPro());
+  await semPedidoDeAcesso();
   await toque(/^Manter R\$/);
   await verTexto(pagina, /Registrado\. Valor final/);
   await toque(/^Voltar para/, pagina.locator("#barra-demo"));
   await toque("Deu certo");
   await escolherNaLista(pagina, "Avaliar", /^5 /);
   toques += 3;
-  await entrarSePedir(await pinDoCliente());
+  await semPedidoDeAcesso();
   const final = await pagina.evaluate(() => window.SeuZe.app.sessao().pedidos.filter((pedido) => pedido.estado === "completed").pop());
   assert.equal(final.avaliacao, 5, "avaliação registrada");
   return toques;
 }
 
 const JORNADAS = [
-  { nome: "Bruno novo com encanador", cenario: null, texto: REFERENCIA, entrada: "cadastro", pinCliente: null, area: "hidraulica" },
-  { nome: "Mariana com sessão e eletricista", cenario: "Demonstração principal", texto: "A tomada da sala parou de funcionar, só nesse ponto, amanhã à tarde, no Centro", entrada: null, pinCliente: "2580", area: "eletricidade" },
-  { nome: "Mariana com sessão encerrada e pequenos reparos", cenario: "Sessão encerrada e volta ao ponto", texto: "Quero instalar uma prateleira na sala, sexta à tarde, no Centro", entrada: "pin", pinCliente: "2580", area: "reparos" },
+  { nome: "Bruno novo com encanador", cenario: null, texto: REFERENCIA, entrada: "cadastro", area: "hidraulica" },
+  { nome: "Mariana com sessão e eletricista", cenario: "Demonstração principal", texto: "A tomada da sala parou de funcionar, só nesse ponto, amanhã à tarde, no Centro", entrada: null, area: "eletricidade" },
+  { nome: "Mariana com sessão encerrada e pequenos reparos", cenario: "Sessão encerrada e volta ao ponto", texto: "Quero instalar uma prateleira na sala, sexta à tarde, no Centro de Caxias do Sul", entrada: "restaurar", area: "reparos" },
 ];
 
 for (const jornada of JORNADAS) {
@@ -1058,7 +1144,7 @@ test("cadastro com digitação real: apagar, erro ao sair, corrigir, Enter avan�
     const f = flow(pagina);
     const nome = f.getByLabel("Nome", { exact: true });
     assert.equal(await nome.getAttribute("autocapitalize"), "words");
-    assert.equal(await f.getByLabel("E-mail (opcional)").getAttribute("type"), "email");
+    assert.equal(await f.getByLabel("E-mail", { exact: true }).getAttribute("type"), "email");
     await nome.click();
     await nome.press("Control+A");
     await nome.press("Backspace");
@@ -1073,28 +1159,30 @@ test("cadastro com digitação real: apagar, erro ao sair, corrigir, Enter avan�
     await nome.press("Enter");
     assert.equal(await pagina.evaluate(() => document.activeElement.id), "flow-campo-email", "Enter vai para o próximo campo");
     await pagina.keyboard.type("bruna@exemplo");
-    await f.getByLabel("Li e aceito os termos e a privacidade da demonstração").check();
+    await f.getByLabel("Senha", { exact: true }).fill(SENHA_TESTE);
+    await f.getByLabel("Confirme a senha", { exact: true }).fill(SENHA_TESTE);
+    await f.getByLabel("Li e aceito os termos e a privacidade do teste").check();
     await f.getByRole("button", { name: "Criar conta e enviar pedido", exact: true }).click();
     assert.equal(await pagina.evaluate(() => document.activeElement.id), "flow-campo-email", "foco no primeiro campo inválido");
     assert.equal(await f.locator("#flow-campo-email-erro").innerText(), "E-mail inválido");
-    await f.getByLabel("E-mail (opcional)").fill("bruna.ficticia@exemplo.com");
+    await f.getByLabel("E-mail", { exact: true }).fill("bruna.ficticia@exemplo.com");
     await f.getByLabel("Ponto de referência").fill("portão verde, casa 2");
     const rodape = await f.locator(".flow-botao-principal").boundingBox();
     assert.ok(rodape.y + rodape.height <= 812, "Footer visível");
     await rodapeFlow(pagina, "Criar conta e enviar pedido");
-    await verTexto(pagina, "Bruna Teixeira · Centro");
+    await fecharCodigo(pagina);
+    await verTexto(pagina, "Bruna Teixeira · Caxias do Sul");
     await verTexto(pagina, /Pronto, Bruna\./);
-    const guardado = await pagina.evaluate(() => localStorage.getItem("seuze.v4"));
-    for (const proibido of ["Bruna", "bruna.ficticia", "portão verde"]) assert.ok(!guardado.includes(proibido), `não guarda ${proibido}`);
-    await pagina.reload();
-    await pagina.waitForFunction(() => window.SeuZe && window.SeuZe.app);
+    // V5 (D5): nome e e-mail fictícios ficam guardados com ciência; senha e ponto de referência, nunca.
+    const gravado = await guardado(pagina);
+    for (const proibido of [SENHA_TESTE, "portão verde"]) assert.ok(!gravado.includes(proibido), `não guarda ${proibido}`);
+    await recarregar(pagina);
     await esperarRespostas(pagina);
     await digitar(pagina, "meus dados");
     await abrirFlow(pagina, "Abrir minha conta");
     await flow(pagina).getByRole("button", { name: /Meus dados/ }).click();
-    assert.equal(await flow(pagina).getByLabel("Nome", { exact: true }).inputValue(), "Bruno Lima", "depois de recarregar, volta o nome do perfil");
-    assert.equal(await flow(pagina).getByLabel("E-mail (opcional)").inputValue(), "");
-    await verTextoEm(flow(pagina), /E-mail: não guardado nesta demonstração/);
+    assert.equal(await flow(pagina).getByLabel("Nome", { exact: true }).inputValue(), "Bruna Teixeira", "depois de recarregar, o nome digitado continua");
+    await verTextoEm(flow(pagina), /E-mail de acesso: bruna\.ficticia@exemplo\.com/);
   }, { busca: QUARTA });
 });
 
@@ -1133,8 +1221,7 @@ for (const sistema of ["light", "dark"]) {
       }
       await abrirPainel(pagina);
       await painel(pagina).getByRole("button", { name: "Escuro", exact: true }).click();
-      await pagina.reload();
-      await pagina.waitForFunction(() => window.SeuZe && window.SeuZe.app);
+      await recarregar(pagina);
       assert.equal(await pagina.evaluate(() => document.documentElement.getAttribute("data-tema")), "escuro", "a escolha de tema volta depois de recarregar");
     }, { esquema: sistema, busca: QUARTA });
   });
