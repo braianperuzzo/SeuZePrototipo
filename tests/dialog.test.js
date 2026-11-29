@@ -19,6 +19,13 @@ const nlu = require("../public/js/nlu.js");
 const QUARTA = "2026-12-02T10:00";
 const REFERENCIA = cenarios.REFERENCIA;
 const HORA = 3600 * 1000;
+/*
+ * V5 (D5): credenciais de teste com verificador conhecido. A derivação PBKDF2
+ * real é testada em negocio.test.js e no navegador; aqui o diálogo só compara
+ * verificadores, sem ver senha. Iterações 1 só nestes testes.
+ */
+const CRED_TESTE = Object.freeze({ versao: 1, iteracoes: 1, sal: "c2FsLWRlLXRlc3Rl", verificador: "dmVyaWZpY2Fkb3ItdGVzdGU=" });
+const REC_TESTE = Object.freeze({ versao: 1, iteracoes: 1, sal: "c2FsLXJlY3VwZXJh", verificador: "cmVjdXBlcmFjYW8tdGVzdGU=" });
 
 class Conversa {
   constructor(inicio = QUARTA, perfil = "bruno") {
@@ -69,7 +76,27 @@ class Conversa {
 
   cadastrar(extra = {}) {
     const flow = this.ultimoFlow();
-    return this.flow({ nome: flow.flow.dadosIniciais.nome, regiao: flow.flow.dadosIniciais.regiao || "centro", termos: true, lembrar: false, pin: flow.flow.dadosIniciais.pin, ...extra });
+    const perfil = this.sessao.aparelho.perspectiva === "profissional" ? this.sessao.aparelho.perfilProfissional : this.sessao.aparelho.perfilCliente;
+    return this.flow({
+      nome: flow.flow.dadosIniciais.nome, email: `${perfil}.teste@exemplo.test`, credencial: CRED_TESTE, recuperacao: REC_TESTE,
+      regiao: flow.flow.dadosIniciais.regiao || "4305108", termos: true, lembrar: false, ...extra,
+    });
+  }
+
+  contaAtiva() {
+    const aparelho = this.sessao.aparelho;
+    return this.sessao.contas[contasDemo.contaIdDe(aparelho.perspectiva === "profissional" ? aparelho.perfilProfissional : aparelho.perfilCliente)];
+  }
+
+  // Preparação local (D5): a conta de fábrica ganha senha de teste e a sessão vence.
+  expirar() {
+    const conta = this.contaAtiva();
+    this.sessao.contas = { ...this.sessao.contas, [conta.id]: { ...conta, credencial: CRED_TESTE } };
+    return this.demo("expirar_sessao");
+  }
+
+  entrar(extra = {}, mensagem = this.ultimoFlow()) {
+    return this.flow({ acao: "entrar", email: this.contaAtiva().email, verificador: CRED_TESTE.verificador, ...extra }, mensagem);
   }
 
   demo(acao) {
@@ -92,7 +119,7 @@ class Conversa {
 
   // Recarrega: só o que foi gravado volta; mensagens somem.
   recarregar() {
-    const guardado = armazenamento.limpar({ ...store.projecao(this.sessao, null), versao: 1, revisao: 1 });
+    const guardado = armazenamento.limpar({ ...store.projecao(this.sessao, null), versao: armazenamento.VERSAO, revisao: 1 });
     this.sessao = store.sessaoDeDados(guardado);
     this.executar({ tipo: "sistema", acao: "iniciar" });
     return this;
@@ -113,7 +140,8 @@ test("cliente novo: mensagem de referência até a confirmação em 6 ações e 
   const opcoes = c.ultimas.find((item) => item.opcoes);
   // v4 (7.2 e 10.6): sem "(simulado)" no texto; o rodapé cobre; mensagem mais curta, no formato da especificação.
   assert.equal(opcoes.texto, [
-    "Achei 3 encanadores para a torneira, no Centro, amanhã à tarde. Todos com identidade verificada:",
+    // V5 (D6): a cidade real aparece junto do bairro dito.
+    "Achei 3 encanadores para a torneira, no Centro de Caxias do Sul, amanhã à tarde. Todos com identidade verificada:",
     "",
     "*Joana Prado* ⭐ 4,7 (64) · 11 anos",
     "14:00 · R$ 175",
@@ -160,17 +188,18 @@ test("recorrente com sessão válida: 3 ações e até 4 mensagens, saudação n
 
 test("recorrente com sessão expirada: o acesso aparece antes do envio e a conversa volta ao ponto", () => {
   const c = new Conversa(QUARTA, "mariana");
-  c.demo("expirar_sessao");
+  c.expirar();
   c.texto(REFERENCIA);
   c.tocar("Pedir à Lia");
   assert.equal(c.pedido().estado, "selected", "nada é enviado sem acesso");
   assert.equal(c.ultimoFlow().texto, "Pra eu mandar o pedido para a Lia, confirme que é você. Leva poucos segundos.");
-  c.flow({ pin: "0000" });
-  assert.deepEqual(c.fluxo, { ok: false, erro: "PIN incorreto. Restam 2.", campo: "pin" });
-  c.flow({ pin: "2580" });
+  c.entrar({ verificador: "b3V0cmEtc2VuaGE=" });
+  // V5: erro genérico, sem dizer quantas tentativas restam nem se o e-mail existe.
+  assert.deepEqual(c.fluxo, { ok: false, erro: "E-mail ou senha incorretos", campo: "senha" });
+  c.entrar();
   assert.equal(c.fluxo.ok, true);
   assert.equal(c.pedido().estado, "pending", "comando pendente executado ao concluir");
-  assert.ok(c.ultimas.some((item) => item.tipo === "resposta_flow" && item.texto === "Acesso confirmado ✓" && !/2580/.test(JSON.stringify(item))));
+  assert.ok(c.ultimas.some((item) => item.tipo === "resposta_flow" && item.texto === "Acesso confirmado ✓" && !/dmVyaWZpY2Fkb3I/.test(JSON.stringify(item))));
   c.demo("simular_resposta");
   c.tocar("Confirmar");
   assert.ok(c.ze().length <= 5);
@@ -180,7 +209,7 @@ test("recorrente com sessão expirada: o acesso aparece antes do envio e a conve
 
 test("7.7: pia entupida, chuveiro que desarma, Joana de novo, quinta não dá, faísca, olha isso, antes das 9", () => {
   let c = new Conversa();
-  c.texto("minha pia tá entupida desde ontem, zona norte, sexta qualquer hora");
+  c.texto("minha pia tá entupida desde ontem, em curitiba, sexta qualquer hora");
   assert.match(c.ultimas.find((item) => item.opcoes).texto, /sexta/);
   c = new Conversa();
   c.texto("o chuveiro desarma o disjuntor toda vez");
@@ -193,7 +222,7 @@ test("7.7: pia entupida, chuveiro que desarma, Joana de novo, quinta não dá, f
   assert.ok(proposta, "termina numa proposta com botão");
   assert.equal(proposta.acoes[0].titulo, "Pedir à Joana");
   c = new Conversa();
-  c.texto("torneira pingando no centro quinta à tarde");
+  c.texto("torneira pingando no centro de caxias do sul quinta à tarde");
   c.texto("quinta não dá, pode ser sexta?");
   assert.match(c.ultimas.find((item) => item.opcoes).texto, /sexta/);
   c = new Conversa();
@@ -204,7 +233,7 @@ test("7.7: pia entupida, chuveiro que desarma, Joana de novo, quinta não dá, f
   c.texto("olha isso aqui");
   assert.match(c.textos()[0], /Se puder, manda uma foto\. Se preferir, me conta o que está acontecendo\./);
   c = new Conversa();
-  c.texto("torneira pingando no centro amanhã");
+  c.texto("torneira pingando no centro de caxias do sul amanhã");
   c.texto("tem como ser antes das 9?");
   const texto = c.textos().join(" ");
   assert.match(texto, /08:|8h/);
@@ -214,18 +243,18 @@ test("7.7: pia entupida, chuveiro que desarma, Joana de novo, quinta não dá, f
 
 test("comando pendente: descartado depois do prazo e substituído pela última ação", () => {
   const c = new Conversa(QUARTA, "mariana");
-  c.demo("expirar_sessao");
+  c.expirar();
   c.texto(REFERENCIA);
   c.tocar("Pedir à Joana");
   c.texto("quero a Lia");
-  c.flow({ pin: "2580" });
+  c.entrar();
   assert.equal(c.pedido().profissionalId, "h4", "vale só a última ação");
   const d = new Conversa(QUARTA, "mariana");
-  d.demo("expirar_sessao");
+  d.expirar();
   d.texto(REFERENCIA);
   d.tocar("Pedir à Lia");
   d.agora += 31 * 60 * 1000;
-  d.flow({ pin: "2580" });
+  d.entrar();
   assert.equal(d.pedido().estado, "selected", "comando vencido não é executado");
   assert.match(d.textos().join(" "), /acesso confirmado/i);
 });
@@ -242,13 +271,13 @@ test("revalidação: horário ocupado durante o Flow oferece o próximo horário
   assert.equal(c.ultimas.find((item) => item.tipo === "botoes").acoes[1].titulo, "Ver outras opções");
   assert.notEqual(c.pedido().estado, "pending");
   const d = new Conversa(QUARTA, "mariana");
-  d.demo("expirar_sessao");
+  d.expirar();
   d.texto(REFERENCIA);
   d.tocar("Pedir à Lia");
   const velho = d.ultimoFlow();
   d.texto("quero a Lia");
   assert.notEqual(d.ultimoFlow().flow.token, velho.flow.token);
-  d.flow({ pin: "2580" }, velho);
+  d.entrar({}, velho);
   assert.equal(d.textos()[0], dialog.FLOW_ANTIGO);
   assert.equal(d.pedido().estado, "selected");
   assert.ok(antigo);
@@ -258,11 +287,11 @@ test("profissional com sessão expirada aceita depois do acesso", () => {
   const c = new Conversa(QUARTA, "mariana");
   aoAceite(c);
   c.perfil("lia");
-  c.demo("expirar_sessao");
+  c.expirar();
   c.tocar("Aceitar", "profissional");
   assert.equal(c.pedido.call({ sessao: c.sessao }) && c.sessao.pedidos.find((item) => item.profissionalId === "h4" && item.estado === "pending").estado, "pending");
   assert.equal(c.ultimoFlow().conversa, "profissional");
-  c.flow({ pin: "1357" });
+  c.entrar();
   assert.ok(c.sessao.pedidos.some((item) => item.profissionalId === "h4" && item.estado === "accepted"));
 });
 
@@ -270,20 +299,20 @@ test("profissional com sessão expirada aceita depois do acesso", () => {
 
 test("duas necessidades geram dois pedidos em sequência, com a mesma região e o mesmo quando", () => {
   const c = new Conversa(QUARTA, "mariana");
-  c.texto("preciso trocar uma tomada e consertar a descarga, zona sul, sábado de manhã");
+  c.texto("preciso trocar uma tomada e consertar a descarga, em caxias do sul, sábado de manhã");
   assert.match(c.textos().join(" "), /São dois serviços: a tomada é com eletricista e a descarga com encanador\. Começo por qual\?/);
   c.tocar("Tomada");
   c.tocar("Só nesse ponto");
   const opcoes = c.ultimas.find((item) => item.opcoes);
   c.tocar(opcoes.acoes[0].titulo);
-  assert.match(c.textos().join(" "), /também alguém para a descarga na Zona Sul, sábado/);
+  assert.match(c.textos().join(" "), /também alguém para a descarga em Caxias do Sul, sábado/);
   c.tocar("Procurar agora");
   const segunda = c.ultimas.find((item) => item.opcoes);
   assert.ok(segunda);
   c.tocar(segunda.acoes[0].titulo);
   const enviados = c.sessao.pedidos.filter((item) => item.estado === "pending");
   assert.deepEqual(enviados.map((item) => item.problemaId).sort(), ["descarga", "tomada"]);
-  assert.ok(enviados.every((item) => item.regiao === "sul" && item.vaga.dia === "2026-12-05"));
+  assert.ok(enviados.every((item) => item.regiao === "4305108" && item.vaga.dia === "2026-12-05"));
 });
 
 test("agenda: horário com reserva não sai; pedido pendente em horário removido volta ao cliente", () => {
@@ -311,7 +340,7 @@ test("agenda: horário com reserva não sai; pedido pendente em horário removid
 
 test("retomada depois de recarregar, para cada estado, com sessão ativa e expirada", () => {
   const casos = [
-    ["selected", (c) => { c.demo("expirar_sessao"); c.texto(REFERENCIA); c.tocar("Pedir à Lia"); c.flow({ pin: "2580" }, c.ultimoFlow()); }, /Você estava pedindo para a Lia, amanhã às 15:00\./],
+    ["selected", (c) => { c.expirar(); c.texto(REFERENCIA); c.tocar("Pedir à Lia"); c.entrar({}, c.ultimoFlow()); }, /Você estava pedindo para a Lia, amanhã às 15:00\./],
     ["pending", (c) => aoAceite(c), /está esperando a resposta dela/],
     ["countered", (c) => {
       aoAceite(c);
@@ -337,10 +366,10 @@ test("retomada depois de recarregar, para cada estado, com sessão ativa e expir
     const expirada = new Conversa(QUARTA, "mariana");
     preparar(expirada);
     expirada.recarregar();
-    expirada.demo("expirar_sessao");
+    expirada.expirar();
     expirada.executar({ tipo: "retomar", conversa: "cliente" });
     assert.match(expirada.ultimoFlow().texto, /Você tem 1 pedido em andamento\. Confirme que é você para ver\./, estado);
-    expirada.flow({ pin: "2580" });
+    expirada.entrar();
     assert.match(expirada.textos().join(" "), padrao, `${estado} depois do acesso`);
   }
   const pro = new Conversa(QUARTA, "mariana");
@@ -359,7 +388,7 @@ test("isolamento entre dois clientes e dois profissionais; mesmo registro nas du
   aoAceite(c, "Lia");
   const deMariana = c.pedido();
   c.perfil("bruno");
-  c.texto("Minha tomada da sala está sem energia, só nesse ponto, sexta de manhã, no Centro");
+  c.texto("Minha tomada da sala está sem energia, só nesse ponto, sexta de manhã, no Centro de Caxias do Sul");
   assert.doesNotMatch(c.textos().join(" "), /Lia|torneira/);
   c.texto("como está meu pedido?");
   assert.doesNotMatch(c.textos().join(" "), /Lia/);
@@ -381,12 +410,12 @@ test("isolamento entre dois clientes e dois profissionais; mesmo registro nas du
 
 test("recusa e outro horário (simulados) continuam distintos e visíveis", () => {
   const c = new Conversa(QUARTA, "mariana");
-  c.texto("Minha torneira está pingando, na Zona Sul, amanhã à tarde");
+  c.texto("Minha torneira está pingando, em Garibaldi, amanhã à tarde");
   c.tocar("Pedir ao Rui");
   c.demo("simular_resposta");
   assert.match(c.textos()[0], /O Rui não vai conseguir nesse horário\. Isso acontece; olha quem tem vaga:|não pode dessa vez|não consegue/);
   const b = new Conversa(QUARTA, "mariana");
-  b.texto("O cano embaixo da pia está vazando, só pingando, na Zona Sul, amanhã à tarde");
+  b.texto("O cano embaixo da pia está vazando, só pingando, em Blumenau, amanhã à tarde");
   b.tocar("Pedir ao Bento");
   b.demo("simular_resposta");
   b.tocar("Serve, confirmar");
@@ -413,12 +442,15 @@ test("cancelamento e remarcação com confirmação; botão antigo não muda o p
 
 test("conclusão entra no histórico das duas partes uma vez; avaliação opcional acrescenta ao mesmo registro", () => {
   const c = new Conversa("2026-12-02T09:00", "mariana");
-  c.texto("Minha torneira da cozinha está pingando, hoje à tarde, no Centro");
+  c.texto("Minha torneira da cozinha está pingando, hoje à tarde, no Centro de Caxias do Sul");
   c.tocar("Pedir à Lia");
   c.tocar("Aceitar", "profissional");
   c.tocar("Confirmar", "cliente");
   c.agora = clock.interpretarRelogio("2026-12-02T16:00");
   c.demo("simular_resposta");
+  // V5 (D2): o profissional informa o valor; o pedido só conclui quando o cliente aprova.
+  assert.equal(c.pedido().estado, "reserved");
+  c.tocar("Está certo", "cliente");
   const concluido = c.pedido();
   assert.equal(concluido.estado, "completed");
   const pedidos = require("../public/js/pedidos.js");
@@ -426,7 +458,13 @@ test("conclusão entra no histórico das duas partes uma vez; avaliação opcion
   const lia = c.sessao.contas[contasDemo.contaIdDe("lia")];
   assert.equal(pedidos.historico(c.sessao.pedidos, mariana).filter((item) => item.id === concluido.id).length, 1);
   assert.equal(pedidos.historico(c.sessao.pedidos, lia).filter((item) => item.id === concluido.id).length, 1);
-  c.tocar("Deu certo", "cliente");
+  // Pagamento de teste: a confirmação vem do evento do provedor, não do toque.
+  const cobranca = Object.values(c.sessao.financeiro.cobrancas).find((item) => item.objetoId === concluido.id);
+  c.executar({ tipo: "pagamento", acao: "pagar", cobrancaId: cobranca.id });
+  assert.equal(c.sessao.financeiro.cobrancas[cobranca.id].estado, "pendente", "pagar não confirma sozinho");
+  c.executar({ tipo: "provedor", evento: { id: "PV1", tipo: "pagamento_confirmado", cobrancaId: cobranca.id, valor: cobranca.valor } });
+  c.executar({ tipo: "provedor", evento: { id: "PV1", tipo: "pagamento_confirmado", cobrancaId: cobranca.id, valor: cobranca.valor } });
+  assert.equal(c.sessao.financeiro.lancamentos.filter((item) => item.tipo === "pagamento_recebido").length, 1, "evento repetido não duplica");
   c.tocar("5 Excelente", "cliente");
   assert.equal(c.pedido().avaliacao, 5);
   assert.equal(pedidos.historico(c.sessao.pedidos, mariana).filter((item) => item.id === concluido.id).length, 1);
@@ -481,11 +519,11 @@ test("perguntas do profissional respondidas pelo próprio pedido; endereço só 
   c.texto("é urgente?", "profissional");
   assert.match(c.textos("profissional")[0], /Urgência: não/);
   c.texto("qual o bairro?", "profissional");
-  assert.match(c.textos("profissional")[0], /Região: Centro/);
+  assert.match(c.textos("profissional")[0], /É no Centro de Caxias do Sul/);
   c.texto("qual o endereço?", "profissional");
   assert.match(c.textos("profissional")[0], /depois que o cliente confirmar/);
   const template = c.sessao.mensagens.find((item) => item.tipo === "template");
-  assert.match(template.texto, /^Torneira pingando, reparo\nRegião: Centro\nQuando: amanhã às 15:00\nUrgência: não\nFotos: nenhuma/);
+  assert.match(template.texto, /^Torneira pingando, reparo\nCidade: Caxias do Sul\/RS · bairro Centro\nQuando: amanhã às 15:00\nUrgência: não\nFotos: nenhuma/);
   assert.match(template.texto, /Pode ser bom confirmar: tipo de torneira \(parede ou bancada\)\./);
   assert.doesNotMatch(template.texto, /preciso de um encanador/i, "B6: nunca a mensagem bruta");
 });
@@ -494,17 +532,17 @@ test("profissional novo: cadastro em análise, aprovação simulada e pedido par
   const c = new Conversa(QUARTA, "carlos");
   c.texto("quero trabalhar com vocês", "profissional");
   assert.equal(c.ultimoFlow().texto, "Que bom! São 4 telas rápidas: seus dados, o que você faz, onde e quando, e valor.");
-  c.flow({ nome: "Carlos Mendes", areas: ["eletricidade"], especialidades: ["tomadas"], regioes: ["centro"], dias: ["1", "2", "3", "4", "5", "6"], periodos: ["manha", "tarde"], valorBase: 150, termos: true, pin: "4721" });
+  c.flow({ nome: "Carlos Mendes", areas: ["eletricidade"], especialidades: ["tomadas"], regioes: ["4305108"], dias: ["1", "2", "3", "4", "5", "6"], periodos: ["manha", "tarde"], valorBase: 150, termos: true, email: "carlos.teste@exemplo.test", credencial: CRED_TESTE, recuperacao: REC_TESTE });
   assert.match(c.textos("profissional")[0], /Cadastro recebido, Carlos\. Antes de liberar pedidos, a equipe da ZeTech confere seus documentos/);
   c.perfil("bruno");
-  c.texto("Minha tomada da sala está sem energia, só nesse ponto, sexta de manhã, no Centro");
+  c.texto("Minha tomada da sala está sem energia, só nesse ponto, sexta de manhã, no Centro de Caxias do Sul");
   assert.doesNotMatch(JSON.stringify(c.ultimas), /Carlos/, "em análise não aparece");
   c.perfil("carlos");
   c.demo("aprovar_cadastro");
   // v4 (N4 com o ajuste do responsável): a aprovação vem assinada pela equipe da ZeTech.
   assert.match(c.textos("profissional")[0], /^\*Equipe ZeTech\*\nOi, Carlos! Conferimos seus dados e seu cadastro foi aprovado/);
   c.perfil("mariana");
-  c.texto("Minha tomada da cozinha não funciona, só nesse ponto, sexta de manhã, no Centro");
+  c.texto("Minha tomada da cozinha não funciona, só nesse ponto, sexta de manhã, no Centro de Caxias do Sul");
   const opcoes = c.ultimas.find((item) => item.opcoes);
   assert.ok(opcoes.acoes.some((acao) => acao.titulo === "Pedir ao Carlos"), "aprovado aparece nas buscas");
   c.tocar("Pedir ao Carlos");
@@ -519,10 +557,10 @@ function todasAsMensagens() {
   const conversas = [];
   const roteiros = [
     (c) => { c.texto(REFERENCIA); c.tocar("Pedir à Lia"); c.cadastrar(); c.demo("simular_resposta"); c.tocar("Confirmar"); },
-    (c) => { c.perfil("mariana"); c.texto("Oi"); c.texto("preciso de um encanador"); c.texto("torneira"); c.texto("Zona Norte, sexta de manhã"); c.texto("me fala mais da Joana"); c.texto("o mais barato"); },
-    (c) => { c.texto("o chuveiro está com problema"); c.texto("sai fria"); c.texto("centro, sábado"); c.texto("vocês fazem pintura?"); c.texto("quanto custa?"); c.texto("como funciona?"); },
-    (c) => { c.texto("o cano estourou, está escorrendo sem parar, no centro"); c.tocar("Sem parar"); },
-    (c) => { c.texto("preciso trocar uma tomada e consertar a descarga, zona sul, sábado de manhã"); c.tocar("Descarga"); },
+    (c) => { c.perfil("mariana"); c.texto("Oi"); c.texto("preciso de um encanador"); c.texto("torneira"); c.texto("em Caxias do Sul, sexta de manhã"); c.texto("me fala mais da Joana"); c.texto("o mais barato"); },
+    (c) => { c.texto("o chuveiro está com problema"); c.texto("sai fria"); c.texto("centro de caxias do sul, sábado"); c.texto("vocês fazem pintura?"); c.texto("quanto custa?"); c.texto("como funciona?"); },
+    (c) => { c.texto("o cano estourou, está escorrendo sem parar, no centro de caxias do sul"); c.tocar("Sem parar"); },
+    (c) => { c.texto("preciso trocar uma tomada e consertar a descarga, em caxias do sul, sábado de manhã"); c.tocar("Descarga"); },
     (c) => { c.perfil("mariana"); c.texto("qual foi o último serviço que pedi?"); c.texto("minha conta"); },
     (c) => { c.perfil("carlos"); c.texto("oi", "profissional"); c.texto("qual a comissão?", "profissional"); },
   ];
@@ -550,7 +588,10 @@ test("toda mensagem interativa e todo botão de Flow respeitam o nível A", () =
 });
 
 test("qualidade das mensagens: tamanho, expressões proibidas, travessão e eco do cliente", () => {
-  const normal = (texto) => nlu.normalizar(texto).split(" ").filter(Boolean);
+  // V5 (D6): nome de cidade repetido é confirmação do lugar, não eco; fica fora da comparação.
+  const catalogo = require("../public/js/data/catalogo.js");
+  const cidades = new Set(catalogo.ordemRegioes.flatMap((id) => catalogo.regioes[id].sinonimos.join(" ").split(" ")));
+  const normal = (texto) => nlu.normalizar(texto).split(" ").filter((palavra) => palavra && !cidades.has(palavra));
   for (const c of todasAsMensagens()) {
     for (const mensagem of c.todas.filter((item) => item.autor === "ze")) {
       const texto = mensagem.texto || "";
@@ -576,7 +617,7 @@ test("qualidade das mensagens: tamanho, expressões proibidas, travessão e eco 
 
 test("tabela de reescrita da seção 5.1 vira regressão", () => {
   let c = new Conversa();
-  c.texto("Preciso trocar um chuveiro que queimou. Moro na Zona Sul, pode ser sábado de manhã?");
+  c.texto("Preciso trocar um chuveiro que queimou. Moro em Bento Gonçalves, pode ser sábado de manhã?");
   assert.ok(c.ultimas.some((item) => item.opcoes), "chuveiro queimado segue direto às opções");
   assert.ok(!c.textos().some((texto) => /me conta um pouco mais/i.test(texto)));
   c = new Conversa();
@@ -584,14 +625,14 @@ test("tabela de reescrita da seção 5.1 vira regressão", () => {
   assert.match(c.textos().join(" "), /É uma tomada, um interruptor ou falta luz em algum lugar\?/);
   assert.doesNotMatch(c.textos().join(" "), /Pode descrever melhor/);
   c = new Conversa();
-  c.texto("Preciso de um encanador para consertar uma torneira que está pingando no Centro amanhã à tarde.");
-  assert.match(c.textos().join(" "), /Achei 3 encanadores para a torneira, no Centro, amanhã à tarde/);
+  c.texto("Preciso de um encanador para consertar uma torneira que está pingando no Centro de Caxias do Sul amanhã à tarde.");
+  assert.match(c.textos().join(" "), /Achei 3 encanadores para a torneira, no Centro de Caxias do Sul, amanhã à tarde/);
   c.tocar("Pedir à Lia");
   c.cadastrar();
   assert.doesNotMatch(c.textos().join(" "), /Sua solicitação foi enviada/);
   assert.match(c.textos().join(" "), /Pedi para a Lia|pedi para a Lia/);
   const r = new Conversa(QUARTA, "mariana");
-  r.texto("Minha torneira está pingando, na Zona Sul, amanhã à tarde");
+  r.texto("Minha torneira está pingando, em Garibaldi, amanhã à tarde");
   r.tocar("Pedir ao Rui");
   r.demo("simular_resposta");
   assert.doesNotMatch(r.textos().join(" "), /recusou a solicitação/);
@@ -603,14 +644,16 @@ test("cenários montam o estado previsto", () => {
   assert.equal(estado("recusa").sessao.pedidos.find((item) => item.profissionalId === "h3").estado, "pending");
   assert.equal(estado("outro_horario").sessao.pedidos.find((item) => item.profissionalId === "h5").estado, "pending");
   assert.equal(estado("cancelamento").sessao.pedidos.find((item) => item.profissionalId === "h4" && item.estado === "reserved").vaga.dia, "2026-12-03");
-  assert.equal(estado("sessao_expirada").sessao.contas["conta-0002"].sessao.criadaEm, clock.interpretarRelogio(QUARTA) - 25 * HORA);
+  // V5 (D7): sessão vencida no relógio real (prazo no passado), não mais "criada há 25 h" no relógio da demonstração.
+  assert.equal(require("../public/js/contas.js").estadoSessao(estado("sessao_expirada").sessao.contas["conta-0002"], clock.interpretarRelogio(QUARTA), config), "expirada");
   assert.equal(estado("lia_expirada").perspectiva, "profissional");
   assert.equal(estado("profissional_novo").sessao.aparelho.perfilProfissional, "carlos");
   // v4 (seção 12): o pós-serviço principal já vem concluído, com avaliação e "Tive um problema"; o estado da v3 virou "conclusao".
   assert.equal(estado("conclusao").sessao.pedidos.find((item) => item.estado === "reserved").vaga.hora, "13:30");
   const posServico = estado("pos_servico").sessao;
-  assert.equal(posServico.pedidos.find((item) => item.profissionalId === "h4" && item.vaga && item.vaga.hora === "13:30").estado, "completed");
-  assert.ok(posServico.mensagens.some((mensagem) => mensagem.acoes.some((acao) => acao.titulo === "Tive um problema")));
+  // V5 (D2): no pós-serviço, a Lia já informou o valor; falta a Mariana conferir (ou contestar).
+  assert.equal(posServico.pedidos.find((item) => item.profissionalId === "h4" && item.vaga && item.vaga.hora === "13:30").estado, "reserved");
+  assert.ok(posServico.mensagens.some((mensagem) => mensagem.acoes.some((acao) => acao.titulo === "Tem algo errado")));
   assert.match(estado("retomada").sessao.mensagens.at(-1).texto, /recarregue a página/);
   for (const cenario of cenarios.lista) assert.ok(estado(cenario.id), cenario.id);
 });

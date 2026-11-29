@@ -1,0 +1,182 @@
+"use strict";
+
+/*
+ * Percursos da V5 na conversa, sem navegador: fechamento bilateral,
+ * pagamento de teste, eventos do provedor, comissão (D1), repasse,
+ * contestação e exceções de cobrança (D2 e D3). As regras de dinheiro são
+ * as de negocio/financeiro.js; aqui se confere que a conversa as usa.
+ */
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const config = require("../public/js/config.js");
+const clock = require("../public/js/clock.js");
+const dialog = require("../public/js/dialog.js");
+const cenarios = require("../public/js/cenarios.js");
+
+class Conversa {
+  constructor(perfil = "mariana") {
+    this.agora = clock.interpretarRelogio("2026-12-02T10:00");
+    this.sessao = dialog.criarSessao();
+    this.provedor = [];
+    this.executar({ tipo: "sistema", acao: "iniciar" });
+    this.executar({ tipo: "sistema", acao: "perfil", perfil });
+  }
+
+  executar(entrada) {
+    const resultado = dialog.responder(this.sessao, entrada, { agora: this.agora, config, aleatorio: () => 0.4721 });
+    this.sessao = resultado.sessao;
+    this.ultimas = resultado.saidas;
+    this.provedor.push(...(resultado.provedor || []));
+    this.agora += clock.MINUTO;
+    return resultado;
+  }
+
+  tocar(titulo, conversa) {
+    const mensagem = [...this.sessao.mensagens].reverse().find((item) => item.conversa === conversa && !item.usada && item.acoes.some((acao) => acao.titulo === titulo));
+    assert.ok(mensagem, `nenhuma mensagem com "${titulo}" em ${conversa}`);
+    return this.executar({ tipo: "acao", mensagemId: mensagem.id, acaoId: mensagem.acoes.find((acao) => acao.titulo === titulo).id });
+  }
+
+  textos(conversa) {
+    return this.ultimas.filter((item) => item.conversa === conversa && item.autor === "ze").map((item) => item.texto).join("\n");
+  }
+
+  // Responde aos pedidos ao provedor como o simulador da interface (ids próprios).
+  atenderProvedor() {
+    const tipos = { pagamento: "pagamento_confirmado", liquidar: "liquidado", repasse: "repasse_confirmado" };
+    let id = 0;
+    while (this.provedor.length) {
+      const pedido = this.provedor.shift();
+      id += 1;
+      this.executar({ tipo: "provedor", evento: { id: `PV${id}-${pedido.tipo}`, tipo: tipos[pedido.tipo], cobrancaId: pedido.cobrancaId, repasseId: pedido.repasseId, valor: pedido.valor } });
+    }
+  }
+
+  // Mariana pede para a Lia, ela aceita, Mariana confirma e o horário passa.
+  ateOServico() {
+    this.executar({ tipo: "texto", conversa: "cliente", texto: cenarios.REFERENCIA });
+    this.tocar("Pedir à Lia", "cliente");
+    this.tocar("Aceitar", "profissional");
+    this.tocar("Confirmar", "cliente");
+    const reservado = this.sessao.pedidos.find((item) => item.estado === "reserved");
+    this.agora = reservado.vaga.inicio + 2 * 3600 * 1000;
+    this.executar({ tipo: "demo", acao: "avancar_servico", pedidoId: reservado.id });
+    return reservado;
+  }
+
+  pedido(id) {
+    return this.sessao.pedidos.find((item) => item.id === id);
+  }
+}
+
+test("percurso 1: término, aprovação, pagamento de teste, liquidação, repasse e avaliação (exemplo da D1)", () => {
+  const c = new Conversa();
+  const pedido = c.ateOServico();
+  c.tocar("Concluí", "profissional");
+  c.tocar("Manter R$ 190", "profissional");
+  c.tocar("Teve material", "profissional");
+  c.executar({ tipo: "texto", conversa: "profissional", texto: "40" });
+  assert.match(c.textos("profissional"), /Total: R\$ 230\. A comissão do Seu Zé é 15% da mão de obra \(R\$ 28,50\), e você recebe R\$ 201,50\./);
+  assert.match(c.textos("cliente"), /Mão de obra: R\$ 190\nMateriais: R\$ 40\nTotal: R\$ 230\. Está certo\?/);
+  assert.equal(c.pedido(pedido.id).estado, "reserved", "sem aprovação, nada conclui nem cobra");
+  assert.deepEqual(Object.keys(c.sessao.financeiro.cobrancas), []);
+  c.tocar("Está certo", "cliente");
+  assert.equal(c.pedido(pedido.id).estado, "completed");
+  const cobranca = Object.values(c.sessao.financeiro.cobrancas)[0];
+  assert.equal(cobranca.valor, 23000);
+  assert.equal(cobranca.estado, "pendente");
+  assert.ok(c.ultimas.some((item) => item.acoes.some((acao) => acao.comando.tipo === "abrir_pagamento" && acao.comando.cobrancaId === cobranca.id)));
+  c.executar({ tipo: "pagamento", acao: "pagar", cobrancaId: cobranca.id });
+  assert.equal(c.sessao.financeiro.cobrancas[cobranca.id].estado, "pendente", "o toque só pede ao provedor");
+  c.atenderProvedor();
+  const fin = c.sessao.financeiro;
+  assert.equal(fin.cobrancas[cobranca.id].estado, "liquidada");
+  const valores = Object.fromEntries(fin.lancamentos.map((item) => [item.tipo, item.valor]));
+  assert.deepEqual(valores, { comissao_reconhecida: 2850, obrigacao_profissional: 20150, pagamento_recebido: 23000, comissao_recebida: 2850, repasse: 20150 });
+  assert.ok(c.sessao.mensagens.some((item) => /Recibo de teste RC-C\d+ · R\$ 230 · SEM VALOR FINANCEIRO/.test(item.texto)));
+  assert.ok(c.sessao.mensagens.some((item) => item.conversa === "profissional" && /Repasse de R\$ 201,50 confirmado/.test(item.texto)));
+  c.tocar("5 Excelente", "cliente");
+  assert.equal(Object.values(c.sessao.avaliacoes).length, 1, "avaliação verificável, uma por pedido");
+  const tipos = c.sessao.eventos.map((item) => item.tipo);
+  for (const tipo of ["conclusao_fisica", "valor_aprovado", "comissao_reconhecida", "cobranca_criada", "pagamento_confirmado", "liquidacao", "repasse", "avaliacao"]) assert.ok(tipos.includes(tipo), tipo);
+});
+
+test("só mão de obra: a cobrança é a mão de obra e a comissão é 15% dela", () => {
+  const c = new Conversa();
+  c.ateOServico();
+  c.tocar("Concluí", "profissional");
+  c.tocar("Manter R$ 190", "profissional");
+  c.tocar("Só mão de obra", "profissional");
+  c.tocar("Está certo", "cliente");
+  const cobranca = Object.values(c.sessao.financeiro.cobrancas)[0];
+  assert.equal(cobranca.valor, 19000);
+  assert.equal(c.sessao.financeiro.lancamentos.find((item) => item.tipo === "comissao_reconhecida").valor, 2850);
+});
+
+test("percurso 3: contestação do valor abre ocorrência com protocolo e não cobra nada", () => {
+  const c = new Conversa();
+  const pedido = c.ateOServico();
+  c.tocar("Concluí", "profissional");
+  c.tocar("Outro valor", "profissional");
+  c.executar({ tipo: "texto", conversa: "profissional", texto: "230" });
+  c.tocar("Só mão de obra", "profissional");
+  c.tocar("Tem algo errado", "cliente");
+  const ocorrencia = Object.values(c.sessao.ocorrencias)[0];
+  assert.match(ocorrencia.protocolo, /^ZT-\d{4}-\d{4}$/);
+  assert.equal(ocorrencia.motivo, "divergencia_valor");
+  assert.equal(ocorrencia.bloqueios.cobranca, true);
+  assert.match(c.textos("cliente"), new RegExp(`protocolo ${ocorrencia.protocolo}`));
+  assert.match(c.textos("profissional"), /O pagamento fica pausado/);
+  assert.deepEqual(Object.keys(c.sessao.financeiro.cobrancas), [], "nenhuma cobrança enquanto a equipe confere");
+  assert.equal(c.pedido(pedido.id).estado, "reserved");
+  // A mesma mensagem não aceita mais "Está certo" depois de contestar (o botão fica usado).
+  assert.ok(!c.sessao.mensagens.some((item) => item.conversa === "cliente" && !item.usada && item.acoes.some((acao) => acao.titulo === "Está certo")));
+});
+
+test("cobrança de teste vencida gera outra tentativa, com outro id e o mesmo valor", () => {
+  const c = new Conversa();
+  c.ateOServico();
+  c.tocar("Concluí", "profissional");
+  c.tocar("Manter R$ 190", "profissional");
+  c.tocar("Só mão de obra", "profissional");
+  c.tocar("Está certo", "cliente");
+  const primeira = Object.values(c.sessao.financeiro.cobrancas)[0];
+  c.agora += (config.PRAZOS.COBRANCA_MIN + 1) * clock.MINUTO;
+  c.executar({ tipo: "pagamento", acao: "pagar", cobrancaId: primeira.id });
+  const lista = Object.values(c.sessao.financeiro.cobrancas);
+  assert.equal(lista.length, 2);
+  assert.equal(c.sessao.financeiro.cobrancas[primeira.id].estado, "expirada");
+  assert.equal(lista[1].valor, primeira.valor);
+  assert.equal(lista[1].tentativa, 2);
+  assert.match(c.textos("cliente"), /Esse código de teste venceu\. Gerei outro/);
+  assert.deepEqual(c.provedor, [], "nada é pedido ao provedor com o código vencido");
+});
+
+test("confirmação com valor diferente vai para a conciliação e não registra recebimento", () => {
+  const c = new Conversa();
+  c.ateOServico();
+  c.tocar("Concluí", "profissional");
+  c.tocar("Manter R$ 190", "profissional");
+  c.tocar("Só mão de obra", "profissional");
+  c.tocar("Está certo", "cliente");
+  const cobranca = Object.values(c.sessao.financeiro.cobrancas)[0];
+  c.executar({ tipo: "pagamento", acao: "pagar", cobrancaId: cobranca.id });
+  c.executar({ tipo: "provedor", evento: { id: "PVx", tipo: "pagamento_confirmado", cobrancaId: cobranca.id, valor: 1000 } });
+  assert.equal(Object.values(c.sessao.financeiro.divergencias).length, 1);
+  assert.ok(!c.sessao.financeiro.lancamentos.some((item) => item.tipo === "pagamento_recebido"));
+  assert.equal(c.sessao.financeiro.cobrancas[cobranca.id].estado, "pendente");
+});
+
+test("pagamento só pela conta do cliente do pedido", () => {
+  const c = new Conversa();
+  c.ateOServico();
+  c.tocar("Concluí", "profissional");
+  c.tocar("Manter R$ 190", "profissional");
+  c.tocar("Só mão de obra", "profissional");
+  c.tocar("Está certo", "cliente");
+  const cobranca = Object.values(c.sessao.financeiro.cobrancas)[0];
+  c.executar({ tipo: "sistema", acao: "perfil", perfil: "helena" });
+  c.executar({ tipo: "pagamento", acao: "pagar", cobrancaId: cobranca.id });
+  assert.equal(c.sessao.financeiro.cobrancas[cobranca.id].solicitadaEm, null, "outra conta não paga nem pede pagamento");
+  assert.deepEqual(c.provedor, []);
+});

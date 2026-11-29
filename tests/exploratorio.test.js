@@ -106,16 +106,30 @@ function conferir(item) {
   return falhas;
 }
 
+/*
+ * V5 (D6): casos que dependem das zonas fictícias da V3/V4 (zs, zn, Zona
+ * Leste, "centro" como região). Com cidades reais, a expectativa deixa de
+ * valer; o conjunto não é reescrito e o relatório só separa esses casos.
+ * Linha de base da V4 neste conjunto: 91/91.
+ */
+const SUPERADOS_D6 = Object.freeze(["X01", "X02", "X05", "X09", "X12", "X14", "X26", "X33", "X39"]);
+
 test("conjunto exploratório: relatório por campo e por grupo", () => {
   assert.ok(conjunto.frases.length >= 80, "pelo menos 80 frases");
   const porCampo = {};
   const porGrupo = {};
   const falhas = [];
   let frasesCertas = 0;
+  let validas = 0;
+  let certasValidas = 0;
   for (const item of conjunto.frases) {
     const resultado = conferir(item);
     const certa = resultado.every((linha) => linha.ok);
     if (certa) frasesCertas += 1;
+    if (!SUPERADOS_D6.includes(item.id)) {
+      validas += 1;
+      if (certa) certasValidas += 1;
+    }
     const grupo = porGrupo[item.grupo] || (porGrupo[item.grupo] = { total: 0, certas: 0 });
     grupo.total += 1;
     if (certa) grupo.certas += 1;
@@ -132,6 +146,7 @@ test("conjunto exploratório: relatório por campo e por grupo", () => {
   for (const [grupo, valor] of Object.entries(porGrupo)) linhas.push(`  ${grupo}: ${valor.certas}/${valor.total} = ${pct(valor.certas, valor.total)}`);
   linhas.push("Por campo:");
   for (const [campo, valor] of Object.entries(porCampo)) linhas.push(`  ${campo}: ${valor.certos}/${valor.total} = ${pct(valor.certos, valor.total)}`);
+  linhas.push(`Sem os ${SUPERADOS_D6.length} casos superados pela D6 (zonas fictícias): ${certasValidas}/${validas} = ${pct(certasValidas, validas)}`);
   linhas.push(`Falhas (${falhas.length}):`, ...falhas.map((falha) => `  ${falha}`));
   console.log(linhas.join("\n"));
   const emergencias = conjunto.frases.filter((item) => "emergencia" in item.espera);

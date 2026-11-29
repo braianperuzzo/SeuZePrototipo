@@ -180,14 +180,35 @@ function conferir(item) {
   }
 }
 
+/*
+ * V5 (D6): estes casos testam as quatro zonas fictícias da V4 (Centro, Zona
+ * Norte, Zona Sul, Zona Leste), os bairros inventados delas ou a regra da V4
+ * de que cidade real é fora da área. A V5 troca isso por cidades reais, então
+ * as expectativas deles deixam de valer. O conjunto da V4 fica congelado como
+ * estava (sem reescrever expectativas); o relatório só separa esses casos.
+ * O comportamento equivalente na V5 é medido pelo conjunto independente
+ * (tests/auditoria-v5.json) e pelos testes de interpretação com cidades.
+ * Linha de base da V4 neste conjunto: 74/76 (falhas V27 e V28).
+ */
+const SUPERADOS_D6 = Object.freeze(["V05", "V33", "V34", "V35", "V36", "V37", "V38", "V39", "V40", "V41", "V43", "V45", "V52", "V59", "V63", "V69", "V71", "V73"]);
+
 test("conjunto exploratório da v4: relatório por grupo", () => {
   assert.ok(conjunto.frases.length >= 60, "pelo menos 60 frases");
   const porGrupo = {};
   const falhas = [];
+  const superados = [];
   let certas = 0;
+  let validos = 0;
+  let certasValidas = 0;
   for (const item of conjunto.frases) {
     const linhas = conferir(item);
     const certa = linhas.every((linha) => linha.ok);
+    if (SUPERADOS_D6.includes(item.id)) {
+      superados.push(`${item.id} ${certa ? "ainda passa" : "superado"}`);
+    } else {
+      validos += 1;
+      if (certa) certasValidas += 1;
+    }
     if (certa) certas += 1;
     const grupo = porGrupo[item.grupo] || (porGrupo[item.grupo] = { total: 0, certas: 0 });
     grupo.total += 1;
@@ -200,6 +221,8 @@ test("conjunto exploratório da v4: relatório por grupo", () => {
   const pct = (a, b) => `${((100 * a) / b).toFixed(1)}%`;
   const linhas = [`Acerto geral (frases inteiras): ${certas}/${conjunto.frases.length} = ${pct(certas, conjunto.frases.length)} (referência 85%)`, "Por grupo:"];
   for (const [grupo, valor] of Object.entries(porGrupo)) linhas.push(`  ${grupo}: ${valor.certas}/${valor.total} = ${pct(valor.certas, valor.total)}`);
+  linhas.push(`Sem os ${SUPERADOS_D6.length} casos superados pela D6 (zonas fictícias): ${certasValidas}/${validos} = ${pct(certasValidas, validos)}`);
+  linhas.push(`Casos superados pela D6: ${superados.join(", ")}`);
   linhas.push(`Falhas (${falhas.length}):`, ...falhas.map((falha) => `  ${falha}`));
   console.log(linhas.join("\n"));
 });

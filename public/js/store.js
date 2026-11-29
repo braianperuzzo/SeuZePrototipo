@@ -1,9 +1,15 @@
 "use strict";
 
 /*
- * Sessão da página. As mensagens, fotos e textos ficam só na memória; contas,
- * pedidos, ajustes de agenda e o estado do aparelho são gravados pelo módulo
- * armazenamento.js (único que usa localStorage), depois de cada entrada.
+ * Sessão da página. As mensagens, fotos, áudios e textos livres ficam só na
+ * memória; contas, endereços, pedidos, propostas, financeiro, assinaturas,
+ * ocorrências, avaliações, eventos e o estado do aparelho são gravados pelo
+ * módulo armazenamento.js (V5: IndexedDB transacional) depois de cada entrada.
+ *
+ * O estado em memória é atualizado na hora; a gravação entra numa fila e
+ * cada saída só é mostrada depois que a gravação correspondente terminou
+ * (gravado()). Conflito com outra aba: a gravação é recusada, o estado da
+ * outra aba é carregado e a interface avisa (aoConflito).
  */
 (function (root) {
   const SeuZe = root.SeuZe || (root.SeuZe = {});
@@ -14,60 +20,117 @@
   const repositorio = dep("pedidos", "./pedidos.js");
   const configPadrao = dep("config", "./config.js");
 
-  // Forma guardada da sessão: só dados estruturados (seção 6.8).
+  // Forma guardada da sessão: só dados estruturados.
   function projecao(sessao, relogio) {
     const pedidos = {};
     for (const pedido of sessao.pedidos) if (repositorio.guardavel(pedido)) pedidos[pedido.id] = repositorio.paraArmazenar(pedido);
     const aparelho = sessao.aparelho;
     return {
+      rodada: sessao.rodada || null,
       aparelho: {
         perfilCliente: aparelho.perfilCliente, perfilProfissional: aparelho.perfilProfissional, perspectiva: aparelho.perspectiva,
         relogio: relogio ? relogio.estado() : null, pendentes: aparelho.pendentes, materializados: aparelho.materializados, seq: aparelho.seq,
-        tema: aparelho.tema || "auto", atendimentoId: aparelho.atendimentoId || null,
+        tema: aparelho.tema || "auto", atendimentoId: aparelho.atendimentoId || null, modo: aparelho.modo || "individual",
+        automacao: aparelho.automacao !== false,
       },
       contas: sessao.contas,
+      enderecos: sessao.enderecos || {},
       pedidos,
       agenda: sessao.agenda,
+      propostas: sessao.propostas || {},
+      financeiro: sessao.financeiro || null,
+      assinaturas: sessao.assinaturas || null,
+      ocorrencias: sessao.ocorrencias || {},
+      avaliacoes: sessao.avaliacoes || {},
+      eventos: sessao.eventos || [],
       avisos: sessao.avisos || { armazenamentoIndisponivel: false, retomada: false },
+      seqs: { propostas: sessao.propostasSeq || 0, ocorrencias: sessao.ocorrenciasSeq || 0, enderecos: sessao.enderecosSeq || 0 },
     };
   }
+
+  const copia = (valor) => (valor === null || valor === undefined ? valor : JSON.parse(JSON.stringify(valor)));
 
   function sessaoDeDados(dados) {
     const sessao = dialog.criarSessao();
     if (!dados) return sessao;
-    sessao.contas = { ...dados.contas };
+    sessao.rodada = copia(dados.rodada) || sessao.rodada;
+    sessao.contas = copia(dados.contas);
+    sessao.enderecos = copia(dados.enderecos || {});
     sessao.pedidos = Object.values(dados.pedidos).map(repositorio.deArmazenamento);
-    sessao.agenda = { ajustes: { ...dados.agenda.ajustes }, ocupadas: [...dados.agenda.ocupadas] };
+    sessao.agenda = { ...sessao.agenda, ajustes: copia(dados.agenda.ajustes), ocupadas: copia(dados.agenda.ocupadas) };
+    sessao.propostas = copia(dados.propostas || {});
+    if (dados.financeiro) sessao.financeiro = copia(dados.financeiro);
+    if (dados.assinaturas) sessao.assinaturas = copia(dados.assinaturas);
+    sessao.ocorrencias = copia(dados.ocorrencias || {});
+    sessao.avaliacoes = copia(dados.avaliacoes || {});
+    sessao.eventos = copia(dados.eventos || []);
+    const seqs = dados.seqs || {};
+    sessao.propostasSeq = seqs.propostas || 0;
+    sessao.ocorrenciasSeq = seqs.ocorrencias || 0;
+    sessao.enderecosSeq = seqs.enderecos || 0;
     sessao.aparelho = {
       ...sessao.aparelho,
       perfilCliente: dados.aparelho.perfilCliente, perfilProfissional: dados.aparelho.perfilProfissional, perspectiva: dados.aparelho.perspectiva,
-      pendentes: { ...dados.aparelho.pendentes }, materializados: [...dados.aparelho.materializados], seq: { ...dados.aparelho.seq },
+      pendentes: copia(dados.aparelho.pendentes), materializados: [...dados.aparelho.materializados], seq: { ...dados.aparelho.seq },
       tema: dados.aparelho.tema || "auto", atendimentoId: dados.aparelho.atendimentoId || null,
+      modo: dados.aparelho.modo || "individual", automacao: dados.aparelho.automacao !== false,
     };
     sessao.avisos = { ...dados.avisos };
     return sessao;
   }
 
+  /*
+   * opcoes.armazenamento: o objeto de armazenamento.js (assíncrono) ou nada.
+   * opcoes.carregado: resultado de armazenamento.carregar(), lido antes de criar a store.
+   * opcoes.agoraReal: relógio real (sessões de acesso); padrão relogio.realMs ou Date.now.
+   */
   function criarStore(opcoes = {}) {
     const relogio = opcoes.relogio;
     const config = opcoes.config || configPadrao;
     const armazenamento = opcoes.armazenamento || null;
     const aleatorio = opcoes.aleatorio || Math.random;
+    const agoraReal = opcoes.agoraReal || (relogio && relogio.realMs) || (() => relogio.agoraMs());
     // Motor da conversa: o diálogo, ou um substituto nos testes da barreira de erro.
     const motor = opcoes.motor || dialog;
-    let carregado = armazenamento ? armazenamento.carregar() : { dados: null, descartado: false };
+    let carregado = opcoes.carregado || { dados: null, descartado: false, migrado: false };
     if (carregado.dados && carregado.dados.aparelho.relogio && relogio && relogio.restaurar) relogio.restaurar(carregado.dados.aparelho.relogio);
     let sessao = sessaoDeDados(carregado.dados);
     const tinhaDados = Boolean(carregado.dados);
     let ordem = 0;
+    let fila = Promise.resolve({ ok: true });
+    let falhas = 0;
     const ouvintes = new Set();
+    const ouvintesConflito = new Set();
 
     function avisar(evento) {
       for (const ouvinte of ouvintes) ouvinte(evento);
     }
 
+    // Aplica o estado gravado por outra aba (só dados guardados; mensagens desta aba ficam).
+    function aplicarDeFora(dados) {
+      if (!dados) return;
+      const mensagens = sessao.mensagens;
+      const nova = sessaoDeDados(dados);
+      nova.mensagens = mensagens;
+      nova.digitados = sessao.digitados;
+      sessao = nova;
+      for (const ouvinte of ouvintesConflito) ouvinte();
+      avisar({ tipo: "carregar", deFora: true });
+    }
+
     function gravar() {
-      if (armazenamento) armazenamento.salvar(projecao(sessao, relogio));
+      if (!armazenamento) return fila;
+      const dados = projecao(sessao, relogio);
+      fila = fila.then(async () => {
+        const resultado = await armazenamento.salvar(dados);
+        if (resultado.conflito) aplicarDeFora(resultado.atual || await armazenamento.reler());
+        if (!resultado.ok && !resultado.conflito) falhas += 1;
+        return resultado;
+      }).catch(() => {
+        falhas += 1;
+        return { ok: false, motivo: "falha" };
+      });
+      return fila;
     }
 
     function indice(id) {
@@ -75,7 +138,7 @@
     }
 
     function contexto() {
-      return { agora: relogio.agoraMs(), config, aleatorio };
+      return { agora: relogio.agoraMs(), agoraReal: agoraReal(), config, aleatorio, abaId: armazenamento ? armazenamento.abaId : null };
     }
 
     /*
@@ -97,7 +160,7 @@
         }
       }
       sessao = resultado.sessao;
-      gravar();
+      resultado.gravado = gravar();
       avisar({ tipo: "entrada", resultado });
       return resultado;
     }
@@ -105,12 +168,22 @@
     // Garante as contas de fábrica dos perfis ativos (criadas na primeira carga do perfil).
     entrada({ tipo: "sistema", acao: "iniciar" });
 
+    if (armazenamento && armazenamento.aoOutraAba) {
+      armazenamento.aoOutraAba(() => {
+        fila = fila.then(async () => aplicarDeFora(await armazenamento.reler()));
+      });
+    }
+
     return {
       sessao: () => sessao,
       config,
       tinhaDados: () => tinhaDados,
       dadosDescartados: () => carregado.descartado,
+      dadosMigrados: () => Boolean(carregado.migrado),
       armazenamentoDisponivel: () => Boolean(armazenamento && armazenamento.disponivel),
+      falhasDeGravacao: () => falhas,
+      // Promessa da última gravação da fila.
+      gravado: () => fila,
       mensagem(id) {
         return sessao.mensagens.find((item) => item.id === id) || null;
       },
@@ -142,40 +215,47 @@
           mensagem.ordem = ordem;
           mensagem.exibida = true;
         }
-        gravar();
+        const promessa = gravar();
         avisar({ tipo: "carregar" });
+        return promessa;
       },
       // Reiniciar interface: limpa as mensagens e mantém contas, sessões e pedidos.
       reiniciarInterface() {
         ordem = 0;
         return entrada({ tipo: "sistema", acao: "reiniciar_interface" });
       },
-      // Restaurar demonstração: volta aos perfis de fábrica e mantém só a escolha de tema.
-      restaurar() {
+      // Restaurar demonstração: apaga a rodada ativa e mantém só a escolha de tema.
+      async restaurar() {
         const tema = sessao.aparelho.tema || "auto";
-        if (armazenamento) armazenamento.apagar();
-        carregado = { dados: null, descartado: false };
+        await fila;
+        if (armazenamento) await armazenamento.apagar();
+        carregado = { dados: null, descartado: false, migrado: false };
         if (relogio) relogio.reiniciar();
         sessao = dialog.criarSessao();
         sessao.aparelho.tema = tema;
         ordem = 0;
         entrada({ tipo: "sistema", acao: "iniciar" });
         avisar({ tipo: "carregar" });
+        return fila;
       },
-      // Encerrar teste: apaga a chave inteira, inclusive o tema (para usar entre participantes).
-      encerrarTeste() {
-        if (armazenamento) armazenamento.apagar();
-        carregado = { dados: null, descartado: false };
+      // Encerrar teste: apaga todas as rodadas, inclusive o tema (para usar entre participantes).
+      async encerrarTeste() {
+        await fila;
+        if (armazenamento) await armazenamento.apagarTudo();
+        carregado = { dados: null, descartado: false, migrado: false };
         if (relogio) relogio.reiniciar();
         sessao = dialog.criarSessao();
         ordem = 0;
       },
       estadoDemo() {
-        return dialog.estadoDemo(sessao, relogio.agoraMs(), config);
+        return dialog.estadoDemo(sessao, relogio.agoraMs(), config, { agoraReal: agoraReal(), abaId: armazenamento ? armazenamento.abaId : null });
       },
       ouvir(funcao) {
         ouvintes.add(funcao);
         return () => ouvintes.delete(funcao);
+      },
+      aoConflito(funcao) {
+        ouvintesConflito.add(funcao);
       },
     };
   }
