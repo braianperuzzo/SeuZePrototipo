@@ -190,19 +190,22 @@
     const mapa = el("div", "folha-mapa");
     ui.icone(mapa, "mapa");
     corpo.appendChild(mapa);
-    corpo.appendChild(linhaOpcao("alvo", "Enviar sua localização atual", "O navegador vai pedir sua permissão", () => {
+    corpo.appendChild(linhaOpcao("alvo", "Usar a localização do aparelho", "Só para achar a cidade. Nada sai do seu aparelho e a posição não fica guardada", () => {
       dialogo._aoFechar = acoes.aoAtual;
       dialogo._origem = null;
       dialogo.close();
     }));
-    corpo.appendChild(el("h3", "lista-secao", "Regiões de demonstração"));
+    // Ou escolher a cidade à mão (pode ser diferente de onde a pessoa está agora).
     const catalogo = SeuZe.catalogo;
-    for (const id of catalogo.ordemRegioes) {
-      corpo.appendChild(linhaOpcao("pin", catalogo.regioes[id].nome, "Região de exemplo", () => {
-        dialogo._aoFechar = () => acoes.aoRegiao(id);
-        dialogo._origem = null;
-        dialogo.close();
-      }));
+    for (const recorte of catalogo.ordemRecortes) {
+      corpo.appendChild(el("h3", "lista-secao", catalogo.recortes[recorte].nome));
+      for (const id of catalogo.regioesDoRecorte(recorte)) {
+        corpo.appendChild(linhaOpcao("pin", catalogo.regioes[id].nome, catalogo.regioes[id].rotulo, () => {
+          dialogo._aoFechar = () => acoes.aoRegiao(id);
+          dialogo._origem = null;
+          dialogo.close();
+        }));
+      }
     }
     abrir(dialogo, caixa, origem);
   }

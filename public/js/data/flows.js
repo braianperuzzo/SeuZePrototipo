@@ -19,7 +19,8 @@
   }
   const catalogo = dep("catalogo", "./data/catalogo.js");
 
-  const regioes = catalogo.ordemRegioes.map((id) => ({ id, titulo: catalogo.regioes[id].nome }));
+  const regioes = catalogo.ordemRegioes.map((id) => ({ id, titulo: catalogo.regioes[id].rotulo }));
+  const recortes = catalogo.ordemRecortes.map((id) => ({ id, titulo: catalogo.recortes[id].nome }));
   const areas = catalogo.ordemCategorias.map((id) => ({ id, titulo: catalogo.categorias[id].nome }));
   const DIAS = [
     { id: "1", titulo: "Segunda" }, { id: "2", titulo: "Terça" }, { id: "3", titulo: "Quarta" },
@@ -211,7 +212,8 @@
       {
         id: "onde", titulo: "Onde e quando",
         componentes: [
-          { tipo: "CheckboxGroup", nome: "regioes", rotulo: "Regiões", obrigatorio: true, opcoes: regioes },
+          { tipo: "Dropdown", nome: "recorte", rotulo: "Região", obrigatorio: true, opcoes: recortes },
+          { tipo: "CheckboxGroup", nome: "regioes", rotulo: "Cidades que atende", obrigatorio: true, fonte: "cidadesDoRecorte", vazio: "Escolha a região acima." },
           { tipo: "CheckboxGroup", nome: "dias", rotulo: "Dias", obrigatorio: true, opcoes: DIAS },
           { tipo: "CheckboxGroup", nome: "periodos", rotulo: "Períodos", obrigatorio: true, opcoes: PERIODOS },
         ],
@@ -286,7 +288,7 @@
         id: "perfil", titulo: "Perfil",
         componentes: [
           { tipo: "TextBody", texto: "{{perfil.verificadoTexto}}" },
-          { tipo: "CheckboxGroup", nome: "regioes", rotulo: "Regiões", obrigatorio: true, opcoes: regioes, inicial: "perfil.regioes", visivelSe: "perfil.editavel" },
+          { tipo: "CheckboxGroup", nome: "regioes", rotulo: "Cidades que atende", obrigatorio: true, fonte: "cidadesDoRecorte", inicial: "perfil.regioes", visivelSe: "perfil.editavel" },
           { tipo: "TextInput", entrada: "number", nome: "valorBase", rotulo: "Valor base (R$)", obrigatorio: true, minimo: 80, maximo: 400, ajuda: "Mão de obra, de 80 a 400. Aparece aos clientes como estimativa", inicial: "perfil.valorBase", visivelSe: "perfil.editavel" },
           { tipo: "TextBody", texto: "Nesta demonstração, o perfil dos profissionais de exemplo é fixo.", ocultoSe: "perfil.editavel" },
         ],

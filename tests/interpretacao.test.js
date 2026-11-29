@@ -18,8 +18,8 @@ const agora = clock.interpretarRelogio("2026-12-02T10:00");
 const ler = (texto, extra = {}) => interpretacao.interpretar(texto, { agora, config, ...extra });
 const NOMES_V2 = { dados: "pedido", preco: "pergunta_valor", mais_barato: "reordenar" };
 
-// Nas etapas com pedido em andamento, o contexto traz um pedido (torneira, Zona Leste, segunda à tarde).
-const PEDIDO_EM_ANDAMENTO = { categoria: "hidraulica", problemaId: "torneira", regiao: "leste", urgencia: null, quando: { dia: "2026-12-07", periodo: "tarde" } };
+// Nas etapas com pedido em andamento, o contexto traz um pedido (torneira, Garibaldi, segunda à tarde). V5: cidade real.
+const PEDIDO_EM_ANDAMENTO = { categoria: "hidraulica", problemaId: "torneira", regiao: "4308607", urgencia: null, quando: { dia: "2026-12-07", periodo: "tarde" } };
 const COM_PEDIDO = ["resumo", "opcoes", "selected", "pending", "accepted", "reserved", "countered", "declined"];
 
 function avaliar(item) {

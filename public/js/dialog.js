@@ -30,6 +30,7 @@
   const repositorio = dep("pedidos", "./pedidos.js");
   const retomada = dep("retomada", "./retomada.js");
   const motorFlows = dep("flows", "./flows.js");
+  const locais = dep("localizacao", "./negocio/localizacao.js");
 
   const LIMITES = Object.freeze({ BOTOES: 3, TITULO_BOTAO: 20, ROTULO_LISTA: 20, LINHAS: 10, TITULO_LINHA: 24, DESCRICAO_LINHA: 72 });
   const VENCIDA = "Essa opção era de uma mensagem anterior e não vale mais.";
@@ -466,6 +467,7 @@
       urgencia: pedido.urgencia === true ? "urgente" : pedido.urgencia === false ? "normal" : null,
       sinal: saida.sinal,
       regiao: pedido.regiao || null,
+      bairro: pedido.bairro || null,
       preferencia,
       escolha: saida.escolha,
       correcao: saida.correcoes.length > 0,
@@ -510,12 +512,26 @@
     if (intencao.nome === "nao_atendido") intencao.servico = saida.servicoNaoAtendido;
     return {
       original: String(texto ?? ""), corrigido, pergunta: saida.pergunta, palavras: corrigido ? corrigido.split(" ").length : 0,
-      intencao, campos: camposDe(saida), interpretacao: saida, tipos: saida.intencoes.map((item) => item.tipo),
+      intencao, campos: comCidadeDaConta(ctx, camposDe(saida), conversa), interpretacao: saida, tipos: saida.intencoes.map((item) => item.tipo),
     };
   }
 
+  /*
+   * V5 (D6): bairro dito sem cidade ("no Centro") usa a cidade da conta,
+   * quando a pessoa tem conta com cidade e sessão ativa. Sem cidade
+   * conhecida, o Seu Zé pergunta (Centro sozinho pede cidade).
+   */
+  function comCidadeDaConta(ctx, campos, conversa) {
+    if (conversa !== "cliente" || !campos.bairro || campos.regiao) return campos;
+    const pedido = atual(ctx);
+    if (pedido && pedido.regiao && model.emAndamento(pedido) && pedido.estado === "draft") return campos;
+    const conta = contaCliente(ctx);
+    if (!conta || !conta.regiao || !sessaoAtivaCliente(ctx)) return campos;
+    return { ...campos, regiao: conta.regiao };
+  }
+
   function temDados(campos) {
-    return Boolean(campos.categoria || campos.problemaId || campos.ambiguo || campos.servicoTermo || campos.regiao
+    return Boolean(campos.categoria || campos.problemaId || campos.ambiguo || campos.servicoTermo || campos.regiao || campos.bairro
       || campos.urgencia || campos.sinal || Object.keys(campos.preferencia).length);
   }
 
@@ -674,6 +690,38 @@
     return ctx.catalogo.regioes[id];
   }
 
+  /*
+   * Onde é o serviço, em texto (V5, D6): "no Centro de Caxias do Sul",
+   * "em Timbó, bairro Velha" ou "em Curitiba". Bairro só o que a pessoa disse.
+   */
+  function lugarDe(ctx, pedido) {
+    const regiao = regiaoDe(ctx, pedido.regiao);
+    if (!regiao) return "";
+    if (pedido.bairro === "Centro") return `no Centro de ${regiao.nome}`;
+    if (pedido.bairro) return `${regiao.em}, bairro ${pedido.bairro}`;
+    return regiao.em;
+  }
+
+  // Recorte da rodada (ambiente RS, SC ou PR), se houver.
+  function recorteDaRodada(ctx) {
+    const ambiente = ctx.s.rodada && ctx.s.rodada.ambiente;
+    return ambiente && ctx.catalogo.recortes[ambiente] ? ambiente : null;
+  }
+
+  const TEXTO_RECORTES = "Caxias do Sul e Serra Gaúcha, Timbó e região, e Curitiba e região";
+
+  /*
+   * Pergunta a cidade. Com recorte conhecido, lista as cinco cidades dele;
+   * sem, três botões de região e depois a lista. A pessoa também pode escrever.
+   */
+  function perguntarCidade(ctx, texto, vinculo, recorte = recorteDaRodada(ctx)) {
+    if (recorte) {
+      zeLista(ctx, texto, "Ver cidades", cidadesLista(ctx, recorte), vinculo);
+      return;
+    }
+    zeBotoes(ctx, texto, ctx.catalogo.ordemRecortes.map((id) => ({ titulo: ctx.catalogo.recortes[id].curto.slice(0, 20), comando: { tipo: "recorte", recorte: id } })), vinculo);
+  }
+
   // "a torneira", "o chuveiro" ou "o serviço"
   function problemaCurto(ctx, pedido) {
     return NOME_CURTO[pedido.problemaId] || "o serviço";
@@ -826,12 +874,12 @@
     }));
   }
 
-  function regioesLista(ctx) {
+  function cidadesLista(ctx, recorte) {
     return [{
-      titulo: "Regiões de demonstração",
-      linhas: ctx.catalogo.ordemRegioes.map((id) => ({
+      titulo: ctx.catalogo.recortes[recorte].nome.slice(0, 24),
+      linhas: ctx.catalogo.regioesDoRecorte(recorte).map((id) => ({
         titulo: ctx.catalogo.regioes[id].nome,
-        descricao: "Região de exemplo desta demonstração",
+        descricao: ctx.catalogo.regioes[id].rotulo,
         comando: { tipo: "regiao", regiao: id },
       })),
     }];
@@ -866,6 +914,11 @@
     const comPrefixo = (texto) => `${prefixo}${texto}`;
     switch (etapa) {
       case "problema":
+        // V5: se a pessoa já disse onde é, o Seu Zé confirma o lugar antes de perguntar o problema.
+        if (pedido.regiao && !prefixo.includes(regiaoDe(ctx, pedido.regiao).nome)) {
+          ze(ctx, comPrefixo(`Anotei: ${lugarDe(ctx, pedido)}. Me conta o que está acontecendo aí? Por exemplo: torneira pingando ou tomada sem energia.`));
+          break;
+        }
         if (estado.fotoPedida) ze(ctx, comPrefixo("Se puder, manda uma foto. Se preferir, me conta o que está acontecendo."));
         else ze(ctx, comPrefixo(`Me conta o que está acontecendo. Por exemplo: ${pedido.categoria ? ctx.catalogo.exemploPorCategoria[pedido.categoria] : "torneira pingando, tomada sem energia ou porta arrastando"}.`));
         break;
@@ -898,13 +951,15 @@
           break;
         }
         if (temEnderecoSalvo(ctx)) {
-          zeBotoes(ctx, comPrefixo("Em qual bairro e quando fica bom pra você? Por exemplo: Centro, amanhã à tarde."), [
+          zeBotoes(ctx, comPrefixo(`É no endereço de sempre, ${regiaoDe(ctx, contaCliente(ctx).regiao).em}? E quando fica bom pra você?`), [
             { titulo: "Usar meu endereço", comando: { tipo: "usar_endereco" } },
           ], vinculo);
         } else {
           emitir(ctx, {
             tipo: "pedido_localizacao",
-            texto: comPrefixo("Em qual bairro e quando fica bom pra você? Por exemplo: Centro, amanhã à tarde."),
+            texto: comPrefixo(pedido.bairro
+              ? `É no ${pedido.bairro} de qual cidade? E quando fica bom pra você? Por exemplo: Caxias do Sul, amanhã à tarde.`
+              : "Em qual cidade e bairro, e quando fica bom pra você? Por exemplo: Centro de Timbó, amanhã à tarde."),
             acoes: [{ titulo: "Enviar localização", comando: { tipo: "abrir_localizacao" } }],
             vinculo,
           });
@@ -918,11 +973,13 @@
           break;
         }
         if (temEnderecoSalvo(ctx)) {
-          zeBotoes(ctx, comPrefixo("Em qual bairro ou região é o serviço?"), [{ titulo: "Usar meu endereço", comando: { tipo: "usar_endereco" } }], vinculo);
+          zeBotoes(ctx, comPrefixo(`É no endereço de sempre, ${regiaoDe(ctx, contaCliente(ctx).regiao).em}?`), [{ titulo: "Usar meu endereço", comando: { tipo: "usar_endereco" } }], vinculo);
         } else {
           emitir(ctx, {
             tipo: "pedido_localizacao",
-            texto: comPrefixo("Em qual bairro ou região é o serviço? Pode digitar ou tocar em Enviar localização."),
+            texto: comPrefixo(pedido.bairro
+              ? `É no ${pedido.bairro} de qual cidade? Pode escrever o nome ou tocar em Enviar localização.`
+              : "É para qual cidade? Pode escrever o nome ou tocar em Enviar localização."),
             acoes: [{ titulo: "Enviar localização", comando: { tipo: "abrir_localizacao" } }],
             vinculo,
           });
@@ -931,7 +988,7 @@
       case "quando": {
         const dias = agenda.diasComVaga(pedido, contextoAgenda(ctx));
         if (!dias.length) {
-          ze(ctx, comPrefixo("Não tenho horários livres nos próximos dias para essa região. Pode me dizer outra região?"));
+          ze(ctx, comPrefixo(`Não tenho horários livres nos próximos dias ${lugarDe(ctx, pedido) || "nessa cidade"}. Quer tentar outra cidade?`));
           estado.etapa = "regiao";
           break;
         }
@@ -1007,6 +1064,9 @@
     }
     if (campos.urgencia && pode("urgencia", pedido.urgencia)) patch.urgencia = campos.urgencia;
     if (campos.regiao && pode("regiao", pedido.regiao)) patch.regiao = campos.regiao;
+    // Bairro dito pela pessoa (V5): acompanha a cidade; trocar de cidade sem dizer bairro limpa o anterior.
+    if (campos.bairro) patch.bairro = campos.bairro;
+    else if (patch.regiao && patch.regiao !== pedido.regiao) patch.bairro = null;
     const preferencia = {};
     const novos = campos.preferencia || {};
     for (const campo of model.CAMPOS_PREFERENCIA) {
@@ -1029,10 +1089,7 @@
   function descreverMudanca(ctx, antes, depois, campos) {
     const partes = [];
     if (campos.some((campo) => ["dia", "periodo", "horario", "depoisDe", "antesDe"].includes(campo))) partes.push(quandoTexto(ctx, depois));
-    if (campos.includes("regiao")) {
-      const regiao = regiaoDe(ctx, depois.regiao);
-      partes.push(`${regiao.artigo} ${regiao.nome}`);
-    }
+    if (campos.includes("regiao")) partes.push(regiaoDe(ctx, depois.regiao).nome);
     if (campos.includes("categoria")) partes.push(ctx.catalogo.categorias[depois.categoria].minuscula);
     if (campos.includes("urgencia") && depois.urgencia === "urgente") partes.push("o quanto antes");
     if (!partes.length) return "Certo, atualizei o pedido.";
@@ -1092,7 +1149,7 @@
     const quando = quandoPreferencia(ctx, pedido);
     const linhas = [];
     const personalizado = fluxo(ctx, pedido).personalizado || [];
-    const onde = personalizado.includes("regiao") ? `no seu endereço, ${regiao.em}` : regiao.em;
+    const onde = personalizado.includes("regiao") && !pedido.bairro ? `no seu endereço, ${regiao.em}` : lugarDe(ctx, pedido);
     const intro = cabecalho || `Achei ${quantos} ${paraProblema(ctx, pedido)}, ${onde}, ${quando === "o horário mais cedo" ? "com o horário mais cedo" : quando}.`;
     linhas.push(`${intro}${todosVerificados ? ` ${opcoes.length > 1 ? "Todos com" : "Com"} identidade verificada:` : ""}`);
     // O dia só aparece na linha quando muda em relação ao que a primeira frase já disse.
@@ -1161,7 +1218,7 @@
       estado.etapa = "sem_opcoes";
       const quando = quandoTexto(ctx, pedido);
       const alternativas = agenda.alternativas(pedido, contextoAgenda(ctx, { excluir: [...estado.excluir] }));
-      const inicio = `${prefixo}${opcoes.intro ? `${opcoes.intro} ` : ""}Não encontrei ninguém livre ${quando}${pedido.regiao ? ` ${regiaoDe(ctx, pedido.regiao).em}` : ""}.`;
+      const inicio = `${prefixo}${opcoes.intro ? `${opcoes.intro} ` : ""}Não encontrei ninguém livre ${quando}${pedido.regiao ? ` ${lugarDe(ctx, pedido)}` : ""}.`;
       if (!alternativas.length) {
         ze(ctx, `${inicio} Nos próximos dias também não tenho horário nessa região. Se quiser, me diga outra região.`);
         return;
@@ -1276,7 +1333,7 @@
     const problema = ctx.catalogo.problema(pedido.problemaId);
     const linhas = [
       resumoProblema(ctx, pedido),
-      `Região: ${regiao.nome}`,
+      `Cidade: ${regiao.rotulo}${pedido.bairro ? ` · bairro ${pedido.bairro}` : ""}`,
       `Quando: ${agenda.descreverVaga(pedido.vaga, ctx.agora)}`,
       `Urgência: ${urgenciaTexto(pedido)}`,
       `Fotos: ${pedido.fotos ? pedido.fotos : "nenhuma"}`,
@@ -1355,9 +1412,9 @@
     const regiao = regiaoDe(ctx, pedido.regiao);
     const vaga = agenda.descreverVaga(pedido.vaga, ctx.agora);
     const inicio = variar(pedido.id, [
-      `${capitalizar(oNome(item))} aceitou${pedido.remarcacao ? " a remarcação" : ""}: ${vaga}, ${regiao.em}.`,
-      `Boa notícia: ${oNome(item)} aceitou${pedido.remarcacao ? " a remarcação" : ""}, ${vaga}, ${regiao.em}.`,
-      `${capitalizar(oNome(item))} pode ir${pedido.remarcacao ? " no novo horário" : ""}: ${vaga}, ${regiao.em}.`,
+      `${capitalizar(oNome(item))} aceitou${pedido.remarcacao ? " a remarcação" : ""}: ${vaga}, ${lugarDe(ctx, pedido) || regiao.em}.`,
+      `Boa notícia: ${oNome(item)} aceitou${pedido.remarcacao ? " a remarcação" : ""}, ${vaga}, ${lugarDe(ctx, pedido) || regiao.em}.`,
+      `${capitalizar(oNome(item))} pode ir${pedido.remarcacao ? " no novo horário" : ""}: ${vaga}, ${lugarDe(ctx, pedido) || regiao.em}.`,
     ]);
     zeBotoes(ctx, `${inicio} Estimativa de mão de obra: ${moeda(pedido.estimativa)}; o valor final você combina com ${ela(item)}, e materiais ficam à parte. Posso confirmar?`, [
       { titulo: "Confirmar", comando: { tipo: "confirmar" } },
@@ -1449,7 +1506,7 @@
     fluxo(ctx, reservado).etapa = "reservado";
     ze(ctx, textoConfirmado(ctx, reservado));
     const regiao = regiaoDe(ctx, reservado.regiao);
-    proMsg(ctx, item.id, `Confirmado ✅ ${nomeClienteDoPedido(ctx, reservado)}, ${agenda.descreverVaga(reservado.vaga, ctx.agora)}, ${regiao.em}. Para ver o endereço, é só me perguntar aqui.`);
+    proMsg(ctx, item.id, `Confirmado ✅ ${nomeClienteDoPedido(ctx, reservado)}, ${agenda.descreverVaga(reservado.vaga, ctx.agora)}, ${lugarDe(ctx, reservado) || regiao.em}. Para ver o endereço, é só me perguntar aqui.`);
   }
 
   function confirmar(ctx, pedido) {
@@ -1671,8 +1728,8 @@
     ambiguo: "Pode tocar numa das opções ou me dizer em poucas palavras o que acontece.",
     categoria_problema: "Me diz em poucas palavras o que precisa. Por exemplo: torneira pingando.",
     contexto: "Pode tocar numa das opções.",
-    regiao_quando: "Me diz o bairro e quando fica bom. Por exemplo: Zona Sul, sexta de manhã.",
-    regiao: "Pode me dizer a região? Por exemplo: Zona Sul.",
+    regiao_quando: "Me diz a cidade e quando fica bom. Por exemplo: Timbó, sexta de manhã.",
+    regiao: "Pode me dizer a cidade? Por exemplo: Curitiba.",
     quando: "Quando fica bom? Por exemplo: amanhã à tarde, ou o quanto antes.",
     opcoes: "Pode tocar no nome de quem você prefere, ou escrever, por exemplo: a primeira.",
     sem_opcoes: "Pode tocar num dos horários ou escrever outro dia, por exemplo: sexta de manhã.",
@@ -1827,18 +1884,36 @@
   }
 
   function textoForaDaArea(fora) {
-    const regioes = "Centro, Zona Norte, Zona Sul e Zona Leste";
-    if (fora && fora.tipo === "regiao" && fora.nome) return `A demonstração não tem ${fora.nome}. Ela atende quatro regiões fictícias: ${regioes}.`;
-    if (fora && fora.tipo === "cidade") return `Esta demonstração não atende cidades reais. Ela tem quatro regiões fictícias: ${regioes}.`;
-    if (fora) return `Essa região não faz parte da demonstração. Ela tem quatro regiões fictícias: ${regioes}.`;
-    return `Nesta demonstração eu atendo quatro regiões fictícias: ${regioes}.`;
+    if (fora && fora.tipo === "cidade") return `Ainda não atendo essa cidade. Por enquanto, estou em ${TEXTO_RECORTES}.`;
+    if (fora) return `Não reconheci esse lugar. Por enquanto, estou em ${TEXTO_RECORTES}.`;
+    return `Por enquanto, estou em ${TEXTO_RECORTES}.`;
+  }
+
+  /*
+   * Cobertura por cidade (V5, D6): diz que serviços têm alguém cadastrado em
+   * cada cidade citada, sem prometer vaga. Sem cidade dos recortes, explica a área.
+   */
+  function responderCobertura(ctx, analise, prefixo = "") {
+    const citadas = [...new Set(locais.citados(analise.original).map((item) => item.id))].filter((id) => ctx.catalogo.regioes[id]);
+    if (!citadas.length) {
+      responderForaDaArea(ctx, analise.interpretacao.foraDaArea, prefixo);
+      return;
+    }
+    const juntar = (lista) => (lista.length > 1 ? `${lista.slice(0, -1).join(", ")} e ${lista[lista.length - 1]}` : lista[0]);
+    const frases = citadas.map((id) => {
+      const areas = ctx.catalogo.ordemCategorias.filter((categoria) => ctx.lista.some((item) => item.ativo !== false && item.categoria === categoria && item.regioes.includes(id)));
+      const nome = ctx.catalogo.regioes[id].nome;
+      if (!areas.length) return `em ${nome}, por enquanto, ninguém cadastrado`;
+      return `em ${nome}, ${juntar(areas.map((categoria) => ctx.catalogo.categorias[categoria].minuscula))}`;
+    });
+    ze(ctx, `${prefixo}Hoje tenho profissionais assim: ${frases.join("; ")}. A vaga depende da agenda de cada um. Me conta o que precisa e quando, que eu procuro.`);
   }
 
   function responderForaDaArea(ctx, fora, prefixo = "") {
     const pedido = atual(ctx);
     const vinculo = pedido && pedido.estado === "draft" ? vinculoPedido(pedido, ["draft"], { etapa: "regiao" }) : null;
     if (pedido && pedido.estado === "draft" && pedidoComDados(pedido) && !pedido.regiao) fluxo(ctx, pedido).etapa = "regiao";
-    zeLista(ctx, `${prefixo}${textoForaDaArea(fora)} Qual delas usar?`, "Ver regiões", regioesLista(ctx), vinculo);
+    perguntarCidade(ctx, `${prefixo}${textoForaDaArea(fora)} É para alguma dessas?`, vinculo);
   }
 
   function primeiraMensagem(ctx, analise) {
@@ -2205,7 +2280,7 @@
         ze(ctx, `${prefixo}Pedir pelo Seu Zé não tem custo para você. O valor do serviço você combina com o profissional, e o pagamento não faz parte desta demonstração.`);
         break;
       case "cobertura":
-        responderForaDaArea(ctx, saida.foraDaArea, prefixo);
+        responderCobertura(ctx, analise, prefixo);
         return;
       case "recomendacao":
         responderRecomendacao(ctx, analise, pedido, prefixo);
@@ -2550,7 +2625,7 @@
         }
         if (campos.regiao) respondeu = true;
         if (etapa === "regiao" && !campos.regiao && !temDados(campos) && intencao !== "nao_sei") {
-          zeLista(ctx, "Nesta demonstração eu atendo quatro regiões de exemplo. Qual delas fica mais perto de você?", "Ver regiões", regioesLista(ctx), vinculoPedido(pedido, ["draft"], { etapa: "regiao" }));
+          perguntarCidade(ctx, `Por enquanto, estou em ${TEXTO_RECORTES}. É para alguma dessas?`, vinculoPedido(pedido, ["draft"], { etapa: "regiao" }));
           return;
         }
         break;
@@ -3079,9 +3154,12 @@
         avancarOuBuscar(ctx, pedido, comando.urgente ? "Vou procurar o horário mais cedo possível. " : "");
         return;
       }
+      case "recorte":
+        zeLista(ctx, "Qual cidade?", "Ver cidades", cidadesLista(ctx, comando.recorte), pedido ? vinculoPedido(pedido, ["draft"], { etapa: "regiao" }) : null);
+        return;
       case "regiao":
         if (!pedido) return;
-        salvar(ctx, model.alterar(pedido, { regiao: comando.regiao }).pedido);
+        salvar(ctx, model.alterar(pedido, { regiao: comando.regiao, bairro: comando.regiao === pedido.regiao ? pedido.bairro : (pedido.bairro === "Centro" ? "Centro" : null) }).pedido);
         avancarOuBuscar(ctx, pedido);
         return;
       case "usar_endereco": {
@@ -3582,10 +3660,10 @@
   function responderEndereco(ctx, pedido) {
     const regiao = regiaoDe(ctx, pedido.regiao);
     if (pedido.estado !== "reserved") {
-      proMsg(ctx, ctx.s.proAtivo, `O endereço vai para você depois que o cliente confirmar. Por enquanto: ${regiao.nome}.`);
+      proMsg(ctx, ctx.s.proAtivo, `O endereço vai para você depois que o cliente confirmar. Por enquanto: ${lugarDe(ctx, pedido) || regiao.em}.`);
       return;
     }
-    proMsg(ctx, ctx.s.proAtivo, `Endereço de demonstração: ${ctx.config.ENDERECO_DEMONSTRACAO}, ${regiao.nome}.`);
+    proMsg(ctx, ctx.s.proAtivo, `Endereço de teste: ${ctx.config.ENDERECO_DEMONSTRACAO}${pedido.bairro ? `, ${pedido.bairro}` : ""}, ${regiao.rotulo}.`);
   }
 
   function repassarPergunta(ctx, pedido, texto) {
@@ -3625,7 +3703,7 @@
 
   const PRO = {
     endereco: /\b(endereco|onde (e|fica) a casa|qual (a )?rua|que rua|numero da casa|localizacao exata|cep)\b/,
-    regiao: /\b(bairro|regiao|zona|onde (e|fica))\b/,
+    regiao: /\b(bairro|regiao|cidade|zona|onde (e|fica))\b/,
     urgente: /\burgen\w*\b/,
     foto: /\b(tem foto|foto|fotos|imagem|imagens)\b/,
     pagamento: /\b(quanto (paga|pagam|ganho|recebo|vou receber|vou ganhar|e o servico)|comissao|taxa|pagamento|quanto fica pra mim|quanto e)\b/,
@@ -3727,7 +3805,7 @@
       return;
     }
     if (PRO.regiao.test(normal) && analise.pergunta) {
-      proMsg(ctx, proId, `Região: ${regiaoDe(ctx, pedido.regiao).nome}. O endereço completo chega depois que o cliente confirmar.`);
+      proMsg(ctx, proId, `É ${lugarDe(ctx, pedido)}. O endereço completo chega depois que o cliente confirmar.`);
       return;
     }
     if (PRO.foto.test(normal)) {
@@ -4316,16 +4394,46 @@
       return;
     }
     ctx.s.iniciada = true;
+    /*
+     * Localização do aparelho (V5, D6): a interface já achou o município pelos
+     * limites do IBGE e descartou as coordenadas. Aqui chega só o código,
+     * a precisão e se é preciso confirmar (divisa ou precisão baixa).
+     */
     if (entrada.modo === "atual") {
-      eco(ctx, "cliente", "", { tipo: "localizacao", local: { titulo: "Localização atual", subtitulo: `Precisão de cerca de ${Math.max(1, Math.round(entrada.precisao || 0))} m` } });
+      const achado = entrada.municipioId && regiaoDe(ctx, entrada.municipioId);
+      const precisao = Math.max(1, Math.round(entrada.precisao || 0));
+      eco(ctx, "cliente", "", { tipo: "localizacao", local: { titulo: "Localização atual", subtitulo: achado ? `${achado.rotulo} · precisão de cerca de ${precisao} m` : `Precisão de cerca de ${precisao} m` } });
       let pedido = atual(ctx);
       if (!pedido || !model.emAndamento(pedido)) pedido = novoPedido(ctx);
-      salvar(ctx, model.alterar(pedido, { localizacaoCompartilhada: true }).pedido);
-      zeLista(ctx, "Recebi sua localização. Nesta demonstração os profissionais são fictícios e eu atendo quatro regiões de exemplo. Qual delas fica mais perto de você?", "Ver regiões", regioesLista(ctx), vinculoPedido(pedidoPorId(ctx, pedido.id), ["draft"]));
+      pedido = salvar(ctx, model.alterar(pedido, { localizacaoCompartilhada: true }).pedido);
+      const vinculo = vinculoPedido(pedidoPorId(ctx, pedido.id), ["draft"], { etapa: "regiao" });
+      if (!achado) {
+        perguntarCidade(ctx, `Pela localização, você está fora das cidades que atendo por enquanto (${TEXTO_RECORTES}). É para alguma delas?`, vinculo);
+        return;
+      }
+      if (entrada.confirmar) {
+        zeBotoes(ctx, `Pela localização, parece ${achado.nome}, mas está perto da divisa ou com pouca precisão. É ${achado.em}?`, [
+          { titulo: `Sim, ${achado.nome}`.slice(0, 20), comando: { tipo: "regiao", regiao: achado.id } },
+          { titulo: "Outra cidade", comando: { tipo: "recorte", recorte: achado.recorte } },
+        ], vinculo);
+        return;
+      }
+      if (pedido.estado !== "draft") {
+        alterarPedido(ctx, pedido, { regiao: achado.id, preferencia: {} });
+        return;
+      }
+      salvar(ctx, model.alterar(pedido, { regiao: achado.id }).pedido);
+      if (!pedidoComDados(pedidoPorId(ctx, pedido.id))) {
+        ze(ctx, `Pela localização, é ${achado.em}. A localização exata não fica guardada. Me conta o que está acontecendo aí?`);
+        return;
+      }
+      ze(ctx, `Pela localização, é ${achado.em}. A localização exata não fica guardada.`);
+      avancarOuBuscar(ctx, pedidoPorId(ctx, pedido.id));
       return;
     }
     const regiao = regiaoDe(ctx, entrada.regiao);
-    eco(ctx, "cliente", "", { tipo: "localizacao", local: { titulo: regiao.nome, subtitulo: "Região de demonstração" } });
+    if (!regiao) return;
+    eco(ctx, "cliente", "", { tipo: "localizacao", local: { titulo: regiao.nome, subtitulo: regiao.rotulo } });
     let pedido = atual(ctx);
     if (!pedido || !model.emAndamento(pedido)) pedido = novoPedido(ctx);
     if (pedido.estado !== "draft") {
@@ -4442,7 +4550,7 @@
       const hora = clock.hora(em);
       ctx.s.pedidos.push(model.criarPedido(id, {
         chave: `${clienteId}-h${indice + 1}`, clienteId, profissionalId, versao: 1, estado: "completed", problemaId: item.problemaId,
-        categoria: problema.categoria, detalhes: [...item.detalhes], tipo: problema.tipo, urgencia: "normal", regiao: item.regiao || conta.regiao || "centro",
+        categoria: problema.categoria, detalhes: [...item.detalhes], tipo: problema.tipo, urgencia: "normal", regiao: item.regiao || conta.regiao || ctx.catalogo.recortes.RS.principal, bairro: item.bairro || null,
         vaga: { profissionalId, dia, hora, inicio: em, periodo: agenda.periodoDe(hora, ctx.config) }, estimativa: pro ? pro.precoReferencia : item.valorFinal,
         valorFinal: item.valorFinal, avaliacao: item.avaliacao ?? null,
         eventos: [{ tipo: "completed", em, por: "profissional" }], criadoEm: em - 2 * 24 * HORA_MS, atualizadoEm: em,
@@ -4752,7 +4860,7 @@
     // Descrição pelo estado real da conta (C9), não pela descrição de fábrica.
     for (const perfil of perfis) {
       const conta = ctx.s.contas[contasDemo.contaIdDe(perfil.id)];
-      if (perfil.tipo === "cliente" && conta) perfil.descricao = conta.dadosDigitados || perfil.id !== "mariana" ? "Cliente com conta" : "Cliente com conta e histórico";
+      if (perfil.tipo === "cliente" && conta) perfil.descricao = conta.dadosDigitados || !contasDemo.perfis[perfil.id].conta ? "Cliente com conta" : contasDemo.perfis[perfil.id].descricao;
       if (perfil.tipo === "profissional" && conta && conta.profissional && !conta.profissional.catalogo) {
         perfil.descricao = conta.profissional.situacao === "aprovado" ? "Profissional aprovado" : "Cadastro em análise";
       }

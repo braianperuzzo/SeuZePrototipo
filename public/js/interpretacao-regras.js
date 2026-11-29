@@ -17,6 +17,7 @@
   const catalogo = dep("catalogo", "./data/catalogo.js");
   const profissionaisPadrao = dep("profissionais", "./data/profissionais.js");
   const nlu = dep("nlu", "./nlu.js");
+  const localizacao = dep("localizacao", "./negocio/localizacao.js");
 
   const MARCA_TROCA = /\b(esquece|esquecer|deixa|nao e mais|em vez d|ao inves d|pensando bem|muda tudo|mudei de ideia|cancela (essa|esse|a|o) (busca|pedido)|nao quero mais|na verdade o problema|prefiro resolver|melhor trocar)\b/;
   const MARCA_NOVO = /\b(tambem|outra coisa|mais uma coisa|aproveitando|alem disso)\b/;
@@ -78,6 +79,9 @@
     if (P.perguntaTempo.test(limpo)) return "tempo";
     if (P.perguntaPagamento.test(limpo)) return "pagamento";
     if (P.perguntaCobertura.test(limpo) || (foraDaArea && (pergunta || /\b(moro|fico|sou|estou|atend\w*)\b/.test(limpo)))) return "cobertura";
+    // V5: "tem vaga em Rio dos Cedros?" é pergunta de cobertura por cidade dos recortes.
+    if (pergunta && /\btem (vaga|alguem|gente|profissiona\w*|quem atenda|atendimento)\b/.test(limpo)
+      && catalogo.ordemRegioes.some((id) => catalogo.regioes[id].sinonimos.some((termo) => ` ${limpo} `.includes(` ${termo} `)))) return "cobertura";
     if (P.recomendacao.test(limpo) && (pergunta || nomes.length)) return "recomendacao";
     return null;
   }
@@ -101,6 +105,8 @@
       for (let i = partes.length - 1; i > 0 && !regiao; i -= 1) regiao = nlu.extrairRegiao(partes[i].trim());
     }
     const foraDaArea = lugar.foraDaArea && !regiao ? lugar.foraDaArea : null;
+    // V5: bairro só como a pessoa escreveu ("no Centro", "bairro Velha"); nunca inventado.
+    const bairro = localizacao.bairroDito(texto);
     const nomes = nlu.nomesCitados(limpo, lista);
     const escolha = nlu.extrairEscolha(limpo, lista);
     const detalhes = nlu.extrairDetalhes(limpo);
@@ -134,13 +140,14 @@
         tipo: itens.length > 1 ? nlu.extrairTipo(item.trecho, item.problemaId) : tipoBase,
         urgencia,
         regiao,
+        bairro,
         quando: copiarQuando(quando),
         opcoes: item.opcoes,
         confianca: item.confianca,
       });
     }
-    if (!pedidos.length && (regiao || Object.keys(preferencia).length || urgencia !== null)) {
-      pedidos.push({ categoria: null, problemaId: null, detalhes, tipo: null, urgencia, regiao, quando: copiarQuando(quando), opcoes: null, confianca: 0 });
+    if (!pedidos.length && (regiao || bairro || Object.keys(preferencia).length || urgencia !== null)) {
+      pedidos.push({ categoria: null, problemaId: null, detalhes, tipo: null, urgencia, regiao, bairro, quando: copiarQuando(quando), opcoes: null, confianca: 0 });
     }
     const servicoTermo = itens.some((item) => item.servicoTermo) || nlu.acharObjetos(limpo).objetos.length > 0;
 
