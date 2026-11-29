@@ -19,8 +19,18 @@
   // Formatação do WhatsApp: *negrito*, _itálico_, ~tachado~. Montada por DOM.
   function formatar(destino, texto) {
     const linhas = String(texto ?? "").split("\n");
+    let anteriorVazia = false;
     linhas.forEach((linha, indice) => {
-      if (indice > 0) destino.appendChild(document.createElement("br"));
+      if (!linha.trim() && indice > 0) {
+        anteriorVazia = true;
+        return;
+      }
+      if (indice > 0) {
+        const quebra = document.createElement("br");
+        destino.appendChild(quebra);
+        if (anteriorVazia) destino.appendChild(el("span", "respiro"));
+      }
+      anteriorVazia = false;
       const partes = linha.split(/(\*[^*\n]+\*|_[^_\n]+_|~[^~\n]+~)/);
       for (const parte of partes) {
         if (!parte) continue;

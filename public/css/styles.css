@@ -230,6 +230,7 @@ h1, h2, h3, p { margin: 0; }
 .conteudo { position: relative; }
 .texto, .template-rodape { white-space: normal; }
 .texto strong { font-weight: 600; }
+.texto .respiro { display: block; height: 6px; }
 .espaco-meta { display: inline-block; width: 46px; height: 1px; }
 .espaco-meta-saida { width: 66px; }
 .meta {
@@ -871,7 +872,9 @@ dialog::backdrop { background: rgba(11, 20, 26, 0.45); }
 .flow-optin input { width: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--wa-verde); }
 .flow-optin .flow-erro { grid-column: 2; margin: 0; }
 .flow-link { align-self: flex-start; min-height: 44px; padding: 0; border: 0; background: none; color: var(--wa-verde); font-weight: 500; text-decoration: underline; }
-.flow-navegacao { display: flex; flex-direction: column; margin: 0 -20px; }
+.flow-navegacao { display: flex; flex-direction: column; margin: 0 -20px; padding: 0; list-style: none; }
+.flow-navegacao-linha { display: block; }
+.flow-navegacao-item { width: 100%; }
 .flow-navegacao-item { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 20px; border: 0; border-bottom: 1px solid var(--wa-linha); background: none; text-align: left; }
 .flow-navegacao-textos { flex: 1; display: flex; flex-direction: column; }
 .flow-navegacao-titulo { font-size: 16px; }
@@ -884,6 +887,8 @@ dialog::backdrop { background: rgba(11, 20, 26, 0.45); }
 .flow-gerenciado { display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 12px; color: var(--wa-secundario); }
 .flow-avatar { width: 16px; height: 16px; border-radius: 50%; }
 @media (prefers-color-scheme: dark) {
+  .flow { background: #111b21; }
+  .flow-campo input, .flow-campo select { background: #111b21; }
   .aviso-sistema { --wa-aviso-fundo: #182229; --wa-aviso-texto: #ffd279; }
   .flow-campo input, .flow-campo select, .flow-chips .flow-opcao { border-color: #667781; color: #e9edef; }
   .flow-erro { color: #ff8a80; }

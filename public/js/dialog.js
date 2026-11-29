@@ -3711,6 +3711,15 @@
     const conta = ctx.s.contas[contasDemo.contaIdDe(perfil)];
     const plano = retomada.planejar(ctx.s, perfil, { agora: ctx.agora, config: ctx.config });
     if (!plano.itens.length) return;
+    const inicio = ctx.saidas.length;
+    try {
+      retomarItens(ctx, conversa, perfil, conta, plano, semAviso);
+    } finally {
+      for (const mensagem of ctx.saidas.slice(inicio)) if (!mensagem.atualizacao) mensagem.retomada = true;
+    }
+  }
+
+  function retomarItens(ctx, conversa, perfil, conta, plano, semAviso) {
     if (!semAviso) avisoSistema(ctx, conversa, "Nesta demonstração, as mensagens não ficam guardadas. O Seu Zé retomou seus pedidos.");
     if (plano.modo === "precisa_acesso") {
       const quantos = plano.itens.length;

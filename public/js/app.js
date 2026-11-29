@@ -399,7 +399,8 @@
   function resumoConversa() {
     const lista = store.sessao().mensagens.filter((mensagem) => mensagem.exibida && chaveDe(mensagem) === chaveVisivel() && mensagem.autor !== "sistema").sort((a, b) => a.ordem - b.ordem);
     const ultima = lista[lista.length - 1];
-    if (ultima) {
+    // Mensagens não são guardadas: se só há a retomada, a prévia mostra o estado do pedido.
+    if (ultima && !lista.every((mensagem) => mensagem.retomada)) {
       let texto = ultima.texto ? ultima.texto.replace(/[*_~]/g, "").split("\n")[0] : "";
       if (ultima.tipo === "imagem") texto = `Foto${ultima.texto ? `: ${ultima.texto}` : ""}`;
       if (ultima.tipo === "localizacao") texto = "Localização";

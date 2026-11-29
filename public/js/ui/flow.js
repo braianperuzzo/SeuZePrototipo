@@ -201,14 +201,14 @@
         return link;
       }
       case "NavigationList": {
-        const lista = el("div", "flow-navegacao");
-        lista.setAttribute("role", "list");
+        const lista = el("ul", "flow-navegacao");
         const opcoes = motor.opcoesDe(componente, dados);
         if (!opcoes.length && componente.vazio) lista.appendChild(el("p", "flow-vazio", componente.vazio));
         for (const opcao of opcoes) {
+          const linha = el("li", "flow-navegacao-linha");
           const item = el("button", "flow-navegacao-item");
           item.type = "button";
-          item.setAttribute("role", "listitem");
+          linha.appendChild(item);
           const textos = el("span", "flow-navegacao-textos");
           textos.appendChild(el("span", "flow-navegacao-titulo", opcao.titulo));
           if (opcao.descricao) textos.appendChild(el("span", "flow-navegacao-descricao", opcao.descricao));
@@ -220,7 +220,7 @@
             if (componente.fonte) atual.valores.__pedido = opcao.id;
             irPara(opcao.destino || componente.destino);
           });
-          lista.appendChild(item);
+          lista.appendChild(linha);
         }
         return lista;
       }
