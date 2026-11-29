@@ -102,7 +102,7 @@ Ordem do painel:
 | Preço e confiança antes do pedido | Bruno pergunta quanto custa e se os profissionais são de confiança |
 | Pós-serviço, avaliação e problema | Mariana, qua 16:00; serviço com a Lia terminou |
 
-Em **Mais cenários** (grupo recolhido) ficam os 15 cenários da v3 que não coincidem com estes: conversa livre, sessão expirada, duas áreas, recusa, outro horário, sem profissionais, cancelamento, remarcação, urgente à noite, emergência, serviço não atendido, retomada, profissional novo, Lia com sessão expirada e mudança de agenda. Abrir um cenário substitui os dados da demonstração.
+Em **Mais cenários** (grupo recolhido) ficam os cenários da v3 que não coincidem com estes: conversa livre, serviço que passou e falta concluir, sessão expirada, duas áreas, recusa, outro horário, sem profissionais, cancelamento, remarcação, urgente à noite, emergência, serviço não atendido, retomada, profissional novo, Lia com sessão expirada e mudança de agenda. Abrir um cenário substitui os dados da demonstração.
 
 ## O que fica guardado no navegador
 

@@ -74,6 +74,26 @@ test("C1: chuveiro e prateleira pergunta a pista antes e segue com os dois pedid
   assert.deepEqual(comeco.acoes.map((acao) => acao.titulo), ["Chuveiro", "Prateleira"]);
 });
 
+test("10.5: na segunda vez seguida sem entender, oferece Ver serviços, exemplo e Falar com a equipe, sem repetir a frase", () => {
+  let agora = QUARTA;
+  let sessao = responder(dialog.criarSessao(), { tipo: "sistema", acao: "iniciar" }, agora).sessao;
+  const textos = [];
+  let ultimas = [];
+  for (const texto of ["blablabla xyz", "qwerty asdf", "zzz kkk"]) {
+    const resultado = responder(sessao, { tipo: "texto", conversa: "cliente", texto }, agora += 60000);
+    sessao = resultado.sessao;
+    ultimas = resultado.saidas.filter((mensagem) => mensagem.autor === "ze");
+    textos.push(ultimas.map((mensagem) => mensagem.texto).join(" "));
+  }
+  assert.notEqual(textos[1], textos[2], "nunca a mesma frase duas vezes seguidas");
+  const recuperacao = ultimas.find((mensagem) => mensagem.acoes.some((acao) => acao.titulo === "Falar com a equipe"));
+  assert.ok(recuperacao, "oferece a equipe");
+  assert.deepEqual(recuperacao.acoes.map((acao) => acao.titulo), ["Ver serviços", "Falar com a equipe"]);
+  assert.match(recuperacao.texto, /por exemplo: torneira pingando no Centro, amanhã à tarde/);
+  const equipe = responder(sessao, { tipo: "acao", mensagemId: recuperacao.id, acaoId: recuperacao.acoes[1].id }, agora += 60000);
+  assert.match(equipe.saidas.filter((mensagem) => mensagem.autor === "ze").map((mensagem) => mensagem.texto).join("\n"), /^\*Equipe ZeTech\*\n/m);
+});
+
 test("C2: barreira de erro mostra a mensagem, responde e preserva a sessão", () => {
   const motorQuebrado = {
     responder(sessao, entrada) {
