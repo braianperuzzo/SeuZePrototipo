@@ -1,0 +1,175 @@
+"use strict";
+
+/*
+ * Retomada do atendimento depois de recarregar (seção 6.9) e dados das telas
+ * de conta. As mensagens não são guardadas: o atendimento é reconstruído a
+ * partir dos pedidos da conta. Retomar não cria eventos nem pedidos.
+ */
+(function (root) {
+  const SeuZe = root.SeuZe || (root.SeuZe = {});
+  function dep(nome, caminho) {
+    return SeuZe[nome] || (typeof require === "function" ? require(caminho) : undefined);
+  }
+  const configPadrao = dep("config", "./config.js");
+  const clock = dep("clock", "./clock.js");
+  const catalogoPadrao = dep("catalogo", "./data/catalogo.js");
+  const contasDemo = dep("contasDemo", "./data/contas-demo.js");
+  const contas = dep("contas", "./contas.js");
+  const model = dep("model", "./model.js");
+  const repositorio = dep("pedidos", "./pedidos.js");
+
+  const DIA_MS = 24 * 3600 * 1000;
+  const TIPO_CLIENTE = Object.freeze({ selected: "rascunho", pending: "pendente", countered: "contraproposta", accepted: "aceito", reserved: "reservado" });
+  const TIPO_PROFISSIONAL = Object.freeze({ pending: "pendente", countered: "contraproposta", accepted: "aceito", reserved: "reservado" });
+
+  /*
+   * Plano de retomada de um perfil: { modo, itens: [{ pedidoId, tipo }] }.
+   * modo: "sessao_ativa", "precisa_acesso" (conta com sessão vencida) ou "sem_conta".
+   */
+  function planejar(sessao, perfil, opcoes = {}) {
+    const agora = opcoes.agora;
+    const config = opcoes.config || configPadrao;
+    const dados = contasDemo.perfis[perfil];
+    if (!dados) return { modo: "sem_conta", itens: [] };
+    const contaId = contasDemo.contaIdDe(perfil);
+    const conta = sessao.contas[contaId] || null;
+    let lista;
+    let tipos;
+    if (dados.tipo === "cliente") {
+      lista = sessao.pedidos.filter((pedido) => pedido.clienteId === contaId);
+      tipos = TIPO_CLIENTE;
+    } else {
+      const profissionalId = contasDemo.profissionalIdDe(perfil);
+      lista = conta ? sessao.pedidos.filter((pedido) => pedido.profissionalId === profissionalId) : [];
+      tipos = TIPO_PROFISSIONAL;
+    }
+    const itens = [];
+    for (const pedido of lista) {
+      if (tipos[pedido.estado]) itens.push({ pedidoId: pedido.id, tipo: tipos[pedido.estado] });
+      else if (dados.tipo === "cliente" && pedido.estado === "completed" && pedido.avaliacao === null && agora - (pedido.atualizadoEm || 0) < 3 * DIA_MS) {
+        itens.push({ pedidoId: pedido.id, tipo: "avaliar" });
+      }
+    }
+    if (!conta) return { modo: "sem_conta", itens: dados.tipo === "cliente" ? itens.filter((item) => item.tipo === "rascunho") : [] };
+    const ativa = contas.sessaoAtiva(conta, agora, config);
+    return { modo: ativa ? "sessao_ativa" : "precisa_acesso", itens };
+  }
+
+  function nomeProfissional(lista, id, removido) {
+    if (removido) return "profissional removido";
+    const pessoa = lista.find((item) => item.id === id);
+    return pessoa ? pessoa.nome : "profissional";
+  }
+
+  function nomeCliente(sessao, pedido) {
+    if (pedido.clienteRemovido || !pedido.clienteId) return "cliente removido";
+    const conta = sessao.contas[pedido.clienteId];
+    if (conta) return conta.nome;
+    const perfil = contasDemo.perfilDaConta(pedido.clienteId);
+    return perfil ? contasDemo.perfis[perfil].nomePerfil : "cliente de demonstração";
+  }
+
+  function quando(pedido, agora) {
+    const vaga = pedido.estado === "countered" ? pedido.vagaProposta : pedido.vaga;
+    if (!vaga) return "";
+    return `${clock.rotuloDia(vaga.dia, agora)} ${vaga.hora}`;
+  }
+
+  const ESTADO = Object.freeze({
+    selected: "ainda não enviado", pending: "aguardando resposta", countered: "outro horário proposto", accepted: "aceito, falta confirmar",
+    reserved: "confirmado", completed: "concluído", cancelled: "cancelado", declined: "recusado",
+  });
+
+  function titulo(catalogo, pedido) {
+    const problema = catalogo.problema(pedido.problemaId);
+    return problema ? problema.titulo : catalogo.categorias[pedido.categoria].nome;
+  }
+
+  // Ações possíveis de um pedido em andamento, como mensagem que volta ao chat.
+  function acoesDoPedido(pedido, primeiroNome) {
+    const acoes = [];
+    if (pedido.estado === "accepted") acoes.push({ titulo: "Confirmar", texto: "Pode confirmar" });
+    if (pedido.estado === "countered") acoes.push({ titulo: "Aceitar horário", texto: "Serve o novo horário" });
+    if (["pending", "countered", "accepted", "reserved", "selected"].includes(pedido.estado)) {
+      acoes.push({ titulo: "Cancelar", texto: `Quero cancelar o pedido com ${primeiroNome}` });
+    }
+    if (pedido.estado === "reserved") acoes.push({ titulo: "Remarcar", texto: "Quero remarcar" });
+    return acoes;
+  }
+
+  /*
+   * Dados das telas de "Minha conta" e "Conta do profissional". Recebe a conta
+   * e só devolve pedidos em que ela é parte.
+   */
+  function dadosDaConta(sessao, conta, opcoes = {}) {
+    const agora = opcoes.agora;
+    const config = opcoes.config || configPadrao;
+    const catalogo = opcoes.catalogo || catalogoPadrao;
+    const lista = opcoes.profissionais || [];
+    const pedidos = repositorio.daConta(sessao.pedidos, conta);
+    if (conta.tipo === "cliente") {
+      const emAndamento = pedidos.filter((pedido) => model.ativoOuReservado(pedido) && pedido.estado !== "draft").map((pedido) => {
+        const profissional = nomeProfissional(lista, pedido.profissionalId, pedido.profissionalRemovido);
+        return {
+          id: pedido.id,
+          titulo: `${titulo(catalogo, pedido)} · ${profissional}`,
+          descricao: `${quando(pedido, agora)} · ${ESTADO[pedido.estado]}`,
+          linhas: [
+            catalogo.resumir(pedido.problemaId, pedido.detalhes, pedido.tipo),
+            `Quando: ${quando(pedido, agora)}`,
+            `Urgência: ${pedido.urgencia === "urgente" ? "sim" : "não"}`,
+            `Situação: ${ESTADO[pedido.estado]}`,
+            `Estimativa de mão de obra: ${model.formatarMoeda(pedido.estimativa)}`,
+            pedido.fotos ? `${pedido.fotos === 1 ? "1 foto enviada" : `${pedido.fotos} fotos enviadas`}, não guardada nesta demonstração` : "Sem fotos",
+          ],
+          acoes: acoesDoPedido(pedido, profissional.split(" ")[0]),
+        };
+      });
+      const historico = repositorio.historico(sessao.pedidos, conta).map((pedido) => ({
+        id: pedido.id,
+        titulo: `${titulo(catalogo, pedido)} · ${nomeProfissional(lista, pedido.profissionalId, pedido.profissionalRemovido)}`,
+        descricao: pedido.estado === "cancelled"
+          ? `${clock.rotuloDia(clock.chaveDia(pedido.atualizadoEm || agora), agora)} · cancelado`
+          : `${clock.rotuloDia(clock.chaveDia(pedido.atualizadoEm || agora), agora)} · ${model.formatarMoeda(pedido.valorFinal)} · ${pedido.avaliacao ? `nota ${pedido.avaliacao}` : "sem avaliação"}`,
+      }));
+      return {
+        tipo: "cliente",
+        emAndamento,
+        historico,
+        dados: { nome: conta.nome, regiao: conta.regiao, endereco: config.ENDERECO_DEMONSTRACAO },
+        preferencias: { periodo: conta.preferencias.periodo, lembrar: conta.lembrarPreferencias },
+      };
+    }
+    const profissionalId = conta.profissional.id;
+    const ganhos = repositorio.ganhosDoMes(sessao.pedidos, profissionalId, agora, config);
+    const ajuste = sessao.agenda.ajustes[profissionalId] || null;
+    const pessoa = lista.find((item) => item.id === profissionalId);
+    const diasAtuais = ajuste && ajuste.dias ? ajuste.dias
+      : pessoa ? [1, 2, 3, 4, 5, 6].filter((dia) => (pessoa.agenda[dia] || []).length) : conta.profissional.dias;
+    const periodosAtuais = ajuste && ajuste.periodos ? ajuste.periodos : conta.profissional.periodos.length ? conta.profissional.periodos : ["manha", "tarde"];
+    return {
+      tipo: "profissional",
+      pedidos: pedidos.filter((pedido) => model.ativoOuReservado(pedido) && pedido.estado !== "draft").map((pedido) => ({
+        id: pedido.id,
+        titulo: `${titulo(catalogo, pedido)} · ${nomeCliente(sessao, pedido)}`,
+        descricao: `${quando(pedido, agora)} · ${ESTADO[pedido.estado]}`,
+      })),
+      agenda: { dias: diasAtuais, periodos: periodosAtuais },
+      ganhos: {
+        linhas: ganhos.itens.map(({ pedido, valores }) => `${clock.rotuloDia(clock.chaveDia(pedido.atualizadoEm || agora), agora)} · ${titulo(catalogo, pedido)}: ${model.formatarMoeda(valores.valorFinal, true)}, comissão ${model.formatarMoeda(valores.comissao, true)}, você recebe ${model.formatarMoeda(valores.liquido, true)}`),
+        total: `Total do mês: ${model.formatarMoeda(ganhos.total, true)}. Comissão: ${model.formatarMoeda(ganhos.comissao, true)}. Você recebe: ${model.formatarMoeda(ganhos.liquido, true)}.`,
+      },
+      perfil: {
+        nome: conta.nome,
+        regioes: conta.profissional.catalogo && pessoa ? [...pessoa.regioes] : [...conta.profissional.regioes],
+        valorBase: conta.profissional.catalogo && pessoa ? pessoa.precoReferencia : conta.profissional.valorBase,
+        editavel: !conta.profissional.catalogo,
+        verificado: conta.profissional.identidadeVerificada === true,
+      },
+    };
+  }
+
+  const retomada = { planejar, dadosDaConta };
+  SeuZe.retomada = retomada;
+  if (typeof module === "object" && module.exports) module.exports = retomada;
+})(globalThis);

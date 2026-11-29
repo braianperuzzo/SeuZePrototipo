@@ -20,7 +20,12 @@
     return null;
   }
 
-  function gerarVagas(profissional, agora, config) {
+  function ocupada(ocupadas, profissionalId, inicio) {
+    return (ocupadas || []).some((item) => item.profissionalId === profissionalId && item.inicio === inicio);
+  }
+
+  // Vagas livres de um profissional. ocupadas: [{ profissionalId, inicio }] de outros pedidos.
+  function gerarVagas(profissional, agora, config, ocupadas = []) {
     const limite = agora + config.ANTECEDENCIA_MINIMA_MIN * clock.MINUTO;
     const hoje = clock.chaveDia(agora);
     const vagas = [];
@@ -29,7 +34,7 @@
       const horarios = profissional.agenda[clock.diaDaSemana(dia)] || [];
       for (const hora of horarios) {
         const inicio = clock.dataDaChave(dia, hora);
-        if (inicio < limite) continue;
+        if (inicio < limite || ocupada(ocupadas, profissional.id, inicio)) continue;
         vagas.push(Object.freeze({ profissionalId: profissional.id, dia, hora, inicio, periodo: periodoDe(hora, config) }));
       }
     }
@@ -113,7 +118,7 @@
     const urgente = pedido.urgencia === "urgente";
     const opcoes = [];
     for (const pessoa of candidatos(pedido, contexto)) {
-      const vagas = gerarVagas(pessoa, agora, config).filter((vaga) => vagaCompativel(vaga, pedido.preferencia, urgente));
+      const vagas = gerarVagas(pessoa, agora, config, contexto.ocupadas).filter((vaga) => vagaCompativel(vaga, pedido.preferencia, urgente));
       if (!vagas.length) continue;
       const vaga = vagas.reduce((melhor, atual) => (chaveVaga(atual, pedido, agora) < chaveVaga(melhor, pedido, agora) ? atual : melhor));
       opcoes.push({ pessoa, vaga, chave: chaveVaga(vaga, pedido, agora), especialidade: temEspecialidade(pessoa, pedido, catalogo) });
@@ -142,7 +147,7 @@
 
   function todasAsVagas(pedido, contexto) {
     const vagas = [];
-    for (const pessoa of candidatos(pedido, contexto)) vagas.push(...gerarVagas(pessoa, contexto.agora, contexto.config));
+    for (const pessoa of candidatos(pedido, contexto)) vagas.push(...gerarVagas(pessoa, contexto.agora, contexto.config, contexto.ocupadas));
     return vagas.sort((a, b) => a.inicio - b.inicio);
   }
 
@@ -199,14 +204,14 @@
 
   // Vagas livres de um profissional, para "Outro horário" (até 10).
   function vagasDoProfissional(profissional, contexto, excluirInicio) {
-    return gerarVagas(profissional, contexto.agora, contexto.config)
+    return gerarVagas(profissional, contexto.agora, contexto.config, contexto.ocupadas)
       .filter((vaga) => vaga.inicio !== excluirInicio)
       .slice(0, 10);
   }
 
   // Melhor vaga de um profissional para uma preferência (remarcação com o mesmo profissional).
   function vagaParaPreferencia(profissional, pedido, contexto) {
-    const vagas = gerarVagas(profissional, contexto.agora, contexto.config)
+    const vagas = gerarVagas(profissional, contexto.agora, contexto.config, contexto.ocupadas)
       .filter((vaga) => vagaCompativel(vaga, pedido.preferencia, pedido.urgencia === "urgente"));
     if (!vagas.length) return null;
     return vagas.reduce((melhor, atual) => (chaveVaga(atual, pedido, contexto.agora) < chaveVaga(melhor, pedido, contexto.agora) ? atual : melhor));
@@ -214,12 +219,89 @@
 
   // Próxima vaga do profissional depois da reservada (resposta "outro horário" simulada).
   function proximaVagaDepois(profissional, vaga, contexto) {
-    return gerarVagas(profissional, contexto.agora, contexto.config).find((item) => item.inicio > vaga.inicio) || null;
+    return gerarVagas(profissional, contexto.agora, contexto.config, contexto.ocupadas).find((item) => item.inicio > vaga.inicio) || null;
+  }
+
+  // A vaga ainda está livre e existe na agenda atual do profissional?
+  function vagaLivre(vaga, contexto) {
+    if (!vaga) return false;
+    const pessoa = contexto.profissionais.find((item) => item.id === vaga.profissionalId);
+    if (!pessoa || !pessoa.ativo) return false;
+    return gerarVagas(pessoa, contexto.agora, contexto.config, contexto.ocupadas).some((item) => item.inicio === vaga.inicio);
+  }
+
+  const HORARIOS_NOVOS = Object.freeze({ manha: Object.freeze(["09:00", "11:00"]), tarde: Object.freeze(["14:00", "16:00"]) });
+
+  function filtrarAgenda(agendaBase, ajuste, config) {
+    const resultado = {};
+    for (const [dia, horarios] of Object.entries(agendaBase)) {
+      const numero = Number(dia);
+      const diaOk = !ajuste.dias || ajuste.dias.includes(numero);
+      resultado[dia] = Object.freeze(diaOk ? horarios.filter((hora) => !ajuste.periodos || ajuste.periodos.includes(periodoDe(hora, config))) : []);
+    }
+    return Object.freeze(resultado);
+  }
+
+  function agendaDeCadastro(dias, periodos) {
+    const resultado = { 0: Object.freeze([]) };
+    for (let dia = 1; dia <= 6; dia += 1) {
+      resultado[dia] = Object.freeze(dias.includes(dia) ? periodos.flatMap((periodo) => HORARIOS_NOVOS[periodo] || []) : []);
+    }
+    return Object.freeze(resultado);
+  }
+
+  /*
+   * Lista de profissionais que a busca enxerga: os do catálogo com os ajustes
+   * de agenda feitos pelos profissionais, mais os cadastrados e aprovados.
+   * Cadastro em análise não aparece (D9).
+   */
+  function profissionaisEfetivos(base, contas = {}, ajustes = {}, config) {
+    const lista = base.map((pessoa) => {
+      const ajuste = ajustes[pessoa.id];
+      if (!ajuste) return pessoa;
+      return Object.freeze({ ...pessoa, ativo: pessoa.ativo && !ajuste.inativo, agenda: filtrarAgenda(pessoa.agenda, ajuste, config) });
+    });
+    for (const conta of Object.values(contas)) {
+      const p = conta.profissional;
+      if (!p || p.catalogo || p.situacao !== "aprovado") continue;
+      const categoria = (p.areas || [])[0];
+      if (!categoria) continue;
+      const ajuste = ajustes[p.id] || {};
+      lista.push(Object.freeze({
+        id: p.id, nome: conta.nome, categoria, especialidades: Object.freeze([...(p.especialidades || [])]),
+        tipos: Object.freeze(["reparo", "instalacao", "troca", "diagnostico"]), regioes: Object.freeze([...(p.regioes || [])]),
+        agenda: agendaDeCadastro(ajuste.dias || p.dias || [], ajuste.periodos || p.periodos || []),
+        precoReferencia: p.valorBase, avaliacaoSimulada: null, servicosSimulados: 0, anosExperiencia: null,
+        identidadeVerificada: p.identidadeVerificada === true, tempoRespostaSimulado: "poucos minutos", respostaSimulada: "aceita",
+        ativo: true, genero: /a$/.test(conta.nome.split(" ")[0]) ? "f" : "m", cor: "#4a5f8c", cadastrado: true,
+      }));
+    }
+    return lista;
+  }
+
+  /*
+   * Consequências de uma mudança de agenda (seção 6.7): reservas que impedem
+   * tirar o horário e pedidos em andamento que voltam para o cliente.
+   */
+  function consequenciasAgenda(pedidos, pessoa, ajuste, contexto) {
+    const nova = filtrarAgenda(pessoa.agenda, ajuste, contexto.config);
+    const continua = (vaga) => (nova[clock.diaDaSemana(vaga.dia)] || []).includes(vaga.hora);
+    const bloqueios = [];
+    const afetados = [];
+    for (const pedido of pedidos) {
+      if (pedido.profissionalId !== pessoa.id) continue;
+      const vaga = pedido.estado === "countered" ? pedido.vagaProposta : pedido.vaga;
+      if (!vaga || vaga.inicio < contexto.agora || continua(vaga)) continue;
+      if (pedido.estado === "reserved") bloqueios.push(pedido);
+      else if (["pending", "countered", "accepted"].includes(pedido.estado)) afetados.push(pedido);
+    }
+    return { bloqueios, afetados };
   }
 
   const agenda = {
     periodoDe, gerarVagas, vagaCompativel, buscar, alternativas, diasComVaga, periodosComVaga,
-    vagasDoProfissional, vagaParaPreferencia, proximaVagaDepois, todasAsVagas,
+    vagasDoProfissional, vagaParaPreferencia, proximaVagaDepois, todasAsVagas, vagaLivre, filtrarAgenda, agendaDeCadastro,
+    profissionaisEfetivos, consequenciasAgenda,
     periodoEm, descreverQuando, descreverVaga, descreverVagaMaiuscula, rotuloAlternativa,
   };
 
