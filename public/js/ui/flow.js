@@ -172,6 +172,8 @@
         if (componente.ajuda) {
           const ajuda = el("span", "flow-ajuda", componente.ajuda);
           ajuda.id = `${entrada.id}-ajuda`;
+          // O erro ocupa o lugar da ajuda, para a tela não pular quando ele aparece.
+          ajuda.hidden = Boolean(erroDoCampo(componente.nome));
           caixa.appendChild(ajuda);
         }
         descrito(entrada, componente.nome, componente.ajuda);
@@ -273,6 +275,8 @@
       caixa.textContent = texto || "";
       caixa.hidden = !texto;
     }
+    const ajuda = document.getElementById(`${idCampo(nome)}-ajuda`);
+    if (ajuda) ajuda.hidden = Boolean(texto);
     if (controle) {
       if (texto) controle.setAttribute("aria-invalid", "true");
       else controle.removeAttribute("aria-invalid");

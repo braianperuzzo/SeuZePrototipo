@@ -493,7 +493,7 @@ test("perguntas do profissional respondidas pelo próprio pedido; endereço só 
 test("profissional novo: cadastro em análise, aprovação simulada e pedido para ele", () => {
   const c = new Conversa(QUARTA, "carlos");
   c.texto("quero trabalhar com vocês", "profissional");
-  assert.equal(c.ultimoFlow().texto, "Que bom! São 4 telas rápidas: serviços, regiões, horários e valor.");
+  assert.equal(c.ultimoFlow().texto, "Que bom! São 4 telas rápidas: seus dados, o que você faz, onde e quando, e valor.");
   c.flow({ nome: "Carlos Mendes", areas: ["eletricidade"], especialidades: ["tomadas"], regioes: ["centro"], dias: ["1", "2", "3", "4", "5", "6"], periodos: ["manha", "tarde"], valorBase: 150, termos: true, pin: "4721" });
   assert.match(c.textos("profissional")[0], /Cadastro recebido, Carlos\. Antes de liberar pedidos, a equipe da ZeTech confere seus documentos/);
   c.perfil("bruno");

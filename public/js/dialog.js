@@ -640,7 +640,7 @@
 
   function abrirCadastroProfissional(ctx) {
     const pin = contas.gerarPin(ctx.aleatorio, contas.pinsEmUso(ctx.s.contas));
-    abrirFlow(ctx, "profissional", "cadastro_profissional", "Que bom! São 4 telas rápidas: serviços, regiões, horários e valor.", "Fazer cadastro", {
+    abrirFlow(ctx, "profissional", "cadastro_profissional", "Que bom! São 4 telas rápidas: seus dados, o que você faz, onde e quando, e valor.", "Fazer cadastro", {
       whatsapp: contasDemo.whatsappFicticio(ctx.s.proMontado), nome: contasDemo.perfis[ctx.s.proMontado].nomePerfil, pin,
     });
   }
