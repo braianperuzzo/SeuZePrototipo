@@ -30,7 +30,7 @@
   }
  },
  {
-  "frase": "Estou no Centro e quero instalar uma luminária amanhã",
+  "frase": "Estou em Curitiba e quero instalar uma luminária amanhã",
   "etapa": "problema",
   "intencao": "dados",
   "grupo": "geral",
@@ -38,7 +38,7 @@
    "categoria": "eletricidade",
    "problemaId": "luminaria",
    "tipo": "instalacao",
-   "regiao": "centro",
+   "regiao": "4106902",
    "dia": "2026-12-03"
   }
  },
@@ -165,12 +165,12 @@
   }
  },
  {
-  "frase": "muda pra zona sul",
+  "frase": "muda pra Timbó",
   "etapa": "resumo",
   "intencao": "alterar",
   "grupo": "geral",
   "campos": {
-   "regiao": "sul"
+   "regiao": "4218202"
   }
  },
  {
@@ -937,39 +937,39 @@
   "campos": {}
  },
  {
-  "frase": "Zona Sul",
+  "frase": "Caxias do Sul",
   "etapa": "regiao",
   "intencao": "dados",
   "grupo": "geral",
   "campos": {
-   "regiao": "sul"
+   "regiao": "4305108"
   }
  },
  {
-  "frase": "zn",
+  "frase": "sjp",
   "etapa": "regiao",
   "intencao": "dados",
   "grupo": "geral",
   "campos": {
-   "regiao": "norte"
+   "regiao": "4125506"
   }
  },
  {
-  "frase": "moro na zona leste",
+  "frase": "moro em pinhais",
   "etapa": "regiao",
   "intencao": "dados",
   "grupo": "geral",
   "campos": {
-   "regiao": "leste"
+   "regiao": "4119152"
   }
  },
  {
-  "frase": "centrinho",
+  "frase": "caxias",
   "etapa": "regiao",
   "intencao": "dados",
   "grupo": "geral",
   "campos": {
-   "regiao": "centro"
+   "regiao": "4305108"
   }
  },
  {
@@ -978,7 +978,7 @@
   "intencao": "dados",
   "grupo": "geral",
   "campos": {
-   "regiao": "centro"
+   "regiao": null
   }
  },
  {
@@ -1265,21 +1265,21 @@
   }
  },
  {
-  "frase": "troca pra zona norte",
+  "frase": "troca pra Blumenau",
   "etapa": "pending",
   "intencao": "alterar",
   "grupo": "geral",
   "campos": {
-   "regiao": "norte"
+   "regiao": "4202404"
   }
  },
  {
-  "frase": "na verdade é no centro",
+  "frase": "na verdade é em Pomerode",
   "etapa": "selected",
   "intencao": "alterar",
   "grupo": "geral",
   "campos": {
-   "regiao": "centro"
+   "regiao": "4213203"
   }
  },
  {
@@ -1530,27 +1530,27 @@
   "campos": {}
  },
  {
-  "frase": "Oi, preciso de um encanador para consertar uma torneira que está pingando. Moro no Centro e queria amanhã à tarde.",
+  "frase": "Oi, preciso de um encanador para consertar uma torneira que está pingando. Moro no Centro de Caxias do Sul e queria amanhã à tarde.",
   "etapa": "problema",
   "intencao": "dados",
   "grupo": "geral",
   "campos": {
    "categoria": "hidraulica",
    "problemaId": "torneira",
-   "regiao": "centro",
+   "regiao": "4305108",
    "dia": "2026-12-03",
    "periodo": "tarde",
    "urgencia": null
   }
  },
  {
-  "frase": "agora quero instalar uma prateleira na zona sul quinta de manhã",
+  "frase": "agora quero instalar uma prateleira em Farroupilha quinta de manhã",
   "etapa": "problema",
   "intencao": "dados",
   "grupo": "falso_urgencia",
   "campos": {
    "problemaId": "prateleira",
-   "regiao": "sul",
+   "regiao": "4307906",
    "dia": "2026-12-03",
    "periodo": "manha",
    "urgencia": null
@@ -1620,14 +1620,14 @@
   }
  },
  {
-  "frase": "Preciso trocar um chuveiro que queimou. Moro na Zona Sul, pode ser sábado de manhã?",
+  "frase": "Preciso trocar um chuveiro que queimou. Moro em Bento Gonçalves, pode ser sábado de manhã?",
   "etapa": "problema",
   "intencao": "dados",
   "grupo": "geral",
   "campos": {
    "categoria": "eletricidade",
    "problemaId": "chuveiro_eletrico",
-   "regiao": "sul",
+   "regiao": "4302105",
    "dia": "2026-12-05",
    "periodo": "manha"
   }
@@ -1750,13 +1750,13 @@
   }
  },
  {
-  "frase": "minha pia tá entupida desde ontem, zona norte, sexta qualquer hora",
+  "frase": "minha pia tá entupida desde ontem, em colombo, sexta qualquer hora",
   "etapa": "problema",
   "intencao": "dados",
   "grupo": "geral",
   "campos": {
    "problemaId": "entupimento",
-   "regiao": "norte",
+   "regiao": "4105805",
    "dia": "2026-12-04"
   }
  },
@@ -1936,13 +1936,13 @@
   }
  },
  {
-  "frase": "suporte de TV na sala, zona leste, segunda de manhã",
+  "frase": "suporte de TV na sala, em Indaial, segunda de manhã",
   "etapa": "problema",
   "intencao": "dados",
   "grupo": "geral",
   "campos": {
    "problemaId": "tv",
-   "regiao": "leste",
+   "regiao": "4207502",
    "dia": "2026-12-07",
    "periodo": "manha"
   }

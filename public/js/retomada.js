@@ -51,7 +51,8 @@
       }
     }
     if (!conta) return { modo: "sem_conta", itens: dados.tipo === "cliente" ? itens.filter((item) => item.tipo === "rascunho") : [] };
-    const ativa = contas.sessaoAtiva(conta, agora, config);
+    // Sessão no relógio real (D7); sem ele (testes antigos), o da demonstração.
+    const ativa = contas.sessaoAtiva(conta, opcoes.agoraReal ?? agora, config, opcoes.abaId || null);
     return { modo: ativa ? "sessao_ativa" : "precisa_acesso", itens };
   }
 
@@ -164,6 +165,8 @@
         regioes: conta.profissional.catalogo && pessoa ? [...pessoa.regioes] : [...conta.profissional.regioes],
         valorBase: conta.profissional.catalogo && pessoa ? pessoa.precoReferencia : conta.profissional.valorBase,
         editavel: !conta.profissional.catalogo,
+        // V5: recorte das cidades que atende (a tela mostra as cinco cidades dele).
+        recorte: (() => { const primeira = (conta.profissional.catalogo && pessoa ? pessoa.regioes : conta.profissional.regioes)[0]; return primeira && catalogo.regioes[primeira] ? catalogo.regioes[primeira].recorte : null; })(),
         verificado: conta.profissional.identidadeVerificada === true,
       },
     };

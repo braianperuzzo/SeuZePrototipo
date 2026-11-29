@@ -7,6 +7,9 @@
  * Na v4, acrescenta a jornada completa da seção 5.3 (cliente, atalho ⇄,
  * profissional, confirmação, serviço e avaliação) em toques, contando também
  * os da demonstração. Imprime os números e compara com a v3 e a v2.
+ * V5: o cadastro passa a pedir e-mail, senha e confirmação e mostra o código
+ * de recuperação uma vez (D5); o fechamento ganha a aprovação do valor e o
+ * pagamento de teste (D1 e D2). As referências da V5 registram esses passos.
  * Execução: node --test tests/browser/metricas.test.js
  */
 const assert = require("node:assert/strict");
@@ -16,13 +19,17 @@ const { pathToFileURL } = require("node:url");
 const playwright = require("playwright");
 
 const url = `${pathToFileURL(resolve(__dirname, "../../public/index.html")).href}?relogio=2026-12-02T10:00`;
-const REFERENCIA = "Oi, preciso de um encanador para consertar uma torneira que está pingando. Moro no Centro e queria amanhã à tarde.";
+const REFERENCIA = "Oi, preciso de um encanador para consertar uma torneira que está pingando. Moro no Centro de Caxias do Sul e queria amanhã à tarde.";
+const SENHA_TESTE = "teste2026x";
 // Referências da seção 5.10 (não são metas absolutas) e linha de base da v2 medida na etapa 0.
+// V5: "Novo" ganha e-mail, senha, confirmação e o "Anotei" do código (+4 ações; D5, sem PIN atribuído).
 const REFERENCIAS = {
   "Recorrente, sessão válida": { acoes: 3, mensagens: 4 },
   "Recorrente, sessão expirada": { acoes: 6, mensagens: 5 },
-  Novo: { acoes: 6, mensagens: 6 },
+  Novo: { acoes: 10, mensagens: 6 },
 };
+// Jornadas que criam conta com senha não se comparam com a v2, que não tinha contas.
+const COM_CADASTRO = new Set(["Novo"]);
 const LINHA_DE_BASE_V2 = { acoes: 8, mensagens: 13 };
 // v3 medida em docs/decisoes-v3.md (mesmas jornadas, mesma mensagem).
 const V3 = { "Recorrente, sessão válida": { acoes: 3, mensagens: 4 }, "Recorrente, sessão expirada": { acoes: 6, mensagens: 5 }, Novo: { acoes: 6, mensagens: 6 } };
@@ -73,6 +80,8 @@ async function jornada(nome, preparar, percorrer) {
     if (await painel.isVisible()) await painel.getByRole("button", { name: "Fechar controles de demonstração" }).click();
   };
   let acoes = 0;
+  // Mensagens já na tela quando a preparação termina (avisos de retomada) não entram na conta.
+  let mensagensAntes = 0;
   const conta = {
     async enviar(texto) {
       await pagina.locator("#campo").fill(texto);
@@ -96,13 +105,23 @@ async function jornada(nome, preparar, percorrer) {
     async rodape(rotulo) {
       await pagina.locator("#flow").getByRole("button", { name: rotulo, exact: true }).click();
       acoes += 1;
+      await pagina.waitForFunction(() => { const b = document.querySelector("#flow .flow-botao-principal"); return !document.querySelector("#flow").open || !b || b.getAttribute("aria-busy") !== "true"; }, null, { timeout: 15000 });
+      await esperar();
+    },
+    async anotei() {
+      await pagina.locator("#confirmar").getByRole("button", { name: "Anotei" }).click({ timeout: 15000 });
+      acoes += 1;
       await esperar();
     },
     demo,
+    async zerar() {
+      acoes = 0;
+      mensagensAntes = await pagina.locator("#mensagens .linha-entrada").count();
+    },
   };
   await preparar(conta);
   await percorrer(conta);
-  const mensagens = await pagina.locator("#mensagens .linha-entrada").count();
+  const mensagens = (await pagina.locator("#mensagens .linha-entrada").count()) - mensagensAntes;
   const confirmado = await pagina.evaluate(() => window.SeuZe.app.sessao().pedidos.some((pedido) => pedido.estado === "reserved"));
   await contexto.close();
   assert.ok(confirmado, `${nome}: jornada terminou confirmada`);
@@ -114,7 +133,8 @@ function conferir(nome, medido) {
   const ref = REFERENCIAS[nome];
   assert.ok(medido.acoes <= ref.acoes, `${nome}: ${medido.acoes} ações, referência ${ref.acoes} (sem justificativa registrada)`);
   assert.ok(medido.mensagens <= ref.mensagens, `${nome}: ${medido.mensagens} mensagens, referência ${ref.mensagens}`);
-  assert.ok(medido.acoes < LINHA_DE_BASE_V2.acoes && medido.mensagens < LINHA_DE_BASE_V2.mensagens, `${nome}: menos que a v2`);
+  if (!COM_CADASTRO.has(nome)) assert.ok(medido.acoes < LINHA_DE_BASE_V2.acoes && medido.mensagens < LINHA_DE_BASE_V2.mensagens, `${nome}: menos que a v2`);
+  else assert.ok(medido.mensagens < LINHA_DE_BASE_V2.mensagens, `${nome}: menos mensagens que a v2`);
 }
 
 test("recorrente com sessão válida", async () => {
@@ -128,14 +148,25 @@ test("recorrente com sessão válida", async () => {
 });
 
 test("recorrente com sessão expirada", async () => {
+  // V5 (D5): conta de fábrica não tem senha; a preparação cria uma conta com senha, expira a sessão e limpa a tela.
   const medido = await jornada("Recorrente, sessão expirada", async (c) => {
-    await c.demo(/^Mariana Alves/);
+    await c.enviar(REFERENCIA);
+    await c.tocar("Pedir à Lia");
+    await c.tocar("Fazer cadastro");
+    await c.preencher("E-mail", "bruno.teste@exemplo.test");
+    await c.preencher("Senha", SENHA_TESTE);
+    await c.preencher("Confirme a senha", SENHA_TESTE);
+    await c.marcar("Li e aceito os termos e a privacidade do teste");
+    await c.rodape("Criar conta e enviar pedido");
+    await c.anotei();
     await c.demo("Expirar sessão agora");
+    await c.demo("Reiniciar interface");
+    await c.zerar();
   }, async (c) => {
     await c.enviar(REFERENCIA);
     await c.tocar("Pedir à Joana");
     await c.tocar("Entrar");
-    await c.preencher("PIN", "2580");
+    await c.preencher("Senha", SENHA_TESTE);
     await c.rodape("Entrar");
     await c.demo(/^Simular resposta/);
     await c.tocar("Confirmar");
@@ -148,8 +179,12 @@ test("cliente novo", async () => {
     await c.enviar(REFERENCIA);
     await c.tocar("Pedir à Joana");
     await c.tocar("Fazer cadastro");
-    await c.marcar("Li e aceito os termos e a privacidade da demonstração");
+    await c.preencher("E-mail", "bruno.teste@exemplo.test");
+    await c.preencher("Senha", SENHA_TESTE);
+    await c.preencher("Confirme a senha", SENHA_TESTE);
+    await c.marcar("Li e aceito os termos e a privacidade do teste");
     await c.rodape("Criar conta e enviar pedido");
+    await c.anotei();
     await c.demo(/^Simular resposta/);
     await c.tocar("Confirmar");
   });
@@ -158,10 +193,10 @@ test("cliente novo", async () => {
 
 /*
  * Jornada completa da seção 5.3: só o atalho ⇄, Aceitar, Confirmar e o painel
- * para avançar o relógio. Com a sessão de 24 h (N2), a ação depois do serviço
- * pede o PIN de cada lado; esses toques entram na conta.
+ * para avançar o relógio. V5 (D7): a sessão segue o relógio real, então avançar
+ * o atendimento não pede login; entram o fechamento com aprovação e o pagamento de teste.
  */
-async function completa(nome, { preparar, profissional, pinCliente }) {
+async function completa(nome, { preparar, profissional }) {
   const contexto = await navegador.newContext({ viewport: { width: 375, height: 812 }, reducedMotion: "reduce" });
   const pagina = await contexto.newPage();
   await pagina.clock.install({ time: new Date("2026-12-02T10:00:00") });
@@ -184,13 +219,8 @@ async function completa(nome, { preparar, profissional, pinCliente }) {
     await esperar();
   };
   const atalho = () => tocar(/^(Abrir conversa|Voltar para)/, pagina.locator("#barra-demo"), "demo");
-  const pin = async (valor) => {
-    if (!(await pagina.getByRole("button", { name: "Entrar", exact: true }).count())) return;
-    const quem = await lado();
-    await tocar("Entrar", pagina, quem);
-    await pagina.locator("#flow").getByLabel("PIN", { exact: true }).fill(valor);
-    toques[quem] += 1;
-    await tocar("Entrar", pagina.locator("#flow"), quem);
+  const semLogin = async () => {
+    assert.equal(await pagina.getByRole("button", { name: "Entrar", exact: true }).count(), 0, "avançar o atendimento não pede login");
   };
   await preparar(pagina, esperar);
   await pagina.locator("#campo").fill(REFERENCIA);
@@ -200,9 +230,16 @@ async function completa(nome, { preparar, profissional, pinCliente }) {
   await tocar(`Pedir ${profissional}`);
   if (await pagina.getByRole("button", { name: "Fazer cadastro", exact: true }).count()) {
     await tocar("Fazer cadastro");
-    await pagina.locator("#flow").getByLabel("Li e aceito os termos e a privacidade da demonstração").check();
+    const f = pagina.locator("#flow");
+    await f.getByLabel("E-mail", { exact: true }).fill("bruno.teste@exemplo.test");
+    await f.getByLabel("Senha", { exact: true }).fill(SENHA_TESTE);
+    await f.getByLabel("Confirme a senha", { exact: true }).fill(SENHA_TESTE);
+    await f.getByLabel("Li e aceito os termos e a privacidade do teste").check();
+    toques.cliente += 4;
+    await tocar("Criar conta e enviar pedido", f);
+    await pagina.locator("#confirmar").getByRole("button", { name: "Anotei" }).click({ timeout: 15000 });
     toques.cliente += 1;
-    await tocar("Criar conta e enviar pedido", pagina.locator("#flow"));
+    await esperar();
   }
   await atalho();
   await tocar("Aceitar");
@@ -213,21 +250,18 @@ async function completa(nome, { preparar, profissional, pinCliente }) {
   if (await pagina.locator("#demo-painel").isVisible()) await tocar("Fechar controles de demonstração", pagina.locator("#demo-painel"), "demo");
   await atalho();
   await tocar("Concluí");
-  await pin(await pagina.evaluate(() => {
-    const s = window.SeuZe.app.sessao();
-    return window.SeuZe.contasDemo.PINS[window.SeuZe.contasDemo.profissionalIdDe(s.aparelho.perfilProfissional)];
-  }));
+  await semLogin();
   await tocar(/^Manter R\$/);
+  await tocar("Só mão de obra");
   await atalho();
-  await tocar("Deu certo");
+  await tocar("Está certo");
+  await tocar("Ver pagamento");
+  await tocar("Pagar no teste", pagina.locator("#folha"));
   await tocar("Avaliar");
   await pagina.locator("#folha").getByRole("radio", { name: /^5 / }).check();
   toques.cliente += 1;
   await tocar("Enviar", pagina.locator("#folha"));
-  await pin(pinCliente || (await pagina.evaluate(() => {
-    const s = window.SeuZe.app.sessao();
-    return s.contas[window.SeuZe.contasDemo.contaIdDe(s.aparelho.perfilCliente)].pinDemonstracao;
-  })));
+  await semLogin();
   const avaliado = await pagina.evaluate(() => window.SeuZe.app.sessao().pedidos.some((pedido) => pedido.estado === "completed" && pedido.avaliacao === 5));
   await contexto.close();
   assert.ok(avaliado, `${nome}: terminou avaliado`);
@@ -248,7 +282,7 @@ test("jornada completa da seção 5.3 com o atalho ⇄, em toques", async () => 
   };
   const novo = await completa("Bruno (novo) com a Joana", { preparar: async () => {}, profissional: "à Joana" });
   const recorrente = await completa("Mariana (sessão ativa) com a Lia", {
-    preparar: (pagina, esperar) => abrirPainel(pagina, /^Demonstração principal/, esperar).then(() => pagina.locator("#campo").fill("")), profissional: "à Lia", pinCliente: "2580",
+    preparar: (pagina, esperar) => abrirPainel(pagina, /^Demonstração principal/, esperar).then(() => pagina.locator("#campo").fill("")), profissional: "à Lia",
   });
   assert.ok(novo <= 30 && recorrente <= 30, `toques: ${novo} e ${recorrente}`);
 });

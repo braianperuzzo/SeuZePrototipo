@@ -48,18 +48,26 @@ test("sem módulos ES: nem import/export nem type=module", () => {
   }
 });
 
-test("nenhuma API de rede; localStorage só em armazenamento.js", () => {
-  const proibidos = [/\bfetch\s*\(/, /XMLHttpRequest/, /\bWebSocket\b/, /sendBeacon/, /sessionStorage/, /indexedDB/i, /document\.cookie/, /\bEventSource\b/];
-  let usos = 0;
+/*
+ * V5 (D5): a persistência passou a ser IndexedDB transacional, com o id da aba
+ * em sessionStorage e aviso entre abas por BroadcastChannel; localStorage só
+ * para ler e apagar a chave da V4 na migração. Tudo continua confinado a
+ * armazenamento.js. A expectativa de rede não muda: nenhuma API de rede.
+ */
+test("nenhuma API de rede; armazenamento do navegador só em armazenamento.js", () => {
+  const proibidos = [/\bfetch\s*\(/, /XMLHttpRequest/, /\bWebSocket\b/, /sendBeacon/, /document\.cookie/, /\bEventSource\b/];
+  const confinados = [/localStorage/, /sessionStorage/, /indexedDB/i, /BroadcastChannel/];
+  const usos = new Set();
   for (const arquivo of scripts) {
     const codigo = semComentarios(ler(arquivo));
     for (const padrao of proibidos) assert.doesNotMatch(codigo, padrao, `${nome(arquivo)}: ${padrao}`);
-    if (/localStorage/.test(codigo)) {
-      assert.equal(nome(arquivo), "public/js/armazenamento.js", `localStorage fora do módulo: ${nome(arquivo)}`);
-      usos += 1;
+    for (const padrao of confinados) {
+      if (!padrao.test(codigo)) continue;
+      assert.equal(nome(arquivo), "public/js/armazenamento.js", `${padrao} fora do módulo: ${nome(arquivo)}`);
+      usos.add(String(padrao));
     }
   }
-  assert.equal(usos, 1, "armazenamento.js usa localStorage");
+  assert.equal(usos.size, confinados.length, "armazenamento.js usa IndexedDB, sessionStorage, BroadcastChannel e lê a chave da V4");
 });
 
 test("interface sem menção a inteligência artificial e valores sem 'a partir de'", () => {
@@ -172,6 +180,10 @@ test("ordem dos scripts respeita as dependências", () => {
   antes("retomada.js", "dialog.js");
   antes("flows.js", "dialog.js");
   antes("armazenamento.js", "app.js");
+  antes("negocio/acesso.js", "contas.js");
+  antes("negocio/acesso.js", "flows.js");
+  antes("data/municipios.js", "negocio/localizacao.js");
+  antes("segredos.js", "app.js");
   antes("ui/flow.js", "app.js");
   antes("dialog.js", "cenarios.js");
   antes("store.js", "app.js");

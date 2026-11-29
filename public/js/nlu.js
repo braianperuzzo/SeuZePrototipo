@@ -57,6 +57,8 @@
     const separar = (texto) => texto.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().split(/[^a-z]+/).filter(Boolean);
     for (const id of catalogo.ordemRegioes) for (const bairro of catalogo.regioes[id].bairros) separar(bairro).forEach((palavra) => lista.add(palavra));
     for (const cidade of catalogo.cidades) separar(cidade).forEach((palavra) => lista.add(palavra));
+    // V5: nomes das cidades dos recortes também nunca são corrigidos.
+    for (const id of catalogo.ordemRegioes) for (const sinonimo of catalogo.regioes[id].sinonimos) separar(sinonimo).forEach((palavra) => lista.add(palavra));
     for (const item of catalogo.regioesInexistentes) item.termos.forEach((termo) => separar(termo).forEach((palavra) => lista.add(palavra)));
     return lista;
   })();

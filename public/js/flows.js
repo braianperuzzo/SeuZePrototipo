@@ -16,15 +16,18 @@
   const catalogo = dep("catalogo", "./data/catalogo.js");
   const contasDemo = dep("contasDemo", "./data/contas-demo.js");
   const definicoes = dep("definicoesFlows", "./data/flows.js");
+  const acesso = dep("acesso", "./negocio/acesso.js");
 
   // Limites da plataforma (seção 6.1).
   const LIMITES = Object.freeze({
     FOOTER: 35, INPUT_ROTULO: 20, INPUT_AJUDA: 80, INPUT_ERRO: 30, OPTIN: 120, OPTINS_POR_TELA: 5,
-    LINK: 25, LINKS_POR_TELA: 2, COMPONENTES_POR_TELA: 50, OPCOES: 10, BOTAO_CHAMADA: 20,
+    // V5: Dropdown aceita até 200 opções na plataforma (as 15 cidades cabem); as outras listas seguem com 10.
+    LINK: 25, LINKS_POR_TELA: 2, COMPONENTES_POR_TELA: 50, OPCOES: 10, OPCOES_DROPDOWN: 200, BOTAO_CHAMADA: 20,
   });
   const COMPONENTES = Object.freeze(["TextHeading", "TextBody", "TextCaption", "TextInput", "Dropdown", "RadioButtonsGroup",
     "CheckboxGroup", "ChipsSelector", "OptIn", "EmbeddedLink", "NavigationList"]);
-  const ENTRADAS = Object.freeze(["text", "email", "number", "passcode"]);
+  // "senha": campo de senha da demonstração (V5); nunca chega ao diálogo em claro.
+  const ENTRADAS = Object.freeze(["text", "email", "number", "passcode", "senha"]);
   const FORMATOS = Object.freeze(["nome", "email", "livre"]);
   // Nome: 2 a 60 caracteres, só letras, espaços, apóstrofo e hífen (9.2).
   const NOME = /^(?=.{2,60}$)\p{L}[\p{L}' -]*$/u;
@@ -38,6 +41,7 @@
     const texto = typeof valor === "string" ? valor.trim() : valor;
     const vazio = texto === undefined || texto === null || texto === "";
     if (vazio) return componente.obrigatorio ? (componente.formato === "nome" ? "Digite seu nome" : "Campo obrigatório") : "";
+    if (componente.entrada === "senha") return componente.nova ? acesso.erroSenha(texto) : "";
     if (componente.entrada === "passcode" && !new RegExp(`^\\d{${componente.comprimento || 4}}$`).test(String(texto))) return "Digite os 4 dígitos";
     if (componente.entrada === "number") {
       const numero = Number(texto);
@@ -79,7 +83,7 @@
           if (componente.rotulo.length > LIMITES.LINK) erros.push(`${onde}: EmbeddedLink com mais de 25 caracteres`);
           if (!ids.has(componente.destino)) erros.push(`${onde}: EmbeddedLink para tela inexistente`);
         }
-        if (Array.isArray(componente.opcoes) && componente.opcoes.length > LIMITES.OPCOES) erros.push(`${onde}: mais de 10 opções`);
+        if (Array.isArray(componente.opcoes) && componente.opcoes.length > (componente.tipo === "Dropdown" ? LIMITES.OPCOES_DROPDOWN : LIMITES.OPCOES)) erros.push(`${onde}: mais de 10 opções`);
         if (componente.tipo === "NavigationList" && componente.itens && componente.itens.length > LIMITES.OPCOES) erros.push(`${onde}: NavigationList com mais de 10 itens`);
       }
       if (optins > LIMITES.OPTINS_POR_TELA) erros.push(`${onde}: mais de 5 OptIn`);
@@ -99,7 +103,6 @@
   // Dados da tela: os iniciais da mensagem, os da conta e campos derivados.
   function dadosCompletos(dadosIniciais = {}, dadosConta = {}, valores = {}, extra = {}) {
     const dados = { ...dadosIniciais, ...dadosConta, ...extra };
-    if (dados.pin) dados.pinEspacado = String(dados.pin).split("").join(" ");
     if (dados.preferencias) dados.preferencias = { ...dados.preferencias, lembrarTexto: dados.preferencias.lembrar ? "sim" : "nao", periodo: dados.preferencias.periodo || "" };
     if (dados.agenda) dados.agenda = { ...dados.agenda, diasTexto: (dados.agenda.dias || []).map(String) };
     if (dados.perfil) {
@@ -114,6 +117,11 @@
     const chaves = new Set();
     for (const problema of catalogo.problemas) if (areas.includes(problema.categoria) && problema.especialidade) chaves.add(problema.especialidade);
     dados.especialidadesDasAreas = [...chaves].slice(0, 10).map((id) => ({ id, titulo: catalogo.especialidades[id] }));
+    // V5: cidades do recorte escolhido (cinco por recorte), para a cobertura do profissional.
+    const recorte = valores.recorte || (dados.perfil && dados.perfil.recorte) || null;
+    dados.cidadesDoRecorte = recorte && catalogo.recortes[recorte]
+      ? catalogo.regioesDoRecorte(recorte).map((id) => ({ id, titulo: catalogo.regioes[id].nome }))
+      : [];
     if (dados.emAndamento && valores.__pedido) {
       const pedido = dados.emAndamento.find((item) => item.id === valores.__pedido);
       if (pedido) dados.pedidoSelecionado = { ...pedido, acoes: pedido.acoes.map((acao) => ({ id: acao.texto, titulo: acao.titulo })) };
@@ -176,6 +184,7 @@
       if (componente.tipo === "TextInput") {
         const erro = erroDoCampo(componente, valor);
         if (erro) erros[componente.nome] = erro;
+        else if (componente.confirma && String(valor || "") !== String(valores[componente.confirma] || "")) erros[componente.nome] = "As senhas não conferem";
         continue;
       }
       if (componente.obrigatorio && vazio) {
@@ -208,14 +217,31 @@
   const CAMPO_EMAIL = Object.freeze({ entrada: "email", formato: "email" });
   const CAMPO_REFERENCIA = Object.freeze({ entrada: "text", formato: "livre", maximo: 60 });
 
-  // Nome obrigatório, e-mail e referência opcionais: o primeiro erro, ou null.
-  function falhaDosDigitados(resposta, comReferencia) {
+  // Nome obrigatório, e-mail (obrigatório no cadastro da V5) e referência opcional: o primeiro erro, ou null.
+  function falhaDosDigitados(resposta, comReferencia, emailObrigatorio = false) {
     const nome = erroDoCampo(CAMPO_NOME, resposta.nome);
     if (nome) return { ok: false, erro: nome, campo: "nome" };
-    const email = erroDoCampo(CAMPO_EMAIL, resposta.email);
+    const email = erroDoCampo(emailObrigatorio ? { ...CAMPO_EMAIL, obrigatorio: true } : CAMPO_EMAIL, resposta.email);
     if (email) return { ok: false, erro: email, campo: "email" };
     const referencia = comReferencia ? erroDoCampo(CAMPO_REFERENCIA, resposta.referencia) : "";
     if (referencia) return { ok: false, erro: referencia, campo: "referencia" };
+    return null;
+  }
+
+  // A senha em claro nunca chega ao diálogo: a interface troca pelo verificador antes.
+  function semTextoDeSenha(resposta) {
+    return ["senha", "confirmacao", "codigo", "novaSenha", "novaConfirmacao"].some((campo) => resposta[campo] !== undefined);
+  }
+
+  function credencialPronta(credencial) {
+    return Boolean(credencial && Number.isInteger(credencial.iteracoes) && typeof credencial.sal === "string" && typeof credencial.verificador === "string");
+  }
+
+  // Cadastro: credencial já derivada (ou conta de convidado, sem Web Crypto), nunca texto de senha.
+  function falhaDoSegredo(resposta) {
+    if (semTextoDeSenha(resposta)) return { ok: false, erro: "Tente de novo", campo: "senha" };
+    if (resposta.convidado === true) return null;
+    if (!credencialPronta(resposta.credencial)) return { ok: false, erro: "Crie uma senha", campo: "senha" };
     return null;
   }
 
@@ -225,17 +251,27 @@
     const regioes = catalogo.ordemRegioes;
     switch (definicao.id) {
       case "cadastro_cliente": {
-        const digitados = falhaDosDigitados(resposta, true);
+        const digitados = falhaDosDigitados(resposta, true, true);
         if (digitados) return digitados;
+        const segredo = falhaDoSegredo(resposta);
+        if (segredo) return segredo;
         if (!regioes.includes(resposta.regiao)) return falha("Escolha uma região", "regiao");
         if (resposta.termos !== true) return falha("Marque para continuar", "termos");
         return { ok: true };
       }
-      case "acesso":
-        return /^\d{4}$/.test(String(resposta.pin || "")) ? { ok: true } : falha("Digite os 4 dígitos", "pin");
+      case "acesso": {
+        if (semTextoDeSenha(resposta)) return falha("Tente de novo", "senha");
+        if (resposta.acao === "recuperar") {
+          if (!resposta.email || typeof resposta.verificadorCodigo !== "string" || !credencialPronta(resposta.credencial)) return falha("Confira os campos", "codigo");
+          return { ok: true };
+        }
+        return resposta.email && typeof resposta.verificador === "string" ? { ok: true } : falha("Digite e-mail e senha", "senha");
+      }
       case "cadastro_profissional": {
-        const digitados = falhaDosDigitados(resposta, false);
+        const digitados = falhaDosDigitados(resposta, false, true);
         if (digitados) return digitados;
+        const segredo = falhaDoSegredo(resposta);
+        if (segredo) return segredo;
         if (!dentro(resposta.areas, catalogo.ordemCategorias) || !resposta.areas.length) return falha("Escolha pelo menos um", "areas");
         if (resposta.especialidades && !dentro(resposta.especialidades, Object.keys(catalogo.especialidades))) return falha("Especialidade inválida", "especialidades");
         if (!dentro(resposta.regioes, regioes) || !resposta.regioes.length) return falha("Escolha pelo menos um", "regioes");
@@ -267,7 +303,7 @@
 
   const flows = {
     LIMITES, COMPONENTES, erroDoCampo, errosDaDefinicao, errosDeTodas, dadosCompletos, preencher, componentesVisiveis, opcoesDe, linhasDe,
-    valorInicial, telaPorId, validarTela, montarResposta, validarResposta, caminho,
+    valorInicial, telaPorId, validarTela, montarResposta, validarResposta, caminho, semTextoDeSenha,
   };
   SeuZe.flows = flows;
   if (typeof module === "object" && module.exports) module.exports = flows;

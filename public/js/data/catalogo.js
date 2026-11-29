@@ -4,7 +4,7 @@
  * Catálogo da simulação: categorias, problemas, léxico por conceito (objetos,
  * sintomas, ações e lugares), frases-modelo de resumo, perguntas de contexto,
  * perguntas sugeridas ao profissional, serviços não atendidos, gatilhos de
- * emergência e regiões fictícias. Todos os termos estão normalizados
+ * emergência e municípios reais dos recortes de avaliação (V5). Todos os termos estão normalizados
  * (minúsculas, sem acento), como o texto que sai de nlu.normalizar().
  *
  * O léxico guarda palavras e expressões curtas por conceito, nunca frases
@@ -12,6 +12,7 @@
  */
 (function (root) {
   const SeuZe = root.SeuZe || (root.SeuZe = {});
+  const municipios = SeuZe.municipios || (typeof require === "function" ? require("./municipios.js") : undefined);
 
   const categorias = Object.freeze({
     hidraulica: Object.freeze({
@@ -312,40 +313,43 @@
     }),
   ]);
 
-  // Bairros fictícios de cada região (10.4), para a pessoa poder responder com o bairro.
-  const regioes = Object.freeze({
-    centro: Object.freeze({ id: "centro", nome: "Centro", artigo: "o", em: "no Centro", sinonimos: ["centro", "centrinho", "regiao central"],
-      bairros: Object.freeze(["Praça Nova", "Vila Aurora", "Largo do Relógio"]) }),
-    norte: Object.freeze({ id: "norte", nome: "Zona Norte", artigo: "a", em: "na Zona Norte", sinonimos: ["zona norte", "norte", "zn"],
-      bairros: Object.freeze(["Jardim das Acácias", "Alto dos Ipês", "Vila Serena"]) }),
-    sul: Object.freeze({ id: "sul", nome: "Zona Sul", artigo: "a", em: "na Zona Sul", sinonimos: ["zona sul", "sul", "zs"],
-      bairros: Object.freeze(["Jardim do Lago", "Vila Marina", "Recanto das Palmeiras"]) }),
-    leste: Object.freeze({ id: "leste", nome: "Zona Leste", artigo: "a", em: "na Zona Leste", sinonimos: ["zona leste", "leste", "zl"],
-      bairros: Object.freeze(["Parque Nascente", "Vila Girassol", "Morada do Sol"]) }),
+  /*
+   * V5 (D6): regiões são municípios reais dos três recortes de avaliação,
+   * pelo código IBGE (data/municipios.js). "Cidade reconhecida" não quer dizer
+   * "profissional atende": a cobertura fica em cada profissional. Não há
+   * bairros de catálogo; bairro é só o que a pessoa diz ou confirma.
+   */
+  const semAcento = (texto) => String(texto).normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+  // Apelidos comuns, sem ambiguidade com nomes de pessoas ou objetos do catálogo.
+  const APELIDOS = Object.freeze({ 4305108: ["caxias"], 4125506: ["sjp", "sao jose"] });
+  const recortes = Object.freeze({
+    RS: Object.freeze({ id: "RS", nome: "Caxias do Sul e Serra Gaúcha", curto: "Serra Gaúcha (RS)", principal: "4305108" }),
+    SC: Object.freeze({ id: "SC", nome: "Timbó e região", curto: "Vale do Itajaí (SC)", principal: "4218202" }),
+    PR: Object.freeze({ id: "PR", nome: "Curitiba e região", curto: "Grande Curitiba (PR)", principal: "4106902" }),
   });
+  const ordemRecortes = Object.freeze(["RS", "SC", "PR"]);
+  const regioes = Object.freeze(Object.fromEntries(municipios.lista.map((item) => [item.id, Object.freeze({
+    id: item.id, nome: item.nome, uf: item.uf, recorte: item.recorte, rotulo: `${item.nome}/${item.uf}`, artigo: "", em: `em ${item.nome}`,
+    sinonimos: Object.freeze([semAcento(item.nome), ...(APELIDOS[item.id] || [])]), bairros: Object.freeze([]),
+  })])));
 
   /*
-   * Cidades e estados reais (normalizados). Citar um deles não escolhe região:
-   * a demonstração só tem as quatro regiões fictícias acima (C4).
+   * Cidades e estados reais fora dos recortes (normalizados): citar um deles
+   * dá "fora da área" com o nome dito, nunca escolhe cidade parecida.
    */
-  const cidades = Object.freeze(("porto alegre|caxias do sul|rio grande do sul|santa catarina|florianopolis|curitiba|parana|sao paulo|"
+  const cidades = Object.freeze(("porto alegre|rio grande do sul|santa catarina|florianopolis|parana|sao paulo|"
     + "rio de janeiro|belo horizonte|minas gerais|brasilia|distrito federal|salvador|bahia|recife|pernambuco|fortaleza|ceara|manaus|"
-    + "amazonas|belem|goiania|goias|campinas|santos|niteroi|vitoria|espirito santo|joinville|blumenau|londrina|maringa|pelotas|"
+    + "amazonas|belem|goiania|goias|campinas|santos|niteroi|vitoria|espirito santo|joinville|londrina|maringa|pelotas|"
     + "santa maria|canoas|novo hamburgo|gramado|sao leopoldo|guarulhos|osasco|sorocaba|ribeirao preto|uberlandia|natal|joao pessoa|"
     + "maceio|aracaju|teresina|sao luis|cuiaba|campo grande|palmas|porto velho|rio branco|macapa|boa vista|juiz de fora|"
-    + "sao jose dos campos|feira de santana|caxias|nova iguacu|duque de caxias|sao goncalo|contagem|campos dos goytacazes|"
-    + "passo fundo|santa cruz do sul|bento goncalves|chapeco|criciuma|itajai|balneario camboriu|cascavel|foz do iguacu|ponta grossa").split("|"));
+    + "sao jose dos campos|feira de santana|nova iguacu|duque de caxias|sao goncalo|contagem|campos dos goytacazes|"
+    + "passo fundo|santa cruz do sul|chapeco|criciuma|itajai|balneario camboriu|cascavel|foz do iguacu|ponta grossa|"
+    + "gaspar|brusque|jaragua do sul|carlos barbosa|nova petropolis|canela|vacaria|campo largo|almirante tamandare|fazenda rio grande|piraquara").split("|"));
 
-  // Regiões que a demonstração não tem: a resposta diz isso e lista as quatro (C7).
-  const regioesInexistentes = Object.freeze([
-    Object.freeze({ termos: ["zona oeste", "oeste", "zo"], nome: "Zona Oeste" }),
-    Object.freeze({ termos: ["zona noroeste", "noroeste"], nome: "Zona Noroeste" }),
-    Object.freeze({ termos: ["zona nordeste", "nordeste"], nome: "Zona Nordeste" }),
-    Object.freeze({ termos: ["zona sudeste", "sudeste"], nome: "Zona Sudeste" }),
-    Object.freeze({ termos: ["zona sudoeste", "sudoeste"], nome: "Zona Sudoeste" }),
-    Object.freeze({ termos: ["zona rural", "regiao metropolitana", "litoral", "interior"], nome: null }),
-  ]);
-  const ordemRegioes = Object.freeze(["centro", "norte", "sul", "leste"]);
+  // V4 tinha zonas fictícias; na V5 não há zonas (fica a estrutura, vazia).
+  const regioesInexistentes = Object.freeze([]);
+  const ordemRegioes = Object.freeze(municipios.lista.map((item) => item.id));
+  const regioesDoRecorte = (recorte) => ordemRegioes.filter((id) => regioes[id].recorte === recorte);
 
   function problemaPorId(id) {
     return problemas.find((item) => item.id === id) || null;
@@ -370,7 +374,7 @@
   const catalogo = Object.freeze({
     categorias, ordemCategorias, tipos, problemas, genericoDaCategoria, objetos, sintomas, acoes, lugares, duvidasPorLugar,
     especialidades, servicosComuns, contexto, escolhas, perguntaPorCategoria, exemploPorCategoria,
-    sinaisUrgencia, urgenciaExplicita, naoAtendidos, palavrasNaoAtendidas, emergencias, regioes, ordemRegioes, cidades, regioesInexistentes,
+    sinaisUrgencia, urgenciaExplicita, naoAtendidos, palavrasNaoAtendidas, emergencias, regioes, ordemRegioes, cidades, regioesInexistentes, recortes, ordemRecortes, regioesDoRecorte,
     problema: problemaPorId,
     resumir,
   });

@@ -1,0 +1,301 @@
+"use strict";
+
+/*
+ * Domínio da V5, sem interface: financeiro (A01, A05, competência, D1),
+ * Pro (A06), propostas (A02), ocorrências e reputação (A10), funil e CSV
+ * (A11, R37), localização (A09) e acesso (A08).
+ */
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const financeiro = require("../public/js/negocio/financeiro.js");
+const assinaturas = require("../public/js/negocio/assinaturas.js");
+const propostas = require("../public/js/negocio/propostas.js");
+const ocorrencias = require("../public/js/negocio/ocorrencias.js");
+const avaliacoes = require("../public/js/negocio/avaliacoes.js");
+const eventos = require("../public/js/negocio/eventos.js");
+const localizacao = require("../public/js/negocio/localizacao.js");
+const acesso = require("../public/js/negocio/acesso.js");
+
+const NOV30 = new Date(2026, 10, 30, 16, 0).getTime();
+const DEZ01 = new Date(2026, 11, 1, 10, 0).getTime();
+const MIN = 60 * 1000;
+
+function servicoAprovado(fin, { pedidoId = "P1", itens = { maoDeObra: 19000 }, em = NOV30 } = {}) {
+  const { fechamento } = financeiro.declararFechamento(fin, { pedidoId, profissionalId: "h4", clienteId: "conta-0002", itens, em });
+  financeiro.aprovarFechamento(fin, { fechamentoId: fechamento.id, clienteId: "conta-0002", em });
+  const { cobranca } = financeiro.criarCobranca(fin, { finalidade: "servico", objetoId: pedidoId, valor: fechamento.composicao.total, pagadorId: "conta-0002", recebedorId: "h4", fechamentoId: fechamento.id, em, venceEm: em + 15 * MIN });
+  return { fechamento, cobranca };
+}
+
+test("D1: composição em centavos, base sem materiais, comissão meio centavo para cima", () => {
+  assert.deepEqual(pick(financeiro.compor({ maoDeObra: 19000 })), { base: 19000, total: 19000, comissao: 2850, liquido: 16150 });
+  assert.deepEqual(pick(financeiro.compor({ maoDeObra: 15500 })), { base: 15500, total: 15500, comissao: 2325, liquido: 13175 });
+  // Exemplo aprovado pelo responsável: R$ 190 de mão de obra + R$ 40 de materiais.
+  assert.deepEqual(pick(financeiro.compor({ maoDeObra: 19000, materiais: 4000 })), { base: 19000, total: 23000, comissao: 2850, liquido: 20150 });
+  assert.equal(financeiro.compor({ maoDeObra: 10003 }).comissao, 1500, "1500,45 arredonda para baixo");
+  assert.equal(financeiro.compor({ maoDeObra: 10010 }).comissao, 1502, "1501,5 arredonda para cima");
+  assert.equal(financeiro.compor({ maoDeObra: 20000, desconto: 1000 }).base, 19000, "desconto sai da base, uma vez");
+  assert.throws(() => financeiro.compor({ maoDeObra: 1000, desconto: 2000 }));
+  assert.throws(() => financeiro.compor({ maoDeObra: 190.5 }));
+  assert.equal(financeiro.formatar(19000), "R$ 190");
+  assert.equal(financeiro.formatar(16150), "R$ 161,50");
+  assert.equal(financeiro.formatar(123456), "R$ 1.234,56");
+});
+
+function pick(c) {
+  return { base: c.base, total: c.total, comissao: c.comissao, liquido: c.liquido };
+}
+
+test("A01: aprovação, cobrança, pagamento, liquidação e repasse com os mesmos IDs; 28,50 + 161,50 = 190", () => {
+  const fin = financeiro.vazio();
+  const { cobranca } = servicoAprovado(fin);
+  assert.equal(financeiro.solicitarPagamento(fin, { cobrancaId: cobranca.id, pagadorId: "conta-0002", em: NOV30 + MIN }).ok, true);
+  assert.equal(cobranca.estado, "pendente", "tocar em pagar não confirma");
+  financeiro.eventoProvedor(fin, { id: "pv1", tipo: "pagamento_confirmado", cobrancaId: cobranca.id, valor: 19000, em: NOV30 + 2 * MIN });
+  const repasse = financeiro.repasseDoPedido(fin, "P1");
+  assert.equal(repasse.estado, "aguardando_liquidacao");
+  financeiro.eventoProvedor(fin, { id: "pv2", tipo: "liquidado", cobrancaId: cobranca.id, em: NOV30 + 3 * MIN });
+  assert.equal(repasse.estado, "pendente");
+  financeiro.eventoProvedor(fin, { id: "pv3", tipo: "repasse_confirmado", repasseId: repasse.id, em: NOV30 + 4 * MIN });
+  const tipos = fin.lancamentos.map((item) => item.tipo);
+  assert.equal(tipos.filter((tipo) => tipo === "comissao_recebida").length, 1);
+  assert.equal(tipos.filter((tipo) => tipo === "repasse").length, 1);
+  const comissao = fin.lancamentos.find((item) => item.tipo === "comissao_recebida").valor;
+  const pago = fin.lancamentos.find((item) => item.tipo === "repasse").valor;
+  assert.equal(comissao + pago, 19000);
+  assert.equal(financeiro.formatar(comissao), "R$ 28,50");
+  assert.equal(financeiro.formatar(pago), "R$ 161,50");
+  // Evento repetido não duplica nada.
+  financeiro.eventoProvedor(fin, { id: "pv1", tipo: "pagamento_confirmado", cobrancaId: cobranca.id, valor: 19000, em: NOV30 + 5 * MIN });
+  financeiro.eventoProvedor(fin, { id: "pv3", tipo: "repasse_confirmado", repasseId: repasse.id, em: NOV30 + 5 * MIN });
+  assert.equal(fin.lancamentos.length, tipos.length);
+});
+
+test("A05: falha, expiração e nova tentativa com outro ID; confirmação inesperada ou de valor diferente vai à conciliação", () => {
+  const fin = financeiro.vazio();
+  const { cobranca } = servicoAprovado(fin);
+  assert.equal(financeiro.criarCobranca(fin, { finalidade: "servico", objetoId: "P1", valor: 19000, pagadorId: "conta-0002", em: NOV30, venceEm: NOV30 + 15 * MIN }).existente, true, "uma cobrança ativa por obrigação");
+  financeiro.eventoProvedor(fin, { id: "f1", tipo: "pagamento_falhou", cobrancaId: cobranca.id, em: NOV30 + MIN });
+  assert.equal(cobranca.estado, "falhou");
+  const segunda = financeiro.criarCobranca(fin, { finalidade: "servico", objetoId: "P1", valor: 19000, pagadorId: "conta-0002", recebedorId: "h4", fechamentoId: cobranca.fechamentoId, em: NOV30 + 2 * MIN, venceEm: NOV30 + 17 * MIN }).cobranca;
+  assert.notEqual(segunda.id, cobranca.id);
+  assert.equal(segunda.tentativa, 2);
+  assert.equal(financeiro.expirarCobrancas(fin, NOV30 + 20 * MIN).length, 1);
+  assert.equal(segunda.estado, "expirada");
+  // Confirmação atrasada da tentativa expirada: não baixa, abre divergência.
+  financeiro.eventoProvedor(fin, { id: "f2", tipo: "pagamento_confirmado", cobrancaId: segunda.id, valor: 19000, em: NOV30 + 21 * MIN });
+  assert.equal(segunda.estado, "expirada");
+  assert.equal(Object.values(fin.divergencias).length, 1);
+  const terceira = financeiro.criarCobranca(fin, { finalidade: "servico", objetoId: "P1", valor: 19000, pagadorId: "conta-0002", recebedorId: "h4", fechamentoId: cobranca.fechamentoId, em: NOV30 + 22 * MIN, venceEm: NOV30 + 37 * MIN }).cobranca;
+  financeiro.eventoProvedor(fin, { id: "f3", tipo: "pagamento_confirmado", cobrancaId: terceira.id, valor: 18000, em: NOV30 + 23 * MIN });
+  assert.equal(terceira.estado, "pendente", "valor diferente não baixa");
+  financeiro.eventoProvedor(fin, { id: "f4", tipo: "pagamento_confirmado", cobrancaId: terceira.id, valor: 19000, em: NOV30 + 24 * MIN });
+  assert.equal(fin.lancamentos.filter((item) => item.tipo === "pagamento_recebido").length, 1, "só um recebimento");
+});
+
+test("D3: estorno antes do repasse reconcilia a zero; depois do repasse vira tratamento manual sem débito", () => {
+  const fin = financeiro.vazio();
+  const { cobranca } = servicoAprovado(fin);
+  financeiro.eventoProvedor(fin, { id: "a1", tipo: "pagamento_confirmado", cobrancaId: cobranca.id, valor: 19000, em: NOV30 });
+  financeiro.eventoProvedor(fin, { id: "a2", tipo: "liquidado", cobrancaId: cobranca.id, em: NOV30 });
+  const { estorno } = financeiro.solicitarEstorno(fin, { cobrancaId: cobranca.id, solicitanteId: "conta-0002", em: NOV30 });
+  assert.equal(estorno.estado, "em_analise");
+  financeiro.decidirEstorno(fin, { estornoId: estorno.id, aprovado: true, autor: "operador", fundamento: "serviço não executado", em: NOV30 });
+  financeiro.eventoProvedor(fin, { id: "a3", tipo: "estorno_confirmado", estornoId: estorno.id, em: NOV30 });
+  financeiro.eventoProvedor(fin, { id: "a3", tipo: "estorno_confirmado", estornoId: estorno.id, em: NOV30 });
+  const total = (tipo) => fin.lancamentos.filter((item) => item.tipo === tipo).reduce((soma, item) => soma + item.valor, 0);
+  assert.equal(total("pagamento_recebido") + total("estorno_pagamento"), 0);
+  assert.equal(total("comissao_reconhecida") + total("reversao_comissao"), 0);
+  assert.equal(total("comissao_recebida") + total("reversao_comissao_recebida"), 0);
+  assert.equal(financeiro.repasseDoPedido(fin, "P1").estado, "cancelado");
+  assert.ok(fin.lancamentos.some((item) => item.tipo === "pagamento_recebido"), "lançamento original preservado");
+
+  const depois = financeiro.vazio();
+  const caso = servicoAprovado(depois);
+  financeiro.eventoProvedor(depois, { id: "b1", tipo: "pagamento_confirmado", cobrancaId: caso.cobranca.id, valor: 19000, em: NOV30 });
+  financeiro.eventoProvedor(depois, { id: "b2", tipo: "liquidado", cobrancaId: caso.cobranca.id, em: NOV30 });
+  const repasse = financeiro.repasseDoPedido(depois, "P1");
+  financeiro.eventoProvedor(depois, { id: "b3", tipo: "repasse_confirmado", repasseId: repasse.id, em: NOV30 });
+  const pedido = financeiro.solicitarEstorno(depois, { cobrancaId: caso.cobranca.id, solicitanteId: "conta-0002", em: DEZ01 }).estorno;
+  financeiro.decidirEstorno(depois, { estornoId: pedido.id, aprovado: true, autor: "operador", fundamento: "teste", em: DEZ01 });
+  const efeito = financeiro.eventoProvedor(depois, { id: "b4", tipo: "estorno_confirmado", estornoId: pedido.id, em: DEZ01 });
+  assert.equal(efeito.efeitos[0].tipo, "estorno_pos_repasse");
+  assert.equal(repasse.estado, "confirmado", "o repasse original não some");
+  assert.ok(!depois.lancamentos.some((item) => item.tipo === "reversao_obrigacao"), "nada é debitado do profissional");
+  assert.equal(Object.values(depois.divergencias)[0].tipo, "estorno_pos_repasse");
+});
+
+test("contestação: bloqueia o repasse liberável; o profissional envia nova revisão e o cliente aprova", () => {
+  const fin = financeiro.vazio();
+  const primeira = financeiro.declararFechamento(fin, { pedidoId: "P1", profissionalId: "h4", clienteId: "conta-0002", itens: { maoDeObra: 21000 }, acordado: 19000, em: NOV30 }).fechamento;
+  assert.equal(financeiro.contestarFechamento(fin, { fechamentoId: primeira.id, clienteId: "conta-0002", em: NOV30 }).ok, true);
+  assert.equal(financeiro.aprovarFechamento(fin, { fechamentoId: primeira.id, clienteId: "conta-0002", em: NOV30 }).ok, false, "contestada não aprova");
+  const segunda = financeiro.declararFechamento(fin, { pedidoId: "P1", profissionalId: "h4", clienteId: "conta-0002", itens: { maoDeObra: 19000 }, em: NOV30 + MIN }).fechamento;
+  assert.equal(primeira.estado, "substituido");
+  assert.equal(segunda.rev, 2);
+  assert.equal(financeiro.aprovarFechamento(fin, { fechamentoId: segunda.id, clienteId: "conta-0003", em: NOV30 }).motivo, "sem_permissao");
+  assert.equal(financeiro.aprovarFechamento(fin, { fechamentoId: segunda.id, clienteId: "conta-0002", em: NOV30 + 2 * MIN }).ok, true);
+  assert.equal(fin.lancamentos.filter((item) => item.tipo === "comissao_reconhecida").length, 1);
+  financeiro.aprovarFechamento(fin, { fechamentoId: segunda.id, clienteId: "conta-0002", em: NOV30 + 3 * MIN });
+  assert.equal(fin.lancamentos.filter((item) => item.tipo === "comissao_reconhecida").length, 1, "aprovar de novo não duplica");
+  const { cobranca } = financeiro.criarCobranca(fin, { finalidade: "servico", objetoId: "P1", valor: 19000, pagadorId: "conta-0002", recebedorId: "h4", fechamentoId: segunda.id, em: NOV30, venceEm: NOV30 + 15 * MIN });
+  financeiro.eventoProvedor(fin, { id: "c1", tipo: "pagamento_confirmado", cobrancaId: cobranca.id, valor: 19000, em: NOV30 });
+  financeiro.bloquearRepasse(fin, "P1", true, "ocorrência");
+  financeiro.eventoProvedor(fin, { id: "c2", tipo: "liquidado", cobrancaId: cobranca.id, em: NOV30 });
+  const repasse = financeiro.repasseDoPedido(fin, "P1");
+  assert.equal(repasse.estado, "bloqueado");
+  financeiro.eventoProvedor(fin, { id: "c3", tipo: "repasse_confirmado", repasseId: repasse.id, em: NOV30 });
+  assert.equal(repasse.estado, "bloqueado", "bloqueado não repassa");
+  financeiro.bloquearRepasse(fin, "P1", false);
+  assert.equal(repasse.estado, "pendente");
+});
+
+test("competência fixa: serviço aprovado em 30/11 fica em novembro mesmo com nota em dezembro", () => {
+  const fin = financeiro.vazio();
+  const { cobranca } = servicoAprovado(fin, { em: NOV30 });
+  financeiro.eventoProvedor(fin, { id: "d1", tipo: "pagamento_confirmado", cobrancaId: cobranca.id, valor: 19000, em: DEZ01 });
+  const novembro = financeiro.extrato(fin, { profissionalId: "h4", base: "conclusao", mes: "2026-11" });
+  const dezembro = financeiro.extrato(fin, { profissionalId: "h4", base: "conclusao", mes: "2026-12" });
+  assert.equal(novembro.bruto, 19000);
+  assert.equal(dezembro.bruto, 0);
+  assert.equal(financeiro.extrato(fin, { profissionalId: "h4", base: "pagamento", mes: "2026-12" }).bruto, 19000, "pagamento em dezembro aparece pela data do pagamento");
+  assert.equal(financeiro.extrato(fin, { profissionalId: "h4", base: "repasse", mes: "2026-12" }).linhas.length, 0, "sem repasse confirmado, nada pela data do repasse");
+  assert.equal(financeiro.extrato(fin, { profissionalId: "e1", base: "conclusao", mes: "2026-11" }).linhas.length, 0, "outro profissional não vê");
+});
+
+test("A06: Pro só libera depois da confirmação; cancelar mantém até o fim; vencer preserva tudo; 31/01 vira fim de fevereiro", () => {
+  const sessao = {};
+  const estado = assinaturas.garantir(sessao);
+  const fin = financeiro.garantir(sessao);
+  const { assinatura } = assinaturas.aderir(estado, { profissionalId: "h4", em: NOV30 });
+  assert.equal(assinaturas.temBeneficio(estado, "h4", NOV30), false, "aguardando pagamento não libera extra");
+  const { cobranca } = financeiro.criarCobranca(fin, { finalidade: "assinatura", objetoId: assinatura.id, valor: assinaturas.VALOR_CENTAVOS, pagadorId: "h4", em: NOV30, venceEm: NOV30 + 15 * MIN });
+  assert.equal(cobranca.valor, 3990);
+  assert.equal(assinaturas.aderir(estado, { profissionalId: "h4", em: NOV30 }).existente, true);
+  financeiro.eventoProvedor(fin, { id: "s1", tipo: "pagamento_confirmado", cobrancaId: cobranca.id, valor: 3990, em: NOV30 });
+  financeiro.eventoProvedor(fin, { id: "s1", tipo: "pagamento_confirmado", cobrancaId: cobranca.id, valor: 3990, em: NOV30 });
+  assinaturas.ativar(estado, { assinaturaId: assinatura.id, em: NOV30 });
+  assinaturas.ativar(estado, { assinaturaId: assinatura.id, em: NOV30 });
+  assert.equal(fin.lancamentos.filter((item) => item.tipo === "mensalidade_recebida").length, 1, "duas confirmações, uma mensalidade");
+  assert.ok(!fin.lancamentos.some((item) => item.tipo === "comissao_reconhecida"), "mensalidade não entra em comissão nem GMV");
+  assert.equal(assinaturas.temBeneficio(estado, "h4", NOV30 + MIN), true);
+  assinaturas.cancelar(estado, { profissionalId: "h4", em: DEZ01 });
+  assert.equal(assinaturas.temBeneficio(estado, "h4", DEZ01 + MIN), true, "extras até o fim do período");
+  const fim = assinatura.fim;
+  assert.equal(new Date(fim).getDate(), 30);
+  assert.equal(assinaturas.situacao(estado, "h4", fim), "expirada");
+  assert.equal(assinaturas.temBeneficio(estado, "h4", fim), false);
+  const fimJan = assinaturas.adicionarMes(new Date(2027, 0, 31, 10).getTime());
+  assert.equal(new Date(fimJan).getMonth(), 1);
+  assert.equal(new Date(fimJan).getDate(), 28);
+});
+
+test("A02: propostas versionadas; só o destinatário responde; substituída e vencida não confirmam", () => {
+  const sessao = {};
+  const base = { pedidoId: "P1", em: NOV30, validadeMs: 15 * MIN };
+  const oferta = propostas.enviar(sessao, { ...base, autorPapel: "profissional", autorId: "h2", destinatarioId: "conta-0002", maoDeObra: 17500, vaga: { hora: "14:00" }, inicial: true }).proposta;
+  assert.equal(oferta.rev, 0);
+  const contra = propostas.enviar(sessao, { ...base, autorPapel: "cliente", autorId: "conta-0002", destinatarioId: "h2", maoDeObra: 15500, vaga: { hora: "16:00" }, revisaoBase: 0 }).proposta;
+  assert.equal(oferta.estado, "substituida");
+  assert.equal(contra.rev, 1);
+  assert.equal(propostas.responder(sessao, { propostaId: oferta.id, contaId: "conta-0002", aceitar: true, em: NOV30 }).ok, false, "aceitar a substituída não confirma");
+  assert.equal(propostas.responder(sessao, { propostaId: contra.id, contaId: "conta-0002", aceitar: true, em: NOV30 }).motivo, "sem_permissao");
+  const concorrente = propostas.enviar(sessao, { ...base, autorPapel: "cliente", autorId: "conta-0002", destinatarioId: "h2", maoDeObra: 15000, revisaoBase: 0 });
+  assert.equal(concorrente.motivo, "revisao_antiga", "segundo envio com a mesma base revisa a versão corrente");
+  const contraproposta = propostas.enviar(sessao, { ...base, autorPapel: "profissional", autorId: "h2", destinatarioId: "conta-0002", maoDeObra: 16500, vaga: { hora: "16:00" }, revisaoBase: 1 }).proposta;
+  assert.equal(propostas.responder(sessao, { propostaId: contraproposta.id, contaId: "conta-0002", aceitar: true, em: NOV30 + 20 * MIN }).motivo, "expirada");
+  assert.equal(propostas.aceita(sessao, "P1"), null);
+  const nova = propostas.enviar(sessao, { ...base, em: NOV30 + 21 * MIN, autorPapel: "profissional", autorId: "h2", destinatarioId: "conta-0002", maoDeObra: 16500 }).proposta;
+  assert.equal(propostas.responder(sessao, { propostaId: nova.id, contaId: "conta-0002", aceitar: true, em: NOV30 + 22 * MIN }).ok, true);
+  assert.equal(propostas.aceita(sessao, "P1").maoDeObra, 16500);
+  assert.equal(propostas.enviar(sessao, { ...base, autorPapel: "cliente", autorId: "conta-0002", destinatarioId: "h2", maoDeObra: 16000 }).motivo, "limite_revisoes");
+});
+
+test("ocorrências: protocolo, decisão obrigatória com autor e fundamento, reabertura com o mesmo protocolo", () => {
+  const sessao = {};
+  const { ocorrencia } = ocorrencias.abrir(sessao, { pedidoId: "P1", autorId: "conta-0002", autorPapel: "cliente", partes: ["conta-0004"], motivo: "divergencia_valor", bloqueios: { cobranca: true }, em: NOV30 });
+  assert.match(ocorrencia.protocolo, /^ZT-2611-0001$/);
+  assert.equal(ocorrencias.abrir(sessao, { pedidoId: "P1", autorId: "conta-0002", autorPapel: "cliente", motivo: "divergencia_valor", em: NOV30 }).existente, true);
+  assert.equal(ocorrencias.transicionar(sessao, { ocorrenciaId: ocorrencia.id, status: "resolvida", autor: "operador", em: NOV30 }).motivo, "decisao_obrigatoria");
+  ocorrencias.transicionar(sessao, { ocorrenciaId: ocorrencia.id, status: "em_analise", autor: "operador", em: NOV30 });
+  ocorrencias.transicionar(sessao, { ocorrenciaId: ocorrencia.id, status: "resolvida", autor: "operador", decisao: "valor_corrigido", fundamento: "composição conferida", em: NOV30 });
+  assert.deepEqual(ocorrencia.bloqueios, { cobranca: false, repasse: false });
+  assert.equal(ocorrencia.decisao.autor, "operador");
+  ocorrencias.reabrir(sessao, { ocorrenciaId: ocorrencia.id, autor: "cliente", em: DEZ01 });
+  assert.equal(ocorrencia.status, "aberta");
+  assert.equal(ocorrencia.protocolo, "ZT-2611-0001");
+  assert.deepEqual(ocorrencias.doTitular(sessao, "conta-0003"), [], "outra conta não vê");
+});
+
+test("A10: uma nota por atendimento elegível; cancelado não avalia; média e contagem com a semente", () => {
+  const sessao = {};
+  const lia = { id: "h4", avaliacaoSimulada: 4.9, servicosSimulados: 87 };
+  assert.deepEqual(avaliacoes.reputacao(sessao, lia), { media: 4.9, contagem: 87, novas: 0 });
+  assert.equal(avaliacoes.registrar(sessao, { pedidoId: "P9", profissionalId: "h4", clienteId: "c", nota: 5, elegivel: false, em: NOV30 }).motivo, "inelegivel");
+  assert.equal(avaliacoes.registrar(sessao, { pedidoId: "P1", profissionalId: "h4", clienteId: "c", nota: 1, elegivel: true, em: NOV30 }).ok, true);
+  assert.equal(avaliacoes.registrar(sessao, { pedidoId: "P1", profissionalId: "h4", clienteId: "c", nota: 5, elegivel: true, em: NOV30 }).motivo, "ja_avaliado");
+  const depois = avaliacoes.reputacao(sessao, lia);
+  assert.equal(depois.contagem, 88);
+  assert.equal(depois.media, Math.round(((Math.round(4.9 * 87) + 1) / 88) * 10) / 10);
+  assert.equal(avaliacoes.reputacao(sessao, { id: "p0003", avaliacaoSimulada: null }).media, null, "sem avaliações: sem nota, não zero");
+});
+
+test("R37: funil por pedidos distintos com denominadores explícitos; seed e coordenador fora", () => {
+  const sessao = {};
+  for (let i = 1; i <= 10; i += 1) eventos.registrar(sessao, { tipo: "pedido_criado", pedidoId: `P${i}` });
+  for (let i = 1; i <= 7; i += 1) eventos.registrar(sessao, { tipo: "oferta_exibida", pedidoId: `P${i}` });
+  eventos.registrar(sessao, { tipo: "oferta_exibida", pedidoId: "P1" });
+  for (let i = 8; i <= 10; i += 1) eventos.registrar(sessao, { tipo: "sem_oferta", pedidoId: `P${i}` });
+  for (let i = 1; i <= 4; i += 1) eventos.registrar(sessao, { tipo: "reserva", pedidoId: `P${i}` });
+  for (let i = 1; i <= 3; i += 1) eventos.registrar(sessao, { tipo: "valor_aprovado", pedidoId: `P${i}` });
+  eventos.registrar(sessao, { tipo: "pedido_criado", pedidoId: "S1", origem: "seed" });
+  eventos.registrar(sessao, { tipo: "reserva", pedidoId: "S1", origem: "coordenador" });
+  const funil = eventos.funil(sessao);
+  assert.equal(funil.iniciados, 10);
+  assert.equal(funil.semOferta, 3);
+  assert.equal(funil.oferta.valor, 0.7);
+  assert.equal(Math.round(funil.reserva.valor * 10000) / 100, 57.14);
+  assert.equal(funil.conclusao.valor, 0.75);
+  assert.equal(eventos.funil({}).oferta.valor, null, "denominador zero: sem base");
+});
+
+test("A11: CSV por lista positiva, pseudônimos, fórmulas neutralizadas e sem dados pessoais", () => {
+  const sessao = { rodada: { runId: "R0007", scenarioId: "principal", participante: "humano" } };
+  eventos.registrar(sessao, { tipo: "pedido_criado", pedidoId: "P1", persona: "=cmd|' /C calc'!A0", municipioId: "4218202", valor: 19000 });
+  const csv = eventos.exportarCsv(sessao, { build: "abc123" });
+  const [cabecalho, linha] = csv.replace(/^﻿/, "").trim().split("\r\n");
+  assert.equal(cabecalho, eventos.COLUNAS.join(","));
+  assert.doesNotMatch(csv, /P1,/, "pedido pseudônimo");
+  assert.match(linha, /'=cmd/, "fórmula neutralizada");
+  for (const proibido of ["email", "senha", "latitude", "longitude", "mensagem", "texto"]) assert.ok(!cabecalho.includes(proibido));
+});
+
+test("A09: municípios por nome e por posição; Centro de Pinhais não é Curitiba; Caxias do Sul não é zona", () => {
+  const nome = (texto) => localizacao.citados(texto).map((item) => localizacao.nome(item.id));
+  assert.deepEqual(nome("é no centro mas no de pinhais"), ["Pinhais"]);
+  assert.deepEqual(nome("moro em Caxias do Sul"), ["Caxias do Sul"]);
+  assert.deepEqual(nome("Sao Jose dos Pinhais"), ["São José dos Pinhais"], "o nome mais longo vence");
+  assert.deepEqual(nome("tem vaga em Rio dos Cedros ou só em Timbó?"), ["Rio dos Cedros", "Timbó"]);
+  assert.equal(localizacao.bairroDito("É no Centro, mas no de Pinhais"), "Centro");
+  assert.equal(localizacao.nome(localizacao.municipioDaPosicao({ latitude: -26.8233, longitude: -49.2717, precisao: 30 }).municipioId), "Timbó");
+  assert.equal(localizacao.nome(localizacao.municipioDaPosicao({ latitude: -25.4284, longitude: -49.2733, precisao: 30 }).municipioId), "Curitiba");
+  assert.equal(localizacao.municipioDaPosicao({ latitude: -23.55, longitude: -46.63, precisao: 30 }).municipioId, null, "fora dos recortes");
+  assert.equal(localizacao.municipioDaPosicao({ latitude: -26.8233, longitude: -49.2717, precisao: 5000 }).confirmar, true, "precisão baixa pede confirmação");
+  assert.equal(localizacao.cepValido("89120-000"), true);
+  assert.equal(localizacao.cepValido("8912"), false);
+});
+
+test("A08: senha derivada com sal próprio; comparação fora da tela; código de recuperação descartável", async () => {
+  const credencial = await acesso.criarCredencial("Teste1234", { iteracoes: 1000 });
+  assert.notEqual(credencial.verificador, "Teste1234");
+  assert.equal(credencial.sal.length, 24);
+  const outra = await acesso.criarCredencial("Teste1234", { iteracoes: 1000 });
+  assert.notEqual(outra.sal, credencial.sal, "sal aleatório por conta");
+  assert.equal(acesso.iguais(await acesso.verificadorPara("Teste1234", credencial), credencial.verificador), true);
+  assert.equal(acesso.iguais(await acesso.verificadorPara("Teste1235", credencial), credencial.verificador), false);
+  assert.match(acesso.codigoRecuperacao(), /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{2}$/);
+  assert.equal(acesso.erroSenha("curta1"), "Use 8 caracteres ou mais");
+  assert.equal(acesso.erroSenha("semnumeros"), "Use letras e números");
+  assert.equal(acesso.erroSenha("Teste1234"), "");
+  assert.equal(acesso.ITERACOES[acesso.VERSAO], 600000);
+});

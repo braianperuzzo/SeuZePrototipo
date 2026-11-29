@@ -73,6 +73,7 @@
     if (!nuloOu(pedido.tipo, (valor) => Boolean(catalogo.tipos[valor]))) em("tipo inválido");
     if (!nuloOu(pedido.urgencia, (valor) => typeof valor === "boolean")) em("urgencia inválida");
     if (!nuloOu(pedido.regiao, (valor) => Boolean(catalogo.regioes[valor]))) em("regiao fora do catálogo");
+    if (!nuloOu(pedido.bairro, (valor) => typeof valor === "string" && valor.length <= 40 && /^[\p{L}\p{N} '.-]+$/u.test(valor))) em("bairro inválido");
     const quando = pedido.quando;
     if (!quando || typeof quando !== "object") em("quando ausente");
     else {
