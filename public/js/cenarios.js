@@ -63,7 +63,7 @@
     },
     { id: "preco_confianca", titulo: "Preço e confiança antes do pedido", descricao: "Bruno pergunta quanto custa; depois, pergunte se os profissionais são de confiança.", relogio: QUARTA_10, passos: [perfil("bruno")], rascunho: "quanto custa pra consertar uma torneira?" },
     {
-      id: "pos_servico", titulo: "Pós-serviço, avaliação e problema", descricao: "Mariana, qua 16:00. A Lia marcou o serviço como concluído: avalie ou toque em Tive um problema.", relogio: "2026-12-02T16:00", inicio: "09:00",
+      id: "pos_servico", titulo: "Pós-serviço: valor, pagamento e avaliação", descricao: "Mariana, qua 16:00. A Lia terminou e informou o valor: confira, pague no teste e avalie, ou toque em Tem algo errado.", relogio: "2026-12-02T16:00", inicio: "09:00",
       passos: [...ATE_O_SERVICO, demo("simular_resposta", "15:50")],
     },
   ]);

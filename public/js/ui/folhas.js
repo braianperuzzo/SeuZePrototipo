@@ -335,6 +335,55 @@
   }
 
   /*
+   * Folha de pagamento de teste (V5, D2). Aviso fixo, rubricas, desenho
+   * inerte (não é QR Code: sem padrão Pix, chave, URL ou app bancário),
+   * código copiável "DEMO SEM VALOR" e o botão "Pagar no teste", que só
+   * pede a confirmação ao provedor simulado e volta para a conversa.
+   */
+  function pagamento(dados, acoes, origem) {
+    const dialogo = folha();
+    const { caixa, corpo } = estruturaFolha(dialogo, "Pagamento de teste");
+    const aviso = el("p", "pagamento-aviso", "Pagamento de teste. Nenhum dinheiro será movimentado.");
+    aviso.setAttribute("role", "note");
+    corpo.appendChild(aviso);
+    const resumo = el("div", "pagamento-resumo");
+    for (const linha of dados.linhas) resumo.appendChild(el("p", "pagamento-linha", linha));
+    resumo.appendChild(el("p", "pagamento-total", `Total: ${dados.valorTexto}`));
+    corpo.appendChild(resumo);
+    const pago = dados.estado === "confirmada" || dados.estado === "liquidada";
+    if (pago) {
+      corpo.appendChild(el("p", "pagamento-estado", "Pagamento confirmado ✅"));
+      corpo.appendChild(el("p", "pagamento-recibo", `Recibo de teste ${dados.recibo} · ${dados.valorTexto} · SEM VALOR FINANCEIRO`));
+    } else {
+      const desenho = el("div", "pagamento-desenho");
+      desenho.setAttribute("role", "img");
+      desenho.setAttribute("aria-label", "Desenho ilustrativo. Não é um QR Code e não funciona em aplicativo de banco.");
+      for (let i = 0; i < 49; i += 1) desenho.appendChild(el("span", (i * 7 + (i % 3)) % 5 < 2 ? "cheio" : ""));
+      corpo.appendChild(desenho);
+      corpo.appendChild(el("p", "pagamento-legenda", "Desenho ilustrativo, sem valor. Não use em app de banco."));
+      const codigo = el("p", "pagamento-codigo", dados.codigo);
+      corpo.appendChild(codigo);
+      const copiar = el("button", "botao-texto", "Copiar código de teste");
+      copiar.type = "button";
+      copiar.addEventListener("click", () => {
+        if (navigator.clipboard) navigator.clipboard.writeText(dados.codigo).then(() => aviso("Código de teste copiado."), () => aviso("Não deu para copiar."));
+      });
+      corpo.appendChild(copiar);
+      if (dados.estado === "pendente" && dados.venceEm) corpo.appendChild(el("p", "pagamento-legenda", "O código de teste vale por 15 minutos do relógio da demonstração."));
+      const pagar = el("button", "botao-principal pagamento-pagar", "Pagar no teste");
+      pagar.type = "button";
+      pagar.dataset.focoInicial = "";
+      pagar.addEventListener("click", () => {
+        dialogo._aoFechar = acoes.aoPagar;
+        dialogo._origem = null;
+        dialogo.close();
+      });
+      corpo.appendChild(pagar);
+    }
+    abrir(dialogo, caixa, origem);
+  }
+
+  /*
    * Código de recuperação (D5): mostrado uma vez, fora do chat, com opção de
    * copiar. Não é guardado em lugar nenhum além do verificador da conta.
    */
@@ -389,6 +438,6 @@
 
   ui.folhas = {
     EMOJIS, iniciar, abrir, estruturaFolha, botaoFechar, abrirLista, abrirAnexos, abrirEmojis, abrirLocalizacao, abrirGaleria,
-    previa, visualizar, confirmar, codigoRecuperacao, aviso, fecharTudo, focar,
+    previa, visualizar, confirmar, codigoRecuperacao, pagamento, aviso, fecharTudo, focar,
   };
 })(globalThis);

@@ -150,6 +150,7 @@
     },
     aoVerImagem: (src, alt, origem) => ui.folhas.visualizar(src, alt, origem),
     aoAbrirLocalizacao: (origem) => abrirLocalizacao(origem),
+    aoAbrirPagamento: (cobrancaId, origem) => abrirPagamento(cobrancaId, origem),
     aoAbrirFlow: (mensagemId, origem) => abrirFlow(mensagemId, origem),
   };
 
@@ -282,6 +283,7 @@
   }
 
   function processar(resultado) {
+    atenderProvedor(resultado);
     for (const id of resultado.atualizadas || []) refrescar(id);
     const doZe = resultado.saidas.filter((mensagem) => mensagem.autor === "ze");
     if (doZe.length) {
@@ -410,6 +412,36 @@
       posicaoAtual = null;
       processar(store.entrada({ tipo: "localizacao", conversa: "cliente", modo: "atual", precisao: posicao.coords.accuracy, municipioId: resultado.municipioId, confirmar: resultado.confirmar }));
     }, falhou, { timeout: config.TIMEOUT_LOCALIZACAO_MS, enableHighAccuracy: false, maximumAge: 0 });
+  }
+
+  // ---------- Pagamento de teste e provedor simulado (V5, D2) ----------
+
+  function abrirPagamento(cobrancaId, origem) {
+    const sessao = store.sessao();
+    const clienteId = contasDemo.contaIdDe(sessao.aparelho.perfilCliente);
+    const dados = SeuZe.conversaPagamento.dadosPagamento(sessao, cobrancaId, clienteId);
+    if (!dados) {
+      ui.folhas.aviso("Esse pagamento não é desta conta.");
+      return;
+    }
+    ui.folhas.pagamento(dados, { aoPagar: () => processar(store.entrada({ tipo: "pagamento", acao: "pagar", cobrancaId })) }, origem);
+  }
+
+  /*
+   * Provedor de pagamento simulado: responde aos pedidos da conversa com
+   * eventos (id próprio, idempotentes), depois de um pequeno intervalo, como
+   * um banco de teste faria. Nada sai do navegador.
+   */
+  let eventoProvedor = 0;
+  const RESPOSTA_PROVEDOR = Object.freeze({ pagamento: "pagamento_confirmado", liquidar: "liquidado", repasse: "repasse_confirmado" });
+  function atenderProvedor(resultado) {
+    for (const pedido of (resultado && resultado.provedor) || []) {
+      const tipo = RESPOSTA_PROVEDOR[pedido.tipo];
+      if (!tipo) continue;
+      eventoProvedor += 1;
+      const evento = { id: `PV${relogio.realMs().toString(36)}${eventoProvedor}`, tipo, cobrancaId: pedido.cobrancaId || null, repasseId: pedido.repasseId || null, valor: pedido.valor };
+      esperar(() => processar(store.entrada({ tipo: "provedor", evento })), pedido.tipo === "pagamento" ? 1200 : 900);
+    }
   }
 
   function abrirLocalizacao(origem) {

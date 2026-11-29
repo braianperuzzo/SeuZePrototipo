@@ -174,6 +174,7 @@
       for (const acao of mensagem.acoes) {
         const botao = botaoAcao(mensagem, acao, (id, acaoId, origem) => {
           if (acao.comando && acao.comando.tipo === "abrir_localizacao") eventos.aoAbrirLocalizacao(origem);
+          else if (acao.comando && acao.comando.tipo === "abrir_pagamento" && eventos.aoAbrirPagamento) eventos.aoAbrirPagamento(acao.comando.cobrancaId, origem);
           else eventos.aoAgir(id, acaoId, origem);
         });
         if (mensagem.tipo === "pedido_localizacao") {
