@@ -3919,7 +3919,21 @@
     return { ok: false, erro: texto.slice(0, 30), campo };
   }
 
+  // C9: o botão do Flow concluído fica marcado como usado, como uma resposta já dada.
   function concluirFlow(ctx, entrada) {
+    const resultado = concluirFlowInterno(ctx, entrada);
+    if (resultado && resultado.ok && resultado.aplicado) {
+      const indice = ctx.s.mensagens.findIndex((mensagem) => mensagem.tipo === "flow" && mensagem.flow && mensagem.flow.token === entrada.flowToken);
+      if (indice >= 0 && !ctx.s.mensagens[indice].usada) {
+        const mensagem = ctx.s.mensagens[indice];
+        ctx.s.mensagens[indice] = { ...mensagem, usada: true, escolhida: mensagem.acoes[0] ? mensagem.acoes[0].id : null };
+        ctx.saidas.push({ atualizacao: true, id: mensagem.id });
+      }
+    }
+    return resultado;
+  }
+
+  function concluirFlowInterno(ctx, entrada) {
     const token = entrada.flowToken;
     const aberto = ctx.s.flowsAbertos[token];
     if (!aberto) return { ok: false, erro: "Formulário indisponível" };
@@ -4336,8 +4350,17 @@
   }
 
   // Resposta simulada da outra parte (o aparelho do profissional): não passa pelo guarda da perspectiva ativa.
-  function simularResposta(ctx) {
-    const pendente = pendenteMaisRecente(ctx);
+  function simularResposta(ctx, pedidoId = null) {
+    const escolhido = pedidoId ? pedidoPorId(ctx, pedidoId) : null;
+    if (escolhido) {
+      naConversaDe(ctx, escolhido, () => simularRespostaDe(ctx, escolhido));
+      return;
+    }
+    simularRespostaDe(ctx, null);
+  }
+
+  function simularRespostaDe(ctx, escolhido) {
+    const pendente = escolhido ? (escolhido.estado === "pending" ? escolhido : null) : pendenteMaisRecente(ctx);
     if (pendente) {
       const item = pessoa(ctx, pendente.profissionalId);
       ctx.s.atualId = pendente.id;
@@ -4360,7 +4383,7 @@
       }
       return;
     }
-    const reservado = reservadoMaisRecente(ctx);
+    const reservado = escolhido ? (escolhido.estado === "reserved" ? escolhido : null) : reservadoMaisRecente(ctx);
     if (reservado && ctx.agora >= reservado.vaga.inicio) {
       const item = pessoa(ctx, reservado.profissionalId);
       ctx.s.atualId = reservado.id;
@@ -4413,14 +4436,17 @@
   function demo(ctx, entrada) {
     switch (entrada.acao) {
       case "avancar_servico": {
-        const reservado = reservadoMaisRecente(ctx);
+        const escolhido = entrada.pedidoId ? pedidoPorId(ctx, entrada.pedidoId) : null;
+        const reservado = escolhido && escolhido.estado === "reserved" ? escolhido : reservadoMaisRecente(ctx);
         if (!reservado) return;
-        ctx.s.atualId = reservado.id;
+        naConversaDe(ctx, reservado, () => {
+          ctx.s.atualId = reservado.id;
+        });
         pedirConclusao(ctx, reservado);
         return;
       }
       case "simular_resposta":
-        simularResposta(ctx);
+        simularResposta(ctx, entrada.pedidoId || null);
         return;
       case "expirar_sessao": {
         const contaId = contasDemo.contaIdDe(ctx.s.aparelho.perspectiva === "profissional" ? ctx.s.proMontado : perfilCliente(ctx));
@@ -4468,28 +4494,109 @@
     return null;
   }
 
+  // Torna um perfil o ativo do seu lado e põe a perspectiva nesse lado. Sessões não mudam.
+  function trocarPerfil(ctx, perfilId) {
+    const aparelho = ctx.s.aparelho;
+    const perfil = contasDemo.perfis[perfilId];
+    if (!perfil) return;
+    if (perfil.tipo === "cliente") {
+      aparelho.perfilCliente = perfil.id;
+      aparelho.perspectiva = "cliente";
+      montarCliente(ctx.s, perfil.id);
+    } else {
+      aparelho.perfilProfissional = perfil.id;
+      aparelho.perspectiva = "profissional";
+      montarPro(ctx.s, perfil.id);
+    }
+    materializarPerfil(ctx, perfil.id);
+    atualizarLista(ctx);
+  }
+
+  const ESTADO_ATENDIMENTO = {
+    selected: () => "pedido ainda não enviado",
+    pending: (_, pro) => `esperando ${pro}`,
+    countered: (_, pro) => `${pro} propôs outro horário`,
+    accepted: (cliente, pro) => `${pro} aceitou; falta ${cliente} confirmar`,
+    reserved: () => "confirmado",
+    completed: (cliente, _, pedido) => (pedido.avaliacao ? "concluído e avaliado" : `concluído; falta ${cliente} avaliar`),
+  };
+
+  /*
+   * Atendimentos que a demonstração pode mostrar (5.2): pedidos enviados e
+   * ainda abertos, e os concluídos há menos de um dia. Do mais recente para o
+   * mais antigo. Cada um diz cliente, profissional, serviço, horário e estado.
+   */
+  function atendimentos(ctx) {
+    const lista = ctx.s.pedidos.filter((pedido) => pedido.clienteId && pedido.profissionalId && !pedido.clienteRemovido
+      && (["selected", "pending", "countered", "accepted", "reserved"].includes(pedido.estado)
+        || (pedido.estado === "completed" && ctx.agora - (pedido.atualizadoEm || 0) < 24 * HORA_MS && pedido.eventos.some((evento) => evento.tipo === "reserved"))))
+      .sort((a, b) => (b.atualizadoEm || 0) - (a.atualizadoEm || 0));
+    return lista.map((pedido) => {
+      const item = pessoa(ctx, pedido.profissionalId);
+      const clientePerfil = contasDemo.perfilDaConta(pedido.clienteId);
+      const clienteNome = nomeDaConta(ctx, pedido.clienteId) || "Cliente";
+      const proNome = item ? item.nome : "Profissional";
+      const vaga = pedido.estado === "countered" ? pedido.vagaProposta : pedido.vaga;
+      const primeiroCliente = clienteNome.split(" ")[0];
+      const primeiroPro = proNome.split(" ")[0];
+      const artigo = (genero) => (genero === "f" ? "a" : "o");
+      const clienteComArtigo = `${artigo(clientePerfil && contasDemo.perfis[clientePerfil].genero)} ${primeiroCliente}`;
+      const proComArtigo = `${artigo(item && item.genero)} ${primeiroPro}`;
+      return {
+        id: pedido.id, estado: pedido.estado,
+        clientePerfil, clienteNome, clientePrimeiro: primeiroCliente, clienteGenero: clientePerfil ? contasDemo.perfis[clientePerfil].genero : "m",
+        profissionalPerfil: contasDemo.perfilDoProfissional(pedido.profissionalId), profissionalNome: proNome, profissionalPrimeiro: primeiroPro,
+        profissionalGenero: item ? item.genero : "m",
+        servico: (NOME_CURTO[pedido.problemaId] || "serviço").replace(/^(a|o) /, ""),
+        quando: vaga ? vagaCurta(ctx, vaga) : "",
+        situacao: (ESTADO_ATENDIMENTO[pedido.estado] || (() => ""))(clienteComArtigo, proComArtigo, pedido),
+        podeSimular: pedido.estado === "pending" || (pedido.estado === "reserved" && vaga && ctx.agora >= vaga.inicio),
+        podeAvancar: pedido.estado === "reserved",
+        inicio: pedido.estado === "reserved" && vaga ? vaga.inicio : null,
+      };
+    });
+  }
+
+  // Atendimento atual: o escolhido, se envolve o perfil ativo; senão, o mais recente do perfil ativo.
+  function atendimentoAtual(ctx, lista = atendimentos(ctx)) {
+    const aparelho = ctx.s.aparelho;
+    const ativo = aparelho.perspectiva === "profissional" ? ctx.s.proMontado : perfilCliente(ctx);
+    const envolve = (item) => (aparelho.perspectiva === "profissional" ? item.profissionalPerfil === ativo : item.clientePerfil === ativo);
+    const escolhido = lista.find((item) => item.id === aparelho.atendimentoId);
+    if (escolhido && envolve(escolhido)) return escolhido;
+    return lista.find(envolve) || null;
+  }
+
   function sistema(ctx, entrada) {
     const aparelho = ctx.s.aparelho;
     switch (entrada.acao) {
-      case "perfil": {
-        const perfil = contasDemo.perfis[entrada.perfil];
-        if (!perfil) return;
-        if (perfil.tipo === "cliente") {
-          aparelho.perfilCliente = perfil.id;
-          aparelho.perspectiva = "cliente";
-          montarCliente(ctx.s, perfil.id);
-        } else {
-          aparelho.perfilProfissional = perfil.id;
-          aparelho.perspectiva = "profissional";
-          montarPro(ctx.s, perfil.id);
-        }
-        materializarPerfil(ctx, perfil.id);
-        atualizarLista(ctx);
+      case "perfil":
+        trocarPerfil(ctx, entrada.perfil);
         return;
-      }
       case "perspectiva":
         if (["cliente", "profissional"].includes(entrada.perspectiva)) aparelho.perspectiva = entrada.perspectiva;
         return;
+      case "tema":
+        if (["claro", "escuro", "auto"].includes(entrada.tema)) aparelho.tema = entrada.tema;
+        return;
+      // Escolhe o atendimento a demonstrar e mostra o lado dele na perspectiva atual (sem mexer em sessões).
+      case "atendimento": {
+        const pedido = pedidoPorId(ctx, entrada.pedidoId);
+        if (!pedido) return;
+        aparelho.atendimentoId = pedido.id;
+        const lado = aparelho.perspectiva === "profissional" ? contasDemo.perfilDoProfissional(pedido.profissionalId) : contasDemo.perfilDaConta(pedido.clienteId);
+        if (lado) trocarPerfil(ctx, lado);
+        return;
+      }
+      // Atalho ⇄ (5.2): leva à outra parte do atendimento atual. Só muda o perfil ativo do outro lado.
+      case "alternar": {
+        const atual = atendimentoAtual(ctx);
+        if (!atual) return;
+        aparelho.atendimentoId = atual.id;
+        const destino = aparelho.perspectiva === "cliente" ? atual.profissionalPerfil : atual.clientePerfil;
+        if (destino) trocarPerfil(ctx, destino);
+        return;
+      }
       case "iniciar":
         materializarPerfil(ctx, aparelho.perfilCliente);
         materializarPerfil(ctx, aparelho.perfilProfissional);
@@ -4607,19 +4714,39 @@
       const materializado = ctx.s.aparelho.materializados.includes(id);
       const fabrica = contasDemo.perfis[id].conta;
       const pin = conta ? conta.pinDemonstracao : (!materializado && fabrica ? fabrica.pin : null);
+      // Perfil de fábrica ainda não aberto: a conta nasce com sessão ativa na primeira abertura.
+      const sessao = conta ? contas.estadoSessao(conta, ctx.agora, ctx.config) : (fabrica && !materializado ? "nova" : "sem_conta");
       return {
-        id, tipo: contasDemo.perfis[id].tipo, nome: contasDemo.perfis[id].nomePerfil, descricao: contasDemo.perfis[id].descricao,
-        pin, sessao: conta ? contas.estadoSessao(conta, ctx.agora, ctx.config) : "sem_conta",
+        id, tipo: contasDemo.perfis[id].tipo, nome: contasDemo.perfis[id].nomePerfil, descricao: !conta && fabrica && materializado ? "Conta excluída nesta demonstração" : contasDemo.perfis[id].descricao,
+        pin, sessao,
         situacao: conta && conta.profissional ? conta.profissional.situacao : null,
       };
     });
     const perspectiva = ctx.s.aparelho.perspectiva;
     const ativo = perspectiva === "profissional" ? ctx.s.proMontado : perfilCliente(ctx);
     const contaAtiva = ctx.s.contas[contasDemo.contaIdDe(ativo)];
+    const lista = atendimentos(ctx);
+    const atual = atendimentoAtual(ctx, lista);
+    // Descrição pelo estado real da conta (C9), não pela descrição de fábrica.
+    for (const perfil of perfis) {
+      const conta = ctx.s.contas[contasDemo.contaIdDe(perfil.id)];
+      if (perfil.tipo === "cliente" && conta) perfil.descricao = conta.dadosDigitados || perfil.id !== "mariana" ? "Cliente com conta" : "Cliente com conta e histórico";
+      if (perfil.tipo === "profissional" && conta && conta.profissional && !conta.profissional.catalogo) {
+        perfil.descricao = conta.profissional.situacao === "aprovado" ? "Profissional aprovado" : "Cadastro em análise";
+      }
+      perfil.nomeAtual = nomeDaConta(ctx, contasDemo.contaIdDe(perfil.id)) || perfil.nome;
+      perfil.categoria = contasDemo.perfis[perfil.id].categoria || null;
+      perfil.genero = contasDemo.perfis[perfil.id].genero;
+    }
     return {
       perspectiva,
       perfilCliente: perfilCliente(ctx),
       perfilProfissional: ctx.s.proMontado,
+      perfilAtivo: ativo,
+      nomeAtivo: nomeDaConta(ctx, contasDemo.contaIdDe(ativo)) || contasDemo.perfis[ativo].nomePerfil,
+      tema: ctx.s.aparelho.tema || "auto",
+      atendimentos: lista,
+      atendimento: atual,
       perfis,
       simular: Boolean(pendente || (reservado && ctx.agora >= reservado.vaga.inicio)),
       avancar: Boolean(reservado),
