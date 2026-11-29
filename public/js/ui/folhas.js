@@ -190,19 +190,22 @@
     const mapa = el("div", "folha-mapa");
     ui.icone(mapa, "mapa");
     corpo.appendChild(mapa);
-    corpo.appendChild(linhaOpcao("alvo", "Enviar sua localização atual", "O navegador vai pedir sua permissão", () => {
+    corpo.appendChild(linhaOpcao("alvo", "Usar a localização do aparelho", "Só para achar a cidade. Nada sai do seu aparelho e a posição não fica guardada", () => {
       dialogo._aoFechar = acoes.aoAtual;
       dialogo._origem = null;
       dialogo.close();
     }));
-    corpo.appendChild(el("h3", "lista-secao", "Regiões de demonstração"));
+    // Ou escolher a cidade à mão (pode ser diferente de onde a pessoa está agora).
     const catalogo = SeuZe.catalogo;
-    for (const id of catalogo.ordemRegioes) {
-      corpo.appendChild(linhaOpcao("pin", catalogo.regioes[id].nome, "Região de exemplo", () => {
-        dialogo._aoFechar = () => acoes.aoRegiao(id);
-        dialogo._origem = null;
-        dialogo.close();
-      }));
+    for (const recorte of catalogo.ordemRecortes) {
+      corpo.appendChild(el("h3", "lista-secao", catalogo.recortes[recorte].nome));
+      for (const id of catalogo.regioesDoRecorte(recorte)) {
+        corpo.appendChild(linhaOpcao("pin", catalogo.regioes[id].nome, catalogo.regioes[id].rotulo, () => {
+          dialogo._aoFechar = () => acoes.aoRegiao(id);
+          dialogo._origem = null;
+          dialogo.close();
+        }));
+      }
     }
     abrir(dialogo, caixa, origem);
   }
@@ -331,6 +334,83 @@
     abrir(dialogo, caixa, origem, cancelar);
   }
 
+  /*
+   * Folha de pagamento de teste (V5, D2). Aviso fixo, rubricas, desenho
+   * inerte (não é QR Code: sem padrão Pix, chave, URL ou app bancário),
+   * código copiável "DEMO SEM VALOR" e o botão "Pagar no teste", que só
+   * pede a confirmação ao provedor simulado e volta para a conversa.
+   */
+  function pagamento(dados, acoes, origem) {
+    const dialogo = folha();
+    const { caixa, corpo } = estruturaFolha(dialogo, "Pagamento de teste");
+    const aviso = el("p", "pagamento-aviso", "Pagamento de teste. Nenhum dinheiro será movimentado.");
+    aviso.setAttribute("role", "note");
+    corpo.appendChild(aviso);
+    const resumo = el("div", "pagamento-resumo");
+    for (const linha of dados.linhas) resumo.appendChild(el("p", "pagamento-linha", linha));
+    resumo.appendChild(el("p", "pagamento-total", `Total: ${dados.valorTexto}`));
+    corpo.appendChild(resumo);
+    const pago = dados.estado === "confirmada" || dados.estado === "liquidada";
+    if (pago) {
+      corpo.appendChild(el("p", "pagamento-estado", "Pagamento confirmado ✅"));
+      corpo.appendChild(el("p", "pagamento-recibo", `Recibo de teste ${dados.recibo} · ${dados.valorTexto} · SEM VALOR FINANCEIRO`));
+    } else {
+      const desenho = el("div", "pagamento-desenho");
+      desenho.setAttribute("role", "img");
+      desenho.setAttribute("aria-label", "Desenho ilustrativo. Não é um QR Code e não funciona em aplicativo de banco.");
+      for (let i = 0; i < 49; i += 1) desenho.appendChild(el("span", (i * 7 + (i % 3)) % 5 < 2 ? "cheio" : ""));
+      corpo.appendChild(desenho);
+      corpo.appendChild(el("p", "pagamento-legenda", "Desenho ilustrativo, sem valor. Não use em app de banco."));
+      const codigo = el("p", "pagamento-codigo", dados.codigo);
+      corpo.appendChild(codigo);
+      const copiar = el("button", "botao-texto", "Copiar código de teste");
+      copiar.type = "button";
+      copiar.addEventListener("click", () => {
+        if (navigator.clipboard) navigator.clipboard.writeText(dados.codigo).then(() => aviso("Código de teste copiado."), () => aviso("Não deu para copiar."));
+      });
+      corpo.appendChild(copiar);
+      if (dados.estado === "pendente" && dados.venceEm) corpo.appendChild(el("p", "pagamento-legenda", "O código de teste vale por 15 minutos do relógio da demonstração."));
+      const pagar = el("button", "botao-principal pagamento-pagar", "Pagar no teste");
+      pagar.type = "button";
+      pagar.dataset.focoInicial = "";
+      pagar.addEventListener("click", () => {
+        dialogo._aoFechar = acoes.aoPagar;
+        dialogo._origem = null;
+        dialogo.close();
+      });
+      corpo.appendChild(pagar);
+    }
+    abrir(dialogo, caixa, origem);
+  }
+
+  /*
+   * Código de recuperação (D5): mostrado uma vez, fora do chat, com opção de
+   * copiar. Não é guardado em lugar nenhum além do verificador da conta.
+   */
+  function codigoRecuperacao(codigo, origem) {
+    const dialogo = document.getElementById("confirmar");
+    const caixa = el("div", "dialogo-conteudo");
+    const h2 = el("h2", "dialogo-titulo", "Seu código de recuperação");
+    h2.id = "confirmar-titulo";
+    caixa.appendChild(h2);
+    caixa.appendChild(el("p", "dialogo-codigo", codigo));
+    caixa.appendChild(el("p", "dialogo-texto", "Anote este código. Se esquecer a senha, ele permite criar outra. Ele não aparece de novo e nenhum e-mail é enviado neste teste."));
+    const botoes = el("div", "dialogo-botoes");
+    const copiar = el("button", "botao-texto", "Copiar");
+    copiar.type = "button";
+    copiar.addEventListener("click", () => {
+      if (navigator.clipboard) navigator.clipboard.writeText(codigo).then(() => aviso("Código copiado."), () => aviso("Não deu para copiar. Anote o código."));
+    });
+    const ok = el("button", "botao-texto", "Anotei");
+    ok.type = "button";
+    ok.dataset.focoInicial = "";
+    ok.addEventListener("click", () => dialogo.close());
+    botoes.appendChild(copiar);
+    botoes.appendChild(ok);
+    caixa.appendChild(botoes);
+    abrir(dialogo, caixa, origem, ok);
+  }
+
   function aviso(texto) {
     const barra = document.getElementById("aviso");
     barra.textContent = "";
@@ -358,6 +438,6 @@
 
   ui.folhas = {
     EMOJIS, iniciar, abrir, estruturaFolha, botaoFechar, abrirLista, abrirAnexos, abrirEmojis, abrirLocalizacao, abrirGaleria,
-    previa, visualizar, confirmar, aviso, fecharTudo, focar,
+    previa, visualizar, confirmar, codigoRecuperacao, pagamento, aviso, fecharTudo, focar,
   };
 })(globalThis);

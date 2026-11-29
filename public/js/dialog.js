@@ -30,6 +30,11 @@
   const repositorio = dep("pedidos", "./pedidos.js");
   const retomada = dep("retomada", "./retomada.js");
   const motorFlows = dep("flows", "./flows.js");
+  const locais = dep("localizacao", "./negocio/localizacao.js");
+  const conversaPagamento = dep("conversaPagamento", "./conversa/pagamento.js");
+  const avaliacoesV5 = dep("avaliacoes", "./negocio/avaliacoes.js");
+  const eventosV5 = dep("eventos", "./negocio/eventos.js");
+  const financeiroV5 = dep("financeiro", "./negocio/financeiro.js");
 
   const LIMITES = Object.freeze({ BOTOES: 3, TITULO_BOTAO: 20, ROTULO_LISTA: 20, LINHAS: 10, TITULO_LINHA: 24, DESCRICAO_LINHA: 72 });
   const VENCIDA = "Essa opção era de uma mensagem anterior e não vale mais.";
@@ -42,14 +47,14 @@
 
   // Estado de cada conversa (por perfil). Mensagens e textos ficam só na memória.
   const CAMPOS_CLIENTE = Object.freeze(["atualId", "iniciada", "naoEntendidos", "emergencia", "confirmacao", "aguardandoRelato", "fila", "ultimoProfissional"]);
-  const CAMPOS_PRO = Object.freeze(["emergenciaPro", "aguardandoValor", "planoProOferecido", "proIniciada"]);
+  const CAMPOS_PRO = Object.freeze(["emergenciaPro", "aguardandoValor", "aguardandoMateriais", "planoProOferecido", "proIniciada"]);
 
   function conversaClienteVazia() {
     return { atualId: null, iniciada: false, naoEntendidos: 0, emergencia: null, confirmacao: null, aguardandoRelato: null, fila: [], ultimoProfissional: null };
   }
 
   function conversaProVazia() {
-    return { emergenciaPro: null, aguardandoValor: null, planoProOferecido: false, proIniciada: false };
+    return { emergenciaPro: null, aguardandoValor: null, aguardandoMateriais: null, planoProOferecido: false, proIniciada: false };
   }
 
   function criarSessao() {
@@ -120,6 +125,9 @@
     const ctx = {
       s,
       agora: typeof contexto.agora === "number" ? contexto.agora : contexto.agora.getTime(),
+      // Relógio real (sessões de acesso). Sem ele (testes antigos), vale o relógio da demonstração.
+      agoraReal: typeof contexto.agoraReal === "number" ? contexto.agoraReal : (typeof contexto.agora === "number" ? contexto.agora : contexto.agora.getTime()),
+      abaId: contexto.abaId || null,
       config,
       catalogo,
       base,
@@ -128,6 +136,8 @@
       fluxo: null,
       aleatorio: contexto.aleatorio || Math.random,
       simulado: false,
+      // V5: pedidos ao provedor de pagamento simulado (a interface responde com eventos).
+      provedor: [],
     };
     atualizarLista(ctx);
     return ctx;
@@ -209,15 +219,16 @@
   }
 
   function sessaoAtivaCliente(ctx) {
-    return contas.sessaoAtiva(contaCliente(ctx), ctx.agora, ctx.config);
+    return contas.sessaoAtiva(contaCliente(ctx), ctx.agoraReal, ctx.config, ctx.abaId);
   }
 
   // Nome digitado no cadastro (memória da aba) ou o nome do perfil de demonstração.
+  // V5: o nome digitado no cadastro fica na conta (D5); o da memória da aba só vale antes de salvar.
   function nomeDaConta(ctx, contaId) {
-    const digitado = ctx.s.digitados && ctx.s.digitados[contaId];
-    if (digitado && digitado.nome) return digitado.nome;
     const conta = ctx.s.contas[contaId];
     if (conta) return conta.nome;
+    const digitado = ctx.s.digitados && ctx.s.digitados[contaId];
+    if (digitado && digitado.nome) return digitado.nome;
     const perfil = contasDemo.perfilDaConta(contaId);
     return perfil ? contasDemo.perfis[perfil].nomePerfil : null;
   }
@@ -462,6 +473,7 @@
       urgencia: pedido.urgencia === true ? "urgente" : pedido.urgencia === false ? "normal" : null,
       sinal: saida.sinal,
       regiao: pedido.regiao || null,
+      bairro: pedido.bairro || null,
       preferencia,
       escolha: saida.escolha,
       correcao: saida.correcoes.length > 0,
@@ -506,12 +518,26 @@
     if (intencao.nome === "nao_atendido") intencao.servico = saida.servicoNaoAtendido;
     return {
       original: String(texto ?? ""), corrigido, pergunta: saida.pergunta, palavras: corrigido ? corrigido.split(" ").length : 0,
-      intencao, campos: camposDe(saida), interpretacao: saida, tipos: saida.intencoes.map((item) => item.tipo),
+      intencao, campos: comCidadeDaConta(ctx, camposDe(saida), conversa), interpretacao: saida, tipos: saida.intencoes.map((item) => item.tipo),
     };
   }
 
+  /*
+   * V5 (D6): bairro dito sem cidade ("no Centro") usa a cidade da conta,
+   * quando a pessoa tem conta com cidade e sessão ativa. Sem cidade
+   * conhecida, o Seu Zé pergunta (Centro sozinho pede cidade).
+   */
+  function comCidadeDaConta(ctx, campos, conversa) {
+    if (conversa !== "cliente" || !campos.bairro || campos.regiao) return campos;
+    const pedido = atual(ctx);
+    if (pedido && pedido.regiao && model.emAndamento(pedido) && pedido.estado === "draft") return campos;
+    const conta = contaCliente(ctx);
+    if (!conta || !conta.regiao || !sessaoAtivaCliente(ctx)) return campos;
+    return { ...campos, regiao: conta.regiao };
+  }
+
   function temDados(campos) {
-    return Boolean(campos.categoria || campos.problemaId || campos.ambiguo || campos.servicoTermo || campos.regiao
+    return Boolean(campos.categoria || campos.problemaId || campos.ambiguo || campos.servicoTermo || campos.regiao || campos.bairro
       || campos.urgencia || campos.sinal || Object.keys(campos.preferencia).length);
   }
 
@@ -577,7 +603,7 @@
     const conversa = conversaDaOperacao(operacao);
     const perfil = conversa === "cliente" ? perfilCliente(ctx) : ctx.s.proMontado;
     const contaId = contasDemo.contaIdDe(perfil);
-    const resultado = contas.exigirSessao(ctx.s, contaId, operacao, ctx.agora, { config: ctx.config, pedido });
+    const resultado = contas.exigirSessao(ctx.s, contaId, operacao, ctx.agoraReal, { config: ctx.config, pedido, abaId: ctx.abaId });
     if (resultado.ok) return true;
     if (resultado.motivo === "sem_permissao" || resultado.motivo === "operacao_desconhecida") {
       const texto = "Esse pedido não é desta conta, então não posso fazer isso por aqui.";
@@ -620,28 +646,26 @@
       tipo: "flow",
       texto,
       acoes: [{ titulo: botao, comando: { tipo: "abrir_flow" } }],
-      flow: { id: flowId, token, dadosIniciais: dadosIniciais || {}, telaInicial: extra.telaInicial || null },
+      flow: { id: flowId, token, dadosIniciais: dadosIniciais || {}, telaInicial: extra.telaInicial || null, semVolta: extra.semVolta === true },
       vinculo,
     });
   }
 
   function abrirCadastroCliente(ctx, extra = {}) {
     const pedido = atual(ctx);
-    const pin = contas.gerarPin(ctx.aleatorio, contas.pinsEmUso(ctx.s.contas));
     const item = pedido && pedido.profissionalId ? pessoa(ctx, pedido.profissionalId) : null;
     const texto = item
       ? `Para pedir ${paraONome(item)}, preciso criar sua conta. É uma tela só e já vem preenchida.`
       : "Para isso, preciso criar sua conta. É uma tela só e já vem preenchida.";
     abrirFlow(ctx, "cliente", "cadastro_cliente", texto, "Fazer cadastro", {
       whatsapp: contasDemo.whatsappFicticio(perfilCliente(ctx)), nome: contasDemo.perfis[perfilCliente(ctx)].nomePerfil,
-      regiao: (pedido && pedido.regiao) || null, pin, endereco: ctx.config.ENDERECO_DEMONSTRACAO,
+      regiao: (pedido && pedido.regiao) || null,
     });
   }
 
   function abrirCadastroProfissional(ctx) {
-    const pin = contas.gerarPin(ctx.aleatorio, contas.pinsEmUso(ctx.s.contas));
     abrirFlow(ctx, "profissional", "cadastro_profissional", "Que bom! São 4 telas rápidas: seus dados, o que você faz, onde e quando, e valor.", "Fazer cadastro", {
-      whatsapp: contasDemo.whatsappFicticio(ctx.s.proMontado), nome: contasDemo.perfis[ctx.s.proMontado].nomePerfil, pin,
+      whatsapp: contasDemo.whatsappFicticio(ctx.s.proMontado), nome: contasDemo.perfis[ctx.s.proMontado].nomePerfil,
     });
   }
 
@@ -650,10 +674,12 @@
     const conta = ctx.s.contas[contasDemo.contaIdDe(perfil)];
     const dados = {
       conta: `Conta de ${nomeDaConta(ctx, conta.id)} · WhatsApp terminado em ${contasDemo.perfis[perfil].numero}`,
-      bloqueadaAte: conta.bloqueadaAte && conta.bloqueadaAte > ctx.agora ? clock.hora(conta.bloqueadaAte) : null,
+      email: conta.email || "",
+      bloqueadaAte: conta.bloqueadaAte && conta.bloqueadaAte > ctx.agoraReal ? clock.hora(conta.bloqueadaAte) : null,
     };
-    const final = motivo === "bloqueada" ? `${texto} O acesso está bloqueado até ${dados.bloqueadaAte}.` : texto;
-    abrirFlow(ctx, conversa, "acesso", final, "Entrar", dados);
+    const final = motivo === "bloqueada" ? `${texto} Muitas tentativas: dá para tentar de novo às ${dados.bloqueadaAte}.` : texto;
+    // Conta de fábrica sem senha (D5): só o coordenador restaura o acesso, em Controles.
+    abrirFlow(ctx, conversa, "acesso", final, "Entrar", dados, null, conta.credencial ? {} : { telaInicial: "sem_senha", semVolta: true });
   }
 
   // ---------- Textos ----------
@@ -668,6 +694,38 @@
 
   function regiaoDe(ctx, id) {
     return ctx.catalogo.regioes[id];
+  }
+
+  /*
+   * Onde é o serviço, em texto (V5, D6): "no Centro de Caxias do Sul",
+   * "em Timbó, bairro Velha" ou "em Curitiba". Bairro só o que a pessoa disse.
+   */
+  function lugarDe(ctx, pedido) {
+    const regiao = regiaoDe(ctx, pedido.regiao);
+    if (!regiao) return "";
+    if (pedido.bairro === "Centro") return `no Centro de ${regiao.nome}`;
+    if (pedido.bairro) return `${regiao.em}, bairro ${pedido.bairro}`;
+    return regiao.em;
+  }
+
+  // Recorte da rodada (ambiente RS, SC ou PR), se houver.
+  function recorteDaRodada(ctx) {
+    const ambiente = ctx.s.rodada && ctx.s.rodada.ambiente;
+    return ambiente && ctx.catalogo.recortes[ambiente] ? ambiente : null;
+  }
+
+  const TEXTO_RECORTES = "Caxias do Sul e Serra Gaúcha, Timbó e região, e Curitiba e região";
+
+  /*
+   * Pergunta a cidade. Com recorte conhecido, lista as cinco cidades dele;
+   * sem, três botões de região e depois a lista. A pessoa também pode escrever.
+   */
+  function perguntarCidade(ctx, texto, vinculo, recorte = recorteDaRodada(ctx)) {
+    if (recorte) {
+      zeLista(ctx, texto, "Ver cidades", cidadesLista(ctx, recorte), vinculo);
+      return;
+    }
+    zeBotoes(ctx, texto, ctx.catalogo.ordemRecortes.map((id) => ({ titulo: ctx.catalogo.recortes[id].curto.slice(0, 20), comando: { tipo: "recorte", recorte: id } })), vinculo);
   }
 
   // "a torneira", "o chuveiro" ou "o serviço"
@@ -822,12 +880,12 @@
     }));
   }
 
-  function regioesLista(ctx) {
+  function cidadesLista(ctx, recorte) {
     return [{
-      titulo: "Regiões de demonstração",
-      linhas: ctx.catalogo.ordemRegioes.map((id) => ({
+      titulo: ctx.catalogo.recortes[recorte].curto,
+      linhas: ctx.catalogo.regioesDoRecorte(recorte).map((id) => ({
         titulo: ctx.catalogo.regioes[id].nome,
-        descricao: "Região de exemplo desta demonstração",
+        descricao: ctx.catalogo.regioes[id].rotulo,
         comando: { tipo: "regiao", regiao: id },
       })),
     }];
@@ -862,6 +920,11 @@
     const comPrefixo = (texto) => `${prefixo}${texto}`;
     switch (etapa) {
       case "problema":
+        // V5: se a pessoa já disse onde é, o Seu Zé confirma o lugar antes de perguntar o problema.
+        if (pedido.regiao && !prefixo.includes(regiaoDe(ctx, pedido.regiao).nome)) {
+          ze(ctx, comPrefixo(`Anotei: ${lugarDe(ctx, pedido)}. Me conta o que está acontecendo aí? Por exemplo: torneira pingando ou tomada sem energia.`));
+          break;
+        }
         if (estado.fotoPedida) ze(ctx, comPrefixo("Se puder, manda uma foto. Se preferir, me conta o que está acontecendo."));
         else ze(ctx, comPrefixo(`Me conta o que está acontecendo. Por exemplo: ${pedido.categoria ? ctx.catalogo.exemploPorCategoria[pedido.categoria] : "torneira pingando, tomada sem energia ou porta arrastando"}.`));
         break;
@@ -894,13 +957,15 @@
           break;
         }
         if (temEnderecoSalvo(ctx)) {
-          zeBotoes(ctx, comPrefixo("Em qual bairro e quando fica bom pra você? Por exemplo: Centro, amanhã à tarde."), [
+          zeBotoes(ctx, comPrefixo(`É no endereço de sempre, ${regiaoDe(ctx, contaCliente(ctx).regiao).em}? E quando fica bom pra você?`), [
             { titulo: "Usar meu endereço", comando: { tipo: "usar_endereco" } },
           ], vinculo);
         } else {
           emitir(ctx, {
             tipo: "pedido_localizacao",
-            texto: comPrefixo("Em qual bairro e quando fica bom pra você? Por exemplo: Centro, amanhã à tarde."),
+            texto: comPrefixo(pedido.bairro
+              ? `É no ${pedido.bairro} de qual cidade? E quando fica bom pra você? Por exemplo: Caxias do Sul, amanhã à tarde.`
+              : "Em qual cidade e bairro, e quando fica bom pra você? Por exemplo: Centro de Timbó, amanhã à tarde."),
             acoes: [{ titulo: "Enviar localização", comando: { tipo: "abrir_localizacao" } }],
             vinculo,
           });
@@ -914,11 +979,13 @@
           break;
         }
         if (temEnderecoSalvo(ctx)) {
-          zeBotoes(ctx, comPrefixo("Em qual bairro ou região é o serviço?"), [{ titulo: "Usar meu endereço", comando: { tipo: "usar_endereco" } }], vinculo);
+          zeBotoes(ctx, comPrefixo(`É no endereço de sempre, ${regiaoDe(ctx, contaCliente(ctx).regiao).em}?`), [{ titulo: "Usar meu endereço", comando: { tipo: "usar_endereco" } }], vinculo);
         } else {
           emitir(ctx, {
             tipo: "pedido_localizacao",
-            texto: comPrefixo("Em qual bairro ou região é o serviço? Pode digitar ou tocar em Enviar localização."),
+            texto: comPrefixo(pedido.bairro
+              ? `É no ${pedido.bairro} de qual cidade? Pode escrever o nome ou tocar em Enviar localização.`
+              : "É para qual cidade? Pode escrever o nome ou tocar em Enviar localização."),
             acoes: [{ titulo: "Enviar localização", comando: { tipo: "abrir_localizacao" } }],
             vinculo,
           });
@@ -927,7 +994,7 @@
       case "quando": {
         const dias = agenda.diasComVaga(pedido, contextoAgenda(ctx));
         if (!dias.length) {
-          ze(ctx, comPrefixo("Não tenho horários livres nos próximos dias para essa região. Pode me dizer outra região?"));
+          ze(ctx, comPrefixo(`Não tenho horários livres nos próximos dias ${lugarDe(ctx, pedido) || "nessa cidade"}. Quer tentar outra cidade?`));
           estado.etapa = "regiao";
           break;
         }
@@ -1003,6 +1070,9 @@
     }
     if (campos.urgencia && pode("urgencia", pedido.urgencia)) patch.urgencia = campos.urgencia;
     if (campos.regiao && pode("regiao", pedido.regiao)) patch.regiao = campos.regiao;
+    // Bairro dito pela pessoa (V5): acompanha a cidade; trocar de cidade sem dizer bairro limpa o anterior.
+    if (campos.bairro) patch.bairro = campos.bairro;
+    else if (patch.regiao && patch.regiao !== pedido.regiao) patch.bairro = null;
     const preferencia = {};
     const novos = campos.preferencia || {};
     for (const campo of model.CAMPOS_PREFERENCIA) {
@@ -1025,10 +1095,7 @@
   function descreverMudanca(ctx, antes, depois, campos) {
     const partes = [];
     if (campos.some((campo) => ["dia", "periodo", "horario", "depoisDe", "antesDe"].includes(campo))) partes.push(quandoTexto(ctx, depois));
-    if (campos.includes("regiao")) {
-      const regiao = regiaoDe(ctx, depois.regiao);
-      partes.push(`${regiao.artigo} ${regiao.nome}`);
-    }
+    if (campos.includes("regiao")) partes.push(regiaoDe(ctx, depois.regiao).nome);
     if (campos.includes("categoria")) partes.push(ctx.catalogo.categorias[depois.categoria].minuscula);
     if (campos.includes("urgencia") && depois.urgencia === "urgente") partes.push("o quanto antes");
     if (!partes.length) return "Certo, atualizei o pedido.";
@@ -1088,7 +1155,7 @@
     const quando = quandoPreferencia(ctx, pedido);
     const linhas = [];
     const personalizado = fluxo(ctx, pedido).personalizado || [];
-    const onde = personalizado.includes("regiao") ? `no seu endereço, ${regiao.em}` : regiao.em;
+    const onde = personalizado.includes("regiao") && !pedido.bairro ? `no seu endereço, ${regiao.em}` : lugarDe(ctx, pedido);
     const intro = cabecalho || `Achei ${quantos} ${paraProblema(ctx, pedido)}, ${onde}, ${quando === "o horário mais cedo" ? "com o horário mais cedo" : quando}.`;
     linhas.push(`${intro}${todosVerificados ? ` ${opcoes.length > 1 ? "Todos com" : "Com"} identidade verificada:` : ""}`);
     // O dia só aparece na linha quando muda em relação ao que a primeira frase já disse.
@@ -1157,7 +1224,7 @@
       estado.etapa = "sem_opcoes";
       const quando = quandoTexto(ctx, pedido);
       const alternativas = agenda.alternativas(pedido, contextoAgenda(ctx, { excluir: [...estado.excluir] }));
-      const inicio = `${prefixo}${opcoes.intro ? `${opcoes.intro} ` : ""}Não encontrei ninguém livre ${quando}${pedido.regiao ? ` ${regiaoDe(ctx, pedido.regiao).em}` : ""}.`;
+      const inicio = `${prefixo}${opcoes.intro ? `${opcoes.intro} ` : ""}Não encontrei ninguém livre ${quando}${pedido.regiao ? ` ${lugarDe(ctx, pedido)}` : ""}.`;
       if (!alternativas.length) {
         ze(ctx, `${inicio} Nos próximos dias também não tenho horário nessa região. Se quiser, me diga outra região.`);
         return;
@@ -1272,7 +1339,7 @@
     const problema = ctx.catalogo.problema(pedido.problemaId);
     const linhas = [
       resumoProblema(ctx, pedido),
-      `Região: ${regiao.nome}`,
+      `Cidade: ${regiao.rotulo}${pedido.bairro ? ` · bairro ${pedido.bairro}` : ""}`,
       `Quando: ${agenda.descreverVaga(pedido.vaga, ctx.agora)}`,
       `Urgência: ${urgenciaTexto(pedido)}`,
       `Fotos: ${pedido.fotos ? pedido.fotos : "nenhuma"}`,
@@ -1351,9 +1418,9 @@
     const regiao = regiaoDe(ctx, pedido.regiao);
     const vaga = agenda.descreverVaga(pedido.vaga, ctx.agora);
     const inicio = variar(pedido.id, [
-      `${capitalizar(oNome(item))} aceitou${pedido.remarcacao ? " a remarcação" : ""}: ${vaga}, ${regiao.em}.`,
-      `Boa notícia: ${oNome(item)} aceitou${pedido.remarcacao ? " a remarcação" : ""}, ${vaga}, ${regiao.em}.`,
-      `${capitalizar(oNome(item))} pode ir${pedido.remarcacao ? " no novo horário" : ""}: ${vaga}, ${regiao.em}.`,
+      `${capitalizar(oNome(item))} aceitou${pedido.remarcacao ? " a remarcação" : ""}: ${vaga}, ${lugarDe(ctx, pedido) || regiao.em}.`,
+      `Boa notícia: ${oNome(item)} aceitou${pedido.remarcacao ? " a remarcação" : ""}, ${vaga}, ${lugarDe(ctx, pedido) || regiao.em}.`,
+      `${capitalizar(oNome(item))} pode ir${pedido.remarcacao ? " no novo horário" : ""}: ${vaga}, ${lugarDe(ctx, pedido) || regiao.em}.`,
     ]);
     zeBotoes(ctx, `${inicio} Estimativa de mão de obra: ${moeda(pedido.estimativa)}; o valor final você combina com ${ela(item)}, e materiais ficam à parte. Posso confirmar?`, [
       { titulo: "Confirmar", comando: { tipo: "confirmar" } },
@@ -1445,7 +1512,7 @@
     fluxo(ctx, reservado).etapa = "reservado";
     ze(ctx, textoConfirmado(ctx, reservado));
     const regiao = regiaoDe(ctx, reservado.regiao);
-    proMsg(ctx, item.id, `Confirmado ✅ ${nomeClienteDoPedido(ctx, reservado)}, ${agenda.descreverVaga(reservado.vaga, ctx.agora)}, ${regiao.em}. Para ver o endereço, é só me perguntar aqui.`);
+    proMsg(ctx, item.id, `Confirmado ✅ ${nomeClienteDoPedido(ctx, reservado)}, ${agenda.descreverVaga(reservado.vaga, ctx.agora)}, ${lugarDe(ctx, reservado) || regiao.em}. Para ver o endereço, é só me perguntar aqui.`);
   }
 
   function confirmar(ctx, pedido) {
@@ -1506,6 +1573,20 @@
   function pedirConclusao(ctx, pedido) {
     const item = pessoa(ctx, pedido.profissionalId);
     proBotoes(ctx, item.id, "Conseguiu finalizar o serviço?", [{ titulo: "Concluí", comando: { tipo: "pro_concluir" } }], vinculoPedido(pedido, ["reserved"]));
+  }
+
+  /*
+   * V5 (D1): depois da mão de obra, os materiais discriminados (fora da base da
+   * comissão). "Só mão de obra" fecha direto.
+   */
+  function perguntarMateriais(ctx, pedido, maoDeObra) {
+    const item = pessoa(ctx, pedido.profissionalId);
+    ctx.s.aguardandoValor = null;
+    ctx.s.aguardandoMateriais = { pedidoId: pedido.id, maoDeObra };
+    proBotoes(ctx, item.id, `Mão de obra: ${moeda(maoDeObra)}. Teve material comprado por você, para reembolso?`, [
+      { titulo: "Só mão de obra", comando: { tipo: "pro_materiais", maoDeObra, materiais: 0 } },
+      { titulo: "Teve material", comando: { tipo: "pro_materiais_outro", maoDeObra } },
+    ], vinculoPedido(pedido, ["reserved"]));
   }
 
   function perguntarValor(ctx, pedido) {
@@ -1667,8 +1748,8 @@
     ambiguo: "Pode tocar numa das opções ou me dizer em poucas palavras o que acontece.",
     categoria_problema: "Me diz em poucas palavras o que precisa. Por exemplo: torneira pingando.",
     contexto: "Pode tocar numa das opções.",
-    regiao_quando: "Me diz o bairro e quando fica bom. Por exemplo: Zona Sul, sexta de manhã.",
-    regiao: "Pode me dizer a região? Por exemplo: Zona Sul.",
+    regiao_quando: "Me diz a cidade e quando fica bom. Por exemplo: Timbó, sexta de manhã.",
+    regiao: "Pode me dizer a cidade? Por exemplo: Curitiba.",
     quando: "Quando fica bom? Por exemplo: amanhã à tarde, ou o quanto antes.",
     opcoes: "Pode tocar no nome de quem você prefere, ou escrever, por exemplo: a primeira.",
     sem_opcoes: "Pode tocar num dos horários ou escrever outro dia, por exemplo: sexta de manhã.",
@@ -1823,18 +1904,36 @@
   }
 
   function textoForaDaArea(fora) {
-    const regioes = "Centro, Zona Norte, Zona Sul e Zona Leste";
-    if (fora && fora.tipo === "regiao" && fora.nome) return `A demonstração não tem ${fora.nome}. Ela atende quatro regiões fictícias: ${regioes}.`;
-    if (fora && fora.tipo === "cidade") return `Esta demonstração não atende cidades reais. Ela tem quatro regiões fictícias: ${regioes}.`;
-    if (fora) return `Essa região não faz parte da demonstração. Ela tem quatro regiões fictícias: ${regioes}.`;
-    return `Nesta demonstração eu atendo quatro regiões fictícias: ${regioes}.`;
+    if (fora && fora.tipo === "cidade") return `Ainda não atendo essa cidade. Por enquanto, estou em ${TEXTO_RECORTES}.`;
+    if (fora) return `Não reconheci esse lugar. Por enquanto, estou em ${TEXTO_RECORTES}.`;
+    return `Por enquanto, estou em ${TEXTO_RECORTES}.`;
+  }
+
+  /*
+   * Cobertura por cidade (V5, D6): diz que serviços têm alguém cadastrado em
+   * cada cidade citada, sem prometer vaga. Sem cidade dos recortes, explica a área.
+   */
+  function responderCobertura(ctx, analise, prefixo = "") {
+    const citadas = [...new Set(locais.citados(analise.original).map((item) => item.id))].filter((id) => ctx.catalogo.regioes[id]);
+    if (!citadas.length) {
+      responderForaDaArea(ctx, analise.interpretacao.foraDaArea, prefixo);
+      return;
+    }
+    const juntar = (lista) => (lista.length > 1 ? `${lista.slice(0, -1).join(", ")} e ${lista[lista.length - 1]}` : lista[0]);
+    const frases = citadas.map((id) => {
+      const areas = ctx.catalogo.ordemCategorias.filter((categoria) => ctx.lista.some((item) => item.ativo !== false && item.categoria === categoria && item.regioes.includes(id)));
+      const nome = ctx.catalogo.regioes[id].nome;
+      if (!areas.length) return `em ${nome}, por enquanto, ninguém cadastrado`;
+      return `em ${nome}, ${juntar(areas.map((categoria) => ctx.catalogo.categorias[categoria].minuscula))}`;
+    });
+    ze(ctx, `${prefixo}Hoje tenho profissionais assim: ${frases.join("; ")}. A vaga depende da agenda de cada um. Me conta o que precisa e quando, que eu procuro.`);
   }
 
   function responderForaDaArea(ctx, fora, prefixo = "") {
     const pedido = atual(ctx);
     const vinculo = pedido && pedido.estado === "draft" ? vinculoPedido(pedido, ["draft"], { etapa: "regiao" }) : null;
     if (pedido && pedido.estado === "draft" && pedidoComDados(pedido) && !pedido.regiao) fluxo(ctx, pedido).etapa = "regiao";
-    zeLista(ctx, `${prefixo}${textoForaDaArea(fora)} Qual delas usar?`, "Ver regiões", regioesLista(ctx), vinculo);
+    perguntarCidade(ctx, `${prefixo}${textoForaDaArea(fora)} É para alguma dessas?`, vinculo);
   }
 
   function primeiraMensagem(ctx, analise) {
@@ -2201,7 +2300,7 @@
         ze(ctx, `${prefixo}Pedir pelo Seu Zé não tem custo para você. O valor do serviço você combina com o profissional, e o pagamento não faz parte desta demonstração.`);
         break;
       case "cobertura":
-        responderForaDaArea(ctx, saida.foraDaArea, prefixo);
+        responderCobertura(ctx, analise, prefixo);
         return;
       case "recomendacao":
         responderRecomendacao(ctx, analise, pedido, prefixo);
@@ -2264,7 +2363,7 @@
       ze(ctx, `${prefixo}Você ainda não tem conta aqui, então não tenho histórico nem endereço salvo. A conta é criada no primeiro pedido, numa tela só.`);
       return false;
     }
-    if (prefixo && !contas.sessaoAtiva(contaCliente(ctx), ctx.agora, ctx.config)) ze(ctx, prefixo.trim());
+    if (prefixo && !contas.sessaoAtiva(contaCliente(ctx), ctx.agoraReal, ctx.config, ctx.abaId)) ze(ctx, prefixo.trim());
     return exigir(ctx, operacao, comando, null);
   }
 
@@ -2546,7 +2645,7 @@
         }
         if (campos.regiao) respondeu = true;
         if (etapa === "regiao" && !campos.regiao && !temDados(campos) && intencao !== "nao_sei") {
-          zeLista(ctx, "Nesta demonstração eu atendo quatro regiões de exemplo. Qual delas fica mais perto de você?", "Ver regiões", regioesLista(ctx), vinculoPedido(pedido, ["draft"], { etapa: "regiao" }));
+          perguntarCidade(ctx, `Por enquanto, estou em ${TEXTO_RECORTES}. É para alguma dessas?`, vinculoPedido(pedido, ["draft"], { etapa: "regiao" }));
           return;
         }
         break;
@@ -3075,9 +3174,12 @@
         avancarOuBuscar(ctx, pedido, comando.urgente ? "Vou procurar o horário mais cedo possível. " : "");
         return;
       }
+      case "recorte":
+        zeLista(ctx, "Qual cidade?", "Ver cidades", cidadesLista(ctx, comando.recorte), pedido ? vinculoPedido(pedido, ["draft"], { etapa: "regiao" }) : null);
+        return;
       case "regiao":
         if (!pedido) return;
-        salvar(ctx, model.alterar(pedido, { regiao: comando.regiao }).pedido);
+        salvar(ctx, model.alterar(pedido, { regiao: comando.regiao, bairro: comando.regiao === pedido.regiao ? pedido.bairro : (pedido.bairro === "Centro" ? "Centro" : null) }).pedido);
         avancarOuBuscar(ctx, pedido);
         return;
       case "usar_endereco": {
@@ -3166,6 +3268,14 @@
       case "confirmacao":
         resolverConfirmacao(ctx, comando.aceitar);
         return;
+      case "aprovar_valor":
+        if (!pedido || !exigir(ctx, "aprovar_valor", { tipo: "aprovar_valor", fechamentoId: comando.fechamentoId, pedidoId: pedido.id }, pedido)) return;
+        pag().aprovar(ctx, pedido, comando.fechamentoId);
+        return;
+      case "contestar_valor":
+        if (!pedido || !exigir(ctx, "contestar_valor", { tipo: "contestar_valor", fechamentoId: comando.fechamentoId, pedidoId: pedido.id }, pedido)) return;
+        pag().contestar(ctx, pedido, comando.fechamentoId);
+        return;
       case "deu_certo": {
         if (!pedido || pedido.estado !== "completed") {
           ze(ctx, fraseStatus(ctx));
@@ -3212,6 +3322,11 @@
           return;
         }
         salvar(ctx, model.comEvento(avaliado, "avaliado", ctx.agora, "cliente"));
+        // V5: avaliação verificável, uma por pedido, só de atendimento concluído com valor aprovado (ou histórico de fábrica).
+        const fechado = ctx.s.financeiro ? financeiroV5.fechamentoVigente(ctx.s.financeiro, pedido.id) : null;
+        const elegivel = pedido.estado === "completed" && (!fechado || fechado.estado === "aprovado");
+        const registro = avaliacoesV5.registrar(ctx.s, { pedidoId: pedido.id, profissionalId: pedido.profissionalId, clienteId: pedido.clienteId, nota: comando.nota, elegivel, em: ctx.agora });
+        if (registro.ok) eventosV5.registrar(ctx.s, { tipo: "avaliacao", pedidoId: pedido.id, papel: "cliente", categoria: pedido.categoria, municipioId: pedido.regiao, emReal: ctx.agoraReal, emDemo: ctx.agora });
         fluxo(ctx, pedido).avaliando = false;
         ze(ctx, "Obrigado! 🙏 Quando precisar de outro serviço, é só mandar mensagem.");
         proMsg(ctx, pedido.profissionalId, `O cliente avaliou o atendimento: ${comando.nota} ${NOMES_NOTA[comando.nota]}.`);
@@ -3330,6 +3445,7 @@
         return;
       case "abrir_localizacao":
       case "abrir_flow":
+      case "abrir_pagamento":
         return;
       default:
         ze(ctx, fraseStatus(ctx));
@@ -3377,7 +3493,7 @@
     const escolhida = mensagem.acoes.find((item) => item.id === entrada.acaoId);
     if (!escolhida || mensagem.usada) return;
     if (mensagem.conversa === "cliente" && mensagem.perfil !== perfilCliente(ctx)) return;
-    if (["abrir_localizacao", "abrir_flow"].includes(escolhida.comando.tipo)) return;
+    if (["abrir_localizacao", "abrir_flow", "abrir_pagamento"].includes(escolhida.comando.tipo)) return;
     const valida = acaoValida(ctx.s, mensagem);
     ctx.s.mensagens[indice] = { ...mensagem, usada: true, escolhida: valida ? escolhida.id : null, vencida: !valida };
     ctx.saidas.push({ atualizacao: true, id: mensagem.id });
@@ -3476,7 +3592,16 @@
         perguntarValor(ctx, pedido);
         return;
       case "pro_valor_manter":
-        concluir(ctx, pedido, pedido.estimativa);
+        perguntarMateriais(ctx, pedido, pedido.estimativa);
+        return;
+      case "pro_materiais":
+        if (!pedido || pedido.estado !== "reserved" || !exigir(ctx, "informar_valor", { ...comando, pedidoId: pedido.id }, pedido)) return;
+        ctx.s.aguardandoMateriais = null;
+        pag().declarar(ctx, pedido, { maoDeObra: comando.maoDeObra, materiais: comando.materiais || 0 });
+        return;
+      case "pro_materiais_outro":
+        ctx.s.aguardandoMateriais = { pedidoId: pedido.id, maoDeObra: comando.maoDeObra };
+        proMsg(ctx, proId, "Quanto foram os materiais, em reais? Digite só o número. Por exemplo: 40.");
         return;
       case "pro_valor_outro":
         ctx.s.aguardandoValor = pedido.id;
@@ -3484,7 +3609,7 @@
         return;
       case "pro_valor":
         if (!pedido || !exigir(ctx, "informar_valor", { ...comando, pedidoId: pedido.id }, pedido)) return;
-        concluir(ctx, pedido, comando.valor);
+        perguntarMateriais(ctx, pedido, comando.valor);
         return;
       case "pro_plano":
         if (comando.saber) {
@@ -3578,10 +3703,10 @@
   function responderEndereco(ctx, pedido) {
     const regiao = regiaoDe(ctx, pedido.regiao);
     if (pedido.estado !== "reserved") {
-      proMsg(ctx, ctx.s.proAtivo, `O endereço vai para você depois que o cliente confirmar. Por enquanto: ${regiao.nome}.`);
+      proMsg(ctx, ctx.s.proAtivo, `O endereço vai para você depois que o cliente confirmar. Por enquanto: ${lugarDe(ctx, pedido) || regiao.em}.`);
       return;
     }
-    proMsg(ctx, ctx.s.proAtivo, `Endereço de demonstração: ${ctx.config.ENDERECO_DEMONSTRACAO}, ${regiao.nome}.`);
+    proMsg(ctx, ctx.s.proAtivo, `Endereço de teste: ${ctx.config.ENDERECO_DEMONSTRACAO}${pedido.bairro ? `, ${pedido.bairro}` : ""}, ${regiao.rotulo}.`);
   }
 
   function repassarPergunta(ctx, pedido, texto) {
@@ -3621,7 +3746,7 @@
 
   const PRO = {
     endereco: /\b(endereco|onde (e|fica) a casa|qual (a )?rua|que rua|numero da casa|localizacao exata|cep)\b/,
-    regiao: /\b(bairro|regiao|zona|onde (e|fica))\b/,
+    regiao: /\b(bairro|regiao|cidade|zona|onde (e|fica))\b/,
     urgente: /\burgen\w*\b/,
     foto: /\b(tem foto|foto|fotos|imagem|imagens)\b/,
     pagamento: /\b(quanto (paga|pagam|ganho|recebo|vou receber|vou ganhar|e o servico)|comissao|taxa|pagamento|quanto fica pra mim|quanto e)\b/,
@@ -3700,6 +3825,19 @@
       proMsg(ctx, proId, "Você não tem pedido em andamento agora. Te aviso aqui quando chegar um novo.");
       return;
     }
+    if (ctx.s.aguardandoMateriais && ctx.s.aguardandoMateriais.pedidoId === pedido.id) {
+      const materiais = nlu.lerValor(texto);
+      if (/^(nao|não|nenhum|sem material|so mao de obra|só mão de obra)\b/.test(normal)) {
+        comandoProfissional(ctx, { tipo: "pro_materiais", maoDeObra: ctx.s.aguardandoMateriais.maoDeObra, materiais: 0, pedidoId: pedido.id });
+        return;
+      }
+      if (!Number.isFinite(materiais) || materiais < 0 || materiais > 5000) {
+        proMsg(ctx, proId, "Não entendi o valor dos materiais. Digite só o número, por exemplo: 40. Se não teve, escreva: não.");
+        return;
+      }
+      comandoProfissional(ctx, { tipo: "pro_materiais", maoDeObra: ctx.s.aguardandoMateriais.maoDeObra, materiais, pedidoId: pedido.id });
+      return;
+    }
     if (ctx.s.aguardandoValor && ctx.s.aguardandoValor === pedido.id) {
       if (/^(manter|mantem|mesmo valor|o mesmo|isso|sim|pode manter|manter o valor)\b/.test(normal)) {
         comandoProfissional(ctx, { tipo: "pro_valor_manter", pedidoId: pedido.id });
@@ -3723,7 +3861,7 @@
       return;
     }
     if (PRO.regiao.test(normal) && analise.pergunta) {
-      proMsg(ctx, proId, `Região: ${regiaoDe(ctx, pedido.regiao).nome}. O endereço completo chega depois que o cliente confirmar.`);
+      proMsg(ctx, proId, `É ${lugarDe(ctx, pedido)}. O endereço completo chega depois que o cliente confirmar.`);
       return;
     }
     if (PRO.foto.test(normal)) {
@@ -3951,9 +4089,9 @@
     const definicao = definicoesFlows.porId(aberto.flowId);
     const contaId = contasDemo.contaIdDe(aberto.perfil);
     // 3. Sessão, para Flows que exigem.
-    if (definicao.exigeSessao && !contas.sessaoAtiva(ctx.s.contas[contaId], ctx.agora, ctx.config)) {
+    if (definicao.exigeSessao && !contas.sessaoAtiva(ctx.s.contas[contaId], ctx.agoraReal, ctx.config, ctx.abaId)) {
       delete ctx.s.flowTokens[aberto.proposito];
-      abrirAcesso(ctx, conversa, "Sua sessão terminou enquanto o formulário estava aberto. Confirme que é você para continuar.", contas.estadoSessao(ctx.s.contas[contaId], ctx.agora, ctx.config));
+      abrirAcesso(ctx, conversa, "Sua sessão terminou enquanto o formulário estava aberto. Confirme que é você para continuar.", contas.estadoSessao(ctx.s.contas[contaId], ctx.agoraReal, ctx.config, ctx.abaId));
       return { ok: true, fechar: true, aplicado: false };
     }
     const resposta = entrada.resposta || {};
@@ -3961,8 +4099,12 @@
     if (!validacao.ok) return erroFlow(validacao.erro, validacao.campo);
     switch (aberto.flowId) {
       case "cadastro_cliente": {
-        const pin = resposta.pin && /^\d{4}$/.test(resposta.pin) ? resposta.pin : contas.gerarPin(ctx.aleatorio, contas.pinsEmUso(ctx.s.contas));
-        ctx.s.contas = contas.cadastrarCliente(ctx.s.contas, aberto.perfil, { regiao: resposta.regiao, lembrar: resposta.lembrar === true, digitou: true }, ctx.agora, pin);
+        const cadastro = contas.cadastrarCliente(ctx.s.contas, aberto.perfil, {
+          nome: resposta.nome, email: resposta.email, regiao: resposta.regiao, lembrar: resposta.lembrar === true, manterConectado: resposta.manterConectado === true,
+          credencial: resposta.credencial, recuperacao: resposta.recuperacao, convidado: resposta.convidado === true,
+        }, ctx.agoraReal, { config: ctx.config, abaId: ctx.abaId });
+        if (!cadastro.ok) return erroFlow(cadastro.erro, cadastro.campo);
+        ctx.s.contas = cadastro.contas;
         guardarDigitados(ctx, contaId, resposta);
         delete ctx.s.flowTokens[aberto.proposito];
         const regiao = regiaoDe(ctx, resposta.regiao);
@@ -3977,14 +4119,20 @@
         return { ok: true, fechar: true, aplicado: true };
       }
       case "acesso": {
-        const resultado = contas.conferirPin(ctx.s.contas, contaId, resposta.pin, ctx.agora, ctx.config);
+        const opcoesAcesso = { config: ctx.config, abaId: ctx.abaId };
+        const resultado = resposta.acao === "recuperar"
+          ? contas.recuperar(ctx.s.contas, contaId, { email: resposta.email, verificadorCodigo: resposta.verificadorCodigo, credencial: resposta.credencial, recuperacaoNova: resposta.recuperacao }, ctx.agoraReal, opcoesAcesso)
+          : contas.conferirSenha(ctx.s.contas, contaId, { email: resposta.email, verificador: resposta.verificador, manterConectado: resposta.manterConectado === true }, ctx.agoraReal, opcoesAcesso);
         ctx.s.contas = resultado.contas;
         if (!resultado.ok) {
-          if (resultado.motivo === "bloqueada") return { ok: false, erro: `Tente de novo às ${clock.hora(resultado.liberaEm)}.`, campo: "pin", bloqueadoAte: clock.hora(resultado.liberaEm) };
-          return erroFlow(`PIN incorreto. Restam ${resultado.restam}.`, "pin");
+          const campo = resposta.acao === "recuperar" ? "codigo" : "senha";
+          if (resultado.motivo === "bloqueada") return { ok: false, erro: `Tente de novo às ${clock.hora(resultado.liberaEm)}.`, campo, bloqueadoAte: clock.hora(resultado.liberaEm) };
+          if (resultado.motivo === "sem_senha") return erroFlow("Conta de teste sem senha", campo);
+          // Erro genérico: nunca diz se o e-mail existe ou é de outra conta.
+          return erroFlow(resposta.acao === "recuperar" ? "E-mail ou código incorretos" : "E-mail ou senha incorretos", campo);
         }
         delete ctx.s.flowTokens[aberto.proposito];
-        respostaDeFlow(ctx, conversa, "Acesso confirmado ✓", "");
+        respostaDeFlow(ctx, conversa, resposta.acao === "recuperar" ? "Senha trocada ✓" : "Acesso confirmado ✓", "");
         executarPendente(ctx, conversa, contaId, {
           semPendente: () => {
             if (conversa === "cliente") {
@@ -3999,11 +4147,14 @@
         return { ok: true, fechar: true, aplicado: true };
       }
       case "cadastro_profissional": {
-        const pin = resposta.pin && /^\d{4}$/.test(resposta.pin) ? resposta.pin : contas.gerarPin(ctx.aleatorio, contas.pinsEmUso(ctx.s.contas));
-        ctx.s.contas = contas.cadastrarProfissional(ctx.s.contas, aberto.perfil, {
+        const cadastro = contas.cadastrarProfissional(ctx.s.contas, aberto.perfil, {
+          nome: resposta.nome, email: resposta.email, manterConectado: resposta.manterConectado === true,
+          credencial: resposta.credencial, recuperacao: resposta.recuperacao, convidado: resposta.convidado === true,
           areas: resposta.areas, especialidades: resposta.especialidades, regioes: resposta.regioes,
-          dias: resposta.dias.map(Number), periodos: resposta.periodos, valorBase: Number(resposta.valorBase), digitou: true,
-        }, ctx.agora, pin);
+          dias: resposta.dias.map(Number), periodos: resposta.periodos, valorBase: Number(resposta.valorBase),
+        }, ctx.agoraReal, { config: ctx.config, abaId: ctx.abaId });
+        if (!cadastro.ok) return erroFlow(cadastro.erro, cadastro.campo);
+        ctx.s.contas = cadastro.contas;
         guardarDigitados(ctx, contaId, resposta);
         delete ctx.s.flowTokens[aberto.proposito];
         delete ctx.s.aparelho.pendentes[contaId];
@@ -4028,7 +4179,7 @@
         return { ok: true, fechar: true, aplicado: false, texto: String(resposta.texto || "").slice(0, 120) };
       case "dados":
         if (!exigir(ctx, "editar_dados", { tipo: "minha_conta" }, null)) return { ok: true, fechar: true };
-        ctx.s.contas = contas.atualizar(ctx.s.contas, contaId, { regiao: resposta.regiao, dadosDigitados: true });
+        ctx.s.contas = contas.atualizar(ctx.s.contas, contaId, { nome: resposta.nome, regiao: resposta.regiao, dadosDigitados: true });
         guardarDigitados(ctx, contaId, resposta);
         respostaDeFlow(ctx, "cliente", "Dados atualizados ✓", `${resposta.nome} · ${regiaoDe(ctx, resposta.regiao).nome}`);
         ze(ctx, "Pronto, atualizei seus dados.");
@@ -4043,7 +4194,7 @@
         ctx.s.contas = contas.encerrarSessao(ctx.s.contas, contaId);
         delete ctx.s.flowTokens[aberto.proposito];
         respostaDeFlow(ctx, "cliente", "Sessão encerrada ✓", "");
-        ze(ctx, "Sessão encerrada. Seus pedidos e seu histórico continuam guardados; na próxima ação da conta eu peço seu PIN.");
+        ze(ctx, "Sessão encerrada. Seus pedidos e seu histórico continuam guardados. Na próxima ação da conta, eu peço seu e-mail e sua senha.");
         return { ok: true, fechar: true, aplicado: true };
       case "excluir":
         if (!exigir(ctx, "excluir_dados", { tipo: "minha_conta" }, null)) return { ok: true, fechar: true };
@@ -4081,7 +4232,7 @@
         ctx.s.contas = contas.encerrarSessao(ctx.s.contas, contaId);
         delete ctx.s.flowTokens[aberto.proposito];
         respostaDeFlow(ctx, "profissional", "Sessão encerrada ✓", "");
-        proMsg(ctx, ctx.s.proAtivo, "Sessão encerrada. Na próxima resposta a um pedido eu peço seu PIN.");
+        proMsg(ctx, ctx.s.proAtivo, "Sessão encerrada. Na próxima resposta a um pedido, eu peço seu e-mail e sua senha.");
         return { ok: true, fechar: true, aplicado: true };
       case "excluir":
         if (!exigir(ctx, "excluir_dados_pro", { tipo: "pro_conta" }, null)) return { ok: true, fechar: true };
@@ -4135,7 +4286,7 @@
     const aberto = ctx.s.flowsAbertos[entrada.flowToken];
     if (!aberto) return { ok: false };
     const conta = ctx.s.contas[contasDemo.contaIdDe(aberto.perfil)];
-    if (!conta || !contas.sessaoAtiva(conta, ctx.agora, ctx.config)) return { ok: false, erro: "Sessão encerrada" };
+    if (!conta || !contas.sessaoAtiva(conta, ctx.agoraReal, ctx.config, ctx.abaId)) return { ok: false, erro: "Sessão encerrada" };
     if (entrada.acao === "previa_agenda") {
       const item = pessoa(ctx, conta.profissional.id);
       const { bloqueios, afetados } = agenda.consequenciasAgenda(ctx.s.pedidos, ctx.base.find((p) => p.id === item.id) || item, { dias: entrada.dados.dias.map(Number), periodos: entrada.dados.periodos }, contextoAgenda(ctx));
@@ -4154,7 +4305,7 @@
         : conta.dadosDigitados ? "E-mail: não guardado nesta demonstração. O que você digitou some ao recarregar a página."
           : "Nome, e-mail e ponto de referência ficam só nesta aba.";
       dados.dados = {
-        ...dados.dados, nome: nomeDaConta(ctx, conta.id), email: digitado ? digitado.email : "", referencia: digitado ? digitado.referencia : "",
+        ...dados.dados, nome: nomeDaConta(ctx, conta.id), email: conta.email || "", referencia: digitado ? digitado.referencia : "",
         whatsapp: contasDemo.whatsappFicticio(conta.perfilDemo), aviso,
       };
     }
@@ -4167,7 +4318,7 @@
   function retomarConversa(ctx, conversa, semAviso = false) {
     const perfil = conversa === "cliente" ? perfilCliente(ctx) : ctx.s.proMontado;
     const conta = ctx.s.contas[contasDemo.contaIdDe(perfil)];
-    const plano = retomada.planejar(ctx.s, perfil, { agora: ctx.agora, config: ctx.config });
+    const plano = retomada.planejar(ctx.s, perfil, { agora: ctx.agora, agoraReal: ctx.agoraReal, abaId: ctx.abaId, config: ctx.config });
     if (!plano.itens.length) return;
     const inicio = ctx.saidas.length;
     try {
@@ -4182,7 +4333,7 @@
     if (plano.modo === "precisa_acesso") {
       const quantos = plano.itens.length;
       ctx.s.aparelho.pendentes[conta.id] = { comando: { tipo: "retomar" }, contaId: conta.id, pedidoId: null, versaoPedido: null, criadoEm: ctx.agora, proposito: "acesso", operacao: "ver_historico" };
-      abrirAcesso(ctx, conversa, `Você tem ${quantos === 1 ? "1 pedido" : `${quantos} pedidos`} em andamento. Confirme que é você para ver.`, contas.estadoSessao(conta, ctx.agora, ctx.config));
+      abrirAcesso(ctx, conversa, `Você tem ${quantos === 1 ? "1 pedido" : `${quantos} pedidos`} em andamento. Confirme que é você para ver.`, contas.estadoSessao(conta, ctx.agoraReal, ctx.config, ctx.abaId));
       return;
     }
     for (const item of plano.itens) {
@@ -4299,16 +4450,47 @@
       return;
     }
     ctx.s.iniciada = true;
+    /*
+     * Localização do aparelho (V5, D6): a interface já achou o município pelos
+     * limites do IBGE e descartou as coordenadas. Aqui chega só o código,
+     * a precisão e se é preciso confirmar (divisa ou precisão baixa).
+     */
     if (entrada.modo === "atual") {
-      eco(ctx, "cliente", "", { tipo: "localizacao", local: { titulo: "Localização atual", subtitulo: `Precisão de cerca de ${Math.max(1, Math.round(entrada.precisao || 0))} m` } });
+      const achado = entrada.municipioId && regiaoDe(ctx, entrada.municipioId);
+      const precisao = Math.max(1, Math.round(entrada.precisao || 0));
+      eco(ctx, "cliente", "", { tipo: "localizacao", local: { titulo: "Localização atual", subtitulo: achado ? `${achado.rotulo} · precisão de cerca de ${precisao} m` : `Precisão de cerca de ${precisao} m` } });
       let pedido = atual(ctx);
       if (!pedido || !model.emAndamento(pedido)) pedido = novoPedido(ctx);
-      salvar(ctx, model.alterar(pedido, { localizacaoCompartilhada: true }).pedido);
-      zeLista(ctx, "Recebi sua localização. Nesta demonstração os profissionais são fictícios e eu atendo quatro regiões de exemplo. Qual delas fica mais perto de você?", "Ver regiões", regioesLista(ctx), vinculoPedido(pedidoPorId(ctx, pedido.id), ["draft"]));
+      pedido = salvar(ctx, model.alterar(pedido, { localizacaoCompartilhada: true }).pedido);
+      if (pedido.estado === "draft") fluxo(ctx, pedidoPorId(ctx, pedido.id)).etapa = "regiao";
+      const vinculo = vinculoPedido(pedidoPorId(ctx, pedido.id), ["draft"], { etapa: "regiao" });
+      if (!achado) {
+        perguntarCidade(ctx, `Pela localização, você está fora das cidades que atendo por enquanto (${TEXTO_RECORTES}). É para alguma delas?`, vinculo);
+        return;
+      }
+      if (entrada.confirmar) {
+        zeBotoes(ctx, `Pela localização, parece ${achado.nome}, mas está perto da divisa ou com pouca precisão. É ${achado.em}?`, [
+          { titulo: `Sim, ${achado.nome}`.slice(0, 20), comando: { tipo: "regiao", regiao: achado.id } },
+          { titulo: "Outra cidade", comando: { tipo: "recorte", recorte: achado.recorte } },
+        ], vinculo);
+        return;
+      }
+      if (pedido.estado !== "draft") {
+        alterarPedido(ctx, pedido, { regiao: achado.id, preferencia: {} });
+        return;
+      }
+      salvar(ctx, model.alterar(pedido, { regiao: achado.id }).pedido);
+      if (!pedidoComDados(pedidoPorId(ctx, pedido.id))) {
+        ze(ctx, `Pela localização, é ${achado.em}. A localização exata não fica guardada. Me conta o que está acontecendo aí?`);
+        return;
+      }
+      ze(ctx, `Pela localização, é ${achado.em}. A localização exata não fica guardada.`);
+      avancarOuBuscar(ctx, pedidoPorId(ctx, pedido.id));
       return;
     }
     const regiao = regiaoDe(ctx, entrada.regiao);
-    eco(ctx, "cliente", "", { tipo: "localizacao", local: { titulo: regiao.nome, subtitulo: "Região de demonstração" } });
+    if (!regiao) return;
+    eco(ctx, "cliente", "", { tipo: "localizacao", local: { titulo: regiao.nome, subtitulo: regiao.rotulo } });
     let pedido = atual(ctx);
     if (!pedido || !model.emAndamento(pedido)) pedido = novoPedido(ctx);
     if (pedido.estado !== "draft") {
@@ -4390,7 +4572,8 @@
       const resposta = marcarTemplateUsado(ctx, reservado, "Concluí");
       if (!resposta) proMsg(ctx, item.id, "Conseguiu finalizar o serviço?");
       emitir(ctx, { conversa: "profissional", profissionalId: item.id, autor: "profissional", texto: "Concluí", resposta, simulado: true });
-      concluir(ctx, reservado, reservado.estimativa);
+      // Modo individual: o motor representa o profissional ausente (origem simulada); o cliente ativo ainda aprova.
+      pag().declarar(ctx, reservado, { maoDeObra: reservado.estimativa, materiais: 0 }, "automacao");
     }
   }
 
@@ -4399,7 +4582,7 @@
     const aparelho = ctx.s.aparelho;
     if (aparelho.materializados.includes(perfil)) return;
     aparelho.materializados.push(perfil);
-    const conta = contas.contaDeFabrica(perfil, ctx.agora);
+    const conta = contas.contaDeFabrica(perfil, ctx.agoraReal, ctx.config);
     if (!conta) return;
     ctx.s.contas = { ...ctx.s.contas, [conta.id]: conta };
     const dados = contasDemo.perfis[perfil].conta;
@@ -4425,7 +4608,7 @@
       const hora = clock.hora(em);
       ctx.s.pedidos.push(model.criarPedido(id, {
         chave: `${clienteId}-h${indice + 1}`, clienteId, profissionalId, versao: 1, estado: "completed", problemaId: item.problemaId,
-        categoria: problema.categoria, detalhes: [...item.detalhes], tipo: problema.tipo, urgencia: "normal", regiao: item.regiao || conta.regiao || "centro",
+        categoria: problema.categoria, detalhes: [...item.detalhes], tipo: problema.tipo, urgencia: "normal", regiao: item.regiao || conta.regiao || ctx.catalogo.recortes.RS.principal, bairro: item.bairro || null,
         vaga: { profissionalId, dia, hora, inicio: em, periodo: agenda.periodoDe(hora, ctx.config) }, estimativa: pro ? pro.precoReferencia : item.valorFinal,
         valorFinal: item.valorFinal, avaliacao: item.avaliacao ?? null,
         eventos: [{ tipo: "completed", em, por: "profissional" }], criadoEm: em - 2 * 24 * HORA_MS, atualizadoEm: em,
@@ -4450,18 +4633,29 @@
         return;
       case "expirar_sessao": {
         const contaId = contasDemo.contaIdDe(ctx.s.aparelho.perspectiva === "profissional" ? ctx.s.proMontado : perfilCliente(ctx));
-        ctx.s.contas = contas.expirarSessao(ctx.s.contas, contaId, ctx.agora, ctx.config);
+        ctx.s.contas = contas.expirarSessao(ctx.s.contas, contaId, ctx.agoraReal);
         return;
       }
-      case "desbloquear_pin": {
+      case "desbloquear_acesso": {
         const contaId = contasDemo.contaIdDe(ctx.s.aparelho.perspectiva === "profissional" ? ctx.s.proMontado : perfilCliente(ctx));
         ctx.s.contas = contas.desbloquear(ctx.s.contas, contaId);
+        return;
+      }
+      // Restauração explícita do perfil de avaliação pelo coordenador (D5).
+      case "restaurar_acesso": {
+        const conversa = ctx.s.aparelho.perspectiva === "profissional" ? "profissional" : "cliente";
+        const contaId = contasDemo.contaIdDe(conversa === "profissional" ? ctx.s.proMontado : perfilCliente(ctx));
+        if (!ctx.s.contas[contaId]) return;
+        ctx.s.contas = contas.restaurarAcesso(ctx.s.contas, contaId, ctx.agoraReal, { config: ctx.config });
+        // O Flow de acesso aberto deixa de valer; o comando pendente segue, revalidado, como depois de entrar.
+        delete ctx.s.flowTokens.acesso;
+        executarPendente(ctx, conversa, contaId, { semPendente: () => retomarConversa(ctx, conversa, true) });
         return;
       }
       case "aprovar_cadastro": {
         const contaId = contasDemo.contaIdDe(ctx.s.proMontado);
         const antes = ctx.s.contas[contaId];
-        ctx.s.contas = contas.aprovarProfissional(ctx.s.contas, contaId);
+        ctx.s.contas = contas.aprovarProfissional(ctx.s.contas, contaId, { autor: "operador", em: ctx.agora });
         if (antes && antes !== ctx.s.contas[contaId]) {
           const conta = ctx.s.contas[contaId];
           if (!ctx.s.agenda.ajustes[conta.profissional.id]) {
@@ -4638,7 +4832,20 @@
       saidas: ctx.saidas.filter((item) => !item.atualizacao),
       atualizadas: ctx.saidas.filter((item) => item.atualizacao).map((item) => item.id),
       fluxo: ctx.fluxo,
+      provedor: ctx.provedor,
     };
+  }
+
+  // Fechamento e pagamento (conversa/pagamento.js), criado na primeira vez em que é usado.
+  let pagamentoConversa = null;
+  function pag() {
+    if (!pagamentoConversa) {
+      pagamentoConversa = conversaPagamento.criar({
+        ze, zeBotoes, zeLista, proMsg, emitir, salvar, pessoa, pedidoPorId, naConversaDe, oNome, daONome, capitalizar, vinculoPedido, fluxo,
+        nomeClienteDoPedido, model, NOMES_NOTA,
+      });
+    }
+    return pagamentoConversa;
   }
 
   const FALHA = "Não consegui entender essa. Pode me dizer de outro jeito?";
@@ -4683,6 +4890,20 @@
       case "demo":
         demo(ctx, entrada);
         break;
+      // V5: "Pagar no teste" na folha de pagamento (só o pagador, com sessão).
+      case "pagamento": {
+        const cobranca = ctx.s.financeiro && ctx.s.financeiro.cobrancas[entrada.cobrancaId];
+        const pedido = cobranca && pedidoPorId(ctx, cobranca.objetoId);
+        if (!pedido || pedido.clienteId !== contaIdCliente(ctx)) break;
+        ctx.s.atualId = pedido.id;
+        if (!exigir(ctx, "pagar", { tipo: "pagar", cobrancaId: cobranca.id, pedidoId: pedido.id }, pedido)) break;
+        if (entrada.acao === "pagar") pag().pagar(ctx, cobranca.id);
+        break;
+      }
+      // V5: evento do provedor simulado (pagamento, liquidação, repasse). Idempotente pelo id.
+      case "provedor":
+        if (entrada.evento && entrada.evento.id) pag().eventoProvedor(ctx, { ...entrada.evento, em: ctx.agora });
+        break;
       case "flow_concluir":
         ctx.fluxo = concluirFlow(ctx, entrada);
         break;
@@ -4705,20 +4926,19 @@
   }
 
   // Estado usado pelos controles de demonstração.
-  function estadoDemo(sessao, agora, config = configPadrao) {
-    const ctx = criarCtx(sessao || criarSessao(), { agora, config });
+  function estadoDemo(sessao, agora, config = configPadrao, opcoes = {}) {
+    const ctx = criarCtx(sessao || criarSessao(), { agora, config, agoraReal: opcoes.agoraReal, abaId: opcoes.abaId });
     const pendente = pendenteMaisRecente(ctx);
     const reservado = reservadoMaisRecente(ctx);
     const perfis = contasDemo.ordem.map((id) => {
       const conta = ctx.s.contas[contasDemo.contaIdDe(id)];
       const materializado = ctx.s.aparelho.materializados.includes(id);
       const fabrica = contasDemo.perfis[id].conta;
-      const pin = conta ? conta.pinDemonstracao : (!materializado && fabrica ? fabrica.pin : null);
       // Perfil de fábrica ainda não aberto: a conta nasce com sessão ativa na primeira abertura.
-      const sessao = conta ? contas.estadoSessao(conta, ctx.agora, ctx.config) : (fabrica && !materializado ? "nova" : "sem_conta");
+      const sessao = conta ? contas.estadoSessao(conta, ctx.agoraReal, ctx.config, ctx.abaId) : (fabrica && !materializado ? "nova" : "sem_conta");
       return {
         id, tipo: contasDemo.perfis[id].tipo, nome: contasDemo.perfis[id].nomePerfil, descricao: !conta && fabrica && materializado ? "Conta excluída nesta demonstração" : contasDemo.perfis[id].descricao,
-        pin, sessao,
+        senhaPropria: Boolean(conta && conta.credencial), sessao,
         situacao: conta && conta.profissional ? conta.profissional.situacao : null,
       };
     });
@@ -4730,7 +4950,7 @@
     // Descrição pelo estado real da conta (C9), não pela descrição de fábrica.
     for (const perfil of perfis) {
       const conta = ctx.s.contas[contasDemo.contaIdDe(perfil.id)];
-      if (perfil.tipo === "cliente" && conta) perfil.descricao = conta.dadosDigitados || perfil.id !== "mariana" ? "Cliente com conta" : "Cliente com conta e histórico";
+      if (perfil.tipo === "cliente" && conta) perfil.descricao = conta.dadosDigitados || !contasDemo.perfis[perfil.id].conta ? "Cliente com conta" : contasDemo.perfis[perfil.id].descricao;
       if (perfil.tipo === "profissional" && conta && conta.profissional && !conta.profissional.catalogo) {
         perfil.descricao = conta.profissional.situacao === "aprovado" ? "Profissional aprovado" : "Cadastro em análise";
       }
@@ -4751,8 +4971,9 @@
       simular: Boolean(pendente || (reservado && ctx.agora >= reservado.vaga.inicio)),
       avancar: Boolean(reservado),
       reservado: reservado ? { id: reservado.id, inicio: reservado.vaga.inicio } : null,
-      sessaoAtiva: contaAtiva ? contas.estadoSessao(contaAtiva, ctx.agora, ctx.config) : "sem_conta",
-      bloqueada: Boolean(contaAtiva && contaAtiva.bloqueadaAte && contaAtiva.bloqueadaAte > ctx.agora),
+      sessaoAtiva: contaAtiva ? contas.estadoSessao(contaAtiva, ctx.agoraReal, ctx.config, ctx.abaId) : "sem_conta",
+      bloqueada: Boolean(contaAtiva && contaAtiva.bloqueadaAte && contaAtiva.bloqueadaAte > ctx.agoraReal),
+      semSenhaPropria: Boolean(contaAtiva && !contaAtiva.credencial),
       podeAprovar: Boolean(perspectiva === "profissional" && contaAtiva && contaAtiva.profissional && contaAtiva.profissional.situacao === "em_analise"),
       podeOcupar: Boolean(vagaEmEspera(ctx)),
     };
