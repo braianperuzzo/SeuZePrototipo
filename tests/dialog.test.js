@@ -448,6 +448,9 @@ test("conclusão entra no histórico das duas partes uma vez; avaliação opcion
   c.tocar("Confirmar", "cliente");
   c.agora = clock.interpretarRelogio("2026-12-02T16:00");
   c.demo("simular_resposta");
+  // V5 (D2): o profissional informa o valor; o pedido só conclui quando o cliente aprova.
+  assert.equal(c.pedido().estado, "reserved");
+  c.tocar("Está certo", "cliente");
   const concluido = c.pedido();
   assert.equal(concluido.estado, "completed");
   const pedidos = require("../public/js/pedidos.js");
@@ -455,7 +458,13 @@ test("conclusão entra no histórico das duas partes uma vez; avaliação opcion
   const lia = c.sessao.contas[contasDemo.contaIdDe("lia")];
   assert.equal(pedidos.historico(c.sessao.pedidos, mariana).filter((item) => item.id === concluido.id).length, 1);
   assert.equal(pedidos.historico(c.sessao.pedidos, lia).filter((item) => item.id === concluido.id).length, 1);
-  c.tocar("Deu certo", "cliente");
+  // Pagamento de teste: a confirmação vem do evento do provedor, não do toque.
+  const cobranca = Object.values(c.sessao.financeiro.cobrancas).find((item) => item.objetoId === concluido.id);
+  c.executar({ tipo: "pagamento", acao: "pagar", cobrancaId: cobranca.id });
+  assert.equal(c.sessao.financeiro.cobrancas[cobranca.id].estado, "pendente", "pagar não confirma sozinho");
+  c.executar({ tipo: "provedor", evento: { id: "PV1", tipo: "pagamento_confirmado", cobrancaId: cobranca.id, valor: cobranca.valor } });
+  c.executar({ tipo: "provedor", evento: { id: "PV1", tipo: "pagamento_confirmado", cobrancaId: cobranca.id, valor: cobranca.valor } });
+  assert.equal(c.sessao.financeiro.lancamentos.filter((item) => item.tipo === "pagamento_recebido").length, 1, "evento repetido não duplica");
   c.tocar("5 Excelente", "cliente");
   assert.equal(c.pedido().avaliacao, 5);
   assert.equal(pedidos.historico(c.sessao.pedidos, mariana).filter((item) => item.id === concluido.id).length, 1);
@@ -642,8 +651,9 @@ test("cenários montam o estado previsto", () => {
   // v4 (seção 12): o pós-serviço principal já vem concluído, com avaliação e "Tive um problema"; o estado da v3 virou "conclusao".
   assert.equal(estado("conclusao").sessao.pedidos.find((item) => item.estado === "reserved").vaga.hora, "13:30");
   const posServico = estado("pos_servico").sessao;
-  assert.equal(posServico.pedidos.find((item) => item.profissionalId === "h4" && item.vaga && item.vaga.hora === "13:30").estado, "completed");
-  assert.ok(posServico.mensagens.some((mensagem) => mensagem.acoes.some((acao) => acao.titulo === "Tive um problema")));
+  // V5 (D2): no pós-serviço, a Lia já informou o valor; falta a Mariana conferir (ou contestar).
+  assert.equal(posServico.pedidos.find((item) => item.profissionalId === "h4" && item.vaga && item.vaga.hora === "13:30").estado, "reserved");
+  assert.ok(posServico.mensagens.some((mensagem) => mensagem.acoes.some((acao) => acao.titulo === "Tem algo errado")));
   assert.match(estado("retomada").sessao.mensagens.at(-1).texto, /recarregue a página/);
   for (const cenario of cenarios.lista) assert.ok(estado(cenario.id), cenario.id);
 });

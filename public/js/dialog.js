@@ -31,6 +31,10 @@
   const retomada = dep("retomada", "./retomada.js");
   const motorFlows = dep("flows", "./flows.js");
   const locais = dep("localizacao", "./negocio/localizacao.js");
+  const conversaPagamento = dep("conversaPagamento", "./conversa/pagamento.js");
+  const avaliacoesV5 = dep("avaliacoes", "./negocio/avaliacoes.js");
+  const eventosV5 = dep("eventos", "./negocio/eventos.js");
+  const financeiroV5 = dep("financeiro", "./negocio/financeiro.js");
 
   const LIMITES = Object.freeze({ BOTOES: 3, TITULO_BOTAO: 20, ROTULO_LISTA: 20, LINHAS: 10, TITULO_LINHA: 24, DESCRICAO_LINHA: 72 });
   const VENCIDA = "Essa opção era de uma mensagem anterior e não vale mais.";
@@ -43,14 +47,14 @@
 
   // Estado de cada conversa (por perfil). Mensagens e textos ficam só na memória.
   const CAMPOS_CLIENTE = Object.freeze(["atualId", "iniciada", "naoEntendidos", "emergencia", "confirmacao", "aguardandoRelato", "fila", "ultimoProfissional"]);
-  const CAMPOS_PRO = Object.freeze(["emergenciaPro", "aguardandoValor", "planoProOferecido", "proIniciada"]);
+  const CAMPOS_PRO = Object.freeze(["emergenciaPro", "aguardandoValor", "aguardandoMateriais", "planoProOferecido", "proIniciada"]);
 
   function conversaClienteVazia() {
     return { atualId: null, iniciada: false, naoEntendidos: 0, emergencia: null, confirmacao: null, aguardandoRelato: null, fila: [], ultimoProfissional: null };
   }
 
   function conversaProVazia() {
-    return { emergenciaPro: null, aguardandoValor: null, planoProOferecido: false, proIniciada: false };
+    return { emergenciaPro: null, aguardandoValor: null, aguardandoMateriais: null, planoProOferecido: false, proIniciada: false };
   }
 
   function criarSessao() {
@@ -132,6 +136,8 @@
       fluxo: null,
       aleatorio: contexto.aleatorio || Math.random,
       simulado: false,
+      // V5: pedidos ao provedor de pagamento simulado (a interface responde com eventos).
+      provedor: [],
     };
     atualizarLista(ctx);
     return ctx;
@@ -1567,6 +1573,20 @@
   function pedirConclusao(ctx, pedido) {
     const item = pessoa(ctx, pedido.profissionalId);
     proBotoes(ctx, item.id, "Conseguiu finalizar o serviço?", [{ titulo: "Concluí", comando: { tipo: "pro_concluir" } }], vinculoPedido(pedido, ["reserved"]));
+  }
+
+  /*
+   * V5 (D1): depois da mão de obra, os materiais discriminados (fora da base da
+   * comissão). "Só mão de obra" fecha direto.
+   */
+  function perguntarMateriais(ctx, pedido, maoDeObra) {
+    const item = pessoa(ctx, pedido.profissionalId);
+    ctx.s.aguardandoValor = null;
+    ctx.s.aguardandoMateriais = { pedidoId: pedido.id, maoDeObra };
+    proBotoes(ctx, item.id, `Mão de obra: ${moeda(maoDeObra)}. Teve material comprado por você, para reembolso?`, [
+      { titulo: "Só mão de obra", comando: { tipo: "pro_materiais", maoDeObra, materiais: 0 } },
+      { titulo: "Teve material", comando: { tipo: "pro_materiais_outro", maoDeObra } },
+    ], vinculoPedido(pedido, ["reserved"]));
   }
 
   function perguntarValor(ctx, pedido) {
@@ -3248,6 +3268,14 @@
       case "confirmacao":
         resolverConfirmacao(ctx, comando.aceitar);
         return;
+      case "aprovar_valor":
+        if (!pedido || !exigir(ctx, "aprovar_valor", { tipo: "aprovar_valor", fechamentoId: comando.fechamentoId, pedidoId: pedido.id }, pedido)) return;
+        pag().aprovar(ctx, pedido, comando.fechamentoId);
+        return;
+      case "contestar_valor":
+        if (!pedido || !exigir(ctx, "contestar_valor", { tipo: "contestar_valor", fechamentoId: comando.fechamentoId, pedidoId: pedido.id }, pedido)) return;
+        pag().contestar(ctx, pedido, comando.fechamentoId);
+        return;
       case "deu_certo": {
         if (!pedido || pedido.estado !== "completed") {
           ze(ctx, fraseStatus(ctx));
@@ -3294,6 +3322,11 @@
           return;
         }
         salvar(ctx, model.comEvento(avaliado, "avaliado", ctx.agora, "cliente"));
+        // V5: avaliação verificável, uma por pedido, só de atendimento concluído com valor aprovado (ou histórico de fábrica).
+        const fechado = ctx.s.financeiro ? financeiroV5.fechamentoVigente(ctx.s.financeiro, pedido.id) : null;
+        const elegivel = pedido.estado === "completed" && (!fechado || fechado.estado === "aprovado");
+        const registro = avaliacoesV5.registrar(ctx.s, { pedidoId: pedido.id, profissionalId: pedido.profissionalId, clienteId: pedido.clienteId, nota: comando.nota, elegivel, em: ctx.agora });
+        if (registro.ok) eventosV5.registrar(ctx.s, { tipo: "avaliacao", pedidoId: pedido.id, papel: "cliente", categoria: pedido.categoria, municipioId: pedido.regiao, emReal: ctx.agoraReal, emDemo: ctx.agora });
         fluxo(ctx, pedido).avaliando = false;
         ze(ctx, "Obrigado! 🙏 Quando precisar de outro serviço, é só mandar mensagem.");
         proMsg(ctx, pedido.profissionalId, `O cliente avaliou o atendimento: ${comando.nota} ${NOMES_NOTA[comando.nota]}.`);
@@ -3412,6 +3445,7 @@
         return;
       case "abrir_localizacao":
       case "abrir_flow":
+      case "abrir_pagamento":
         return;
       default:
         ze(ctx, fraseStatus(ctx));
@@ -3459,7 +3493,7 @@
     const escolhida = mensagem.acoes.find((item) => item.id === entrada.acaoId);
     if (!escolhida || mensagem.usada) return;
     if (mensagem.conversa === "cliente" && mensagem.perfil !== perfilCliente(ctx)) return;
-    if (["abrir_localizacao", "abrir_flow"].includes(escolhida.comando.tipo)) return;
+    if (["abrir_localizacao", "abrir_flow", "abrir_pagamento"].includes(escolhida.comando.tipo)) return;
     const valida = acaoValida(ctx.s, mensagem);
     ctx.s.mensagens[indice] = { ...mensagem, usada: true, escolhida: valida ? escolhida.id : null, vencida: !valida };
     ctx.saidas.push({ atualizacao: true, id: mensagem.id });
@@ -3558,7 +3592,16 @@
         perguntarValor(ctx, pedido);
         return;
       case "pro_valor_manter":
-        concluir(ctx, pedido, pedido.estimativa);
+        perguntarMateriais(ctx, pedido, pedido.estimativa);
+        return;
+      case "pro_materiais":
+        if (!pedido || pedido.estado !== "reserved" || !exigir(ctx, "informar_valor", { ...comando, pedidoId: pedido.id }, pedido)) return;
+        ctx.s.aguardandoMateriais = null;
+        pag().declarar(ctx, pedido, { maoDeObra: comando.maoDeObra, materiais: comando.materiais || 0 });
+        return;
+      case "pro_materiais_outro":
+        ctx.s.aguardandoMateriais = { pedidoId: pedido.id, maoDeObra: comando.maoDeObra };
+        proMsg(ctx, proId, "Quanto foram os materiais, em reais? Digite só o número. Por exemplo: 40.");
         return;
       case "pro_valor_outro":
         ctx.s.aguardandoValor = pedido.id;
@@ -3566,7 +3609,7 @@
         return;
       case "pro_valor":
         if (!pedido || !exigir(ctx, "informar_valor", { ...comando, pedidoId: pedido.id }, pedido)) return;
-        concluir(ctx, pedido, comando.valor);
+        perguntarMateriais(ctx, pedido, comando.valor);
         return;
       case "pro_plano":
         if (comando.saber) {
@@ -3780,6 +3823,19 @@
     const sobrePedido = PRO.endereco.test(normal) || PRO.regiao.test(normal) || PRO.urgente.test(normal) || PRO.foto.test(normal);
     if (!meu || (sobrePedido && !model.ativoOuReservado(pedido))) {
       proMsg(ctx, proId, "Você não tem pedido em andamento agora. Te aviso aqui quando chegar um novo.");
+      return;
+    }
+    if (ctx.s.aguardandoMateriais && ctx.s.aguardandoMateriais.pedidoId === pedido.id) {
+      const materiais = nlu.lerValor(texto);
+      if (/^(nao|não|nenhum|sem material|so mao de obra|só mão de obra)\b/.test(normal)) {
+        comandoProfissional(ctx, { tipo: "pro_materiais", maoDeObra: ctx.s.aguardandoMateriais.maoDeObra, materiais: 0, pedidoId: pedido.id });
+        return;
+      }
+      if (!Number.isFinite(materiais) || materiais < 0 || materiais > 5000) {
+        proMsg(ctx, proId, "Não entendi o valor dos materiais. Digite só o número, por exemplo: 40. Se não teve, escreva: não.");
+        return;
+      }
+      comandoProfissional(ctx, { tipo: "pro_materiais", maoDeObra: ctx.s.aguardandoMateriais.maoDeObra, materiais, pedidoId: pedido.id });
       return;
     }
     if (ctx.s.aguardandoValor && ctx.s.aguardandoValor === pedido.id) {
@@ -4516,7 +4572,8 @@
       const resposta = marcarTemplateUsado(ctx, reservado, "Concluí");
       if (!resposta) proMsg(ctx, item.id, "Conseguiu finalizar o serviço?");
       emitir(ctx, { conversa: "profissional", profissionalId: item.id, autor: "profissional", texto: "Concluí", resposta, simulado: true });
-      concluir(ctx, reservado, reservado.estimativa);
+      // Modo individual: o motor representa o profissional ausente (origem simulada); o cliente ativo ainda aprova.
+      pag().declarar(ctx, reservado, { maoDeObra: reservado.estimativa, materiais: 0 }, "automacao");
     }
   }
 
@@ -4775,7 +4832,20 @@
       saidas: ctx.saidas.filter((item) => !item.atualizacao),
       atualizadas: ctx.saidas.filter((item) => item.atualizacao).map((item) => item.id),
       fluxo: ctx.fluxo,
+      provedor: ctx.provedor,
     };
+  }
+
+  // Fechamento e pagamento (conversa/pagamento.js), criado na primeira vez em que é usado.
+  let pagamentoConversa = null;
+  function pag() {
+    if (!pagamentoConversa) {
+      pagamentoConversa = conversaPagamento.criar({
+        ze, zeBotoes, zeLista, proMsg, emitir, salvar, pessoa, pedidoPorId, naConversaDe, oNome, daONome, capitalizar, vinculoPedido, fluxo,
+        nomeClienteDoPedido, model, NOMES_NOTA,
+      });
+    }
+    return pagamentoConversa;
   }
 
   const FALHA = "Não consegui entender essa. Pode me dizer de outro jeito?";
@@ -4819,6 +4889,20 @@
         break;
       case "demo":
         demo(ctx, entrada);
+        break;
+      // V5: "Pagar no teste" na folha de pagamento (só o pagador, com sessão).
+      case "pagamento": {
+        const cobranca = ctx.s.financeiro && ctx.s.financeiro.cobrancas[entrada.cobrancaId];
+        const pedido = cobranca && pedidoPorId(ctx, cobranca.objetoId);
+        if (!pedido || pedido.clienteId !== contaIdCliente(ctx)) break;
+        ctx.s.atualId = pedido.id;
+        if (!exigir(ctx, "pagar", { tipo: "pagar", cobrancaId: cobranca.id, pedidoId: pedido.id }, pedido)) break;
+        if (entrada.acao === "pagar") pag().pagar(ctx, cobranca.id);
+        break;
+      }
+      // V5: evento do provedor simulado (pagamento, liquidação, repasse). Idempotente pelo id.
+      case "provedor":
+        if (entrada.evento && entrada.evento.id) pag().eventoProvedor(ctx, { ...entrada.evento, em: ctx.agora });
         break;
       case "flow_concluir":
         ctx.fluxo = concluirFlow(ctx, entrada);

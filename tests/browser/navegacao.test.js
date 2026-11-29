@@ -1031,9 +1031,20 @@ async function jornadaCompleta(pagina, { texto, entrada }) {
   await toque("Concluí");
   await semPedidoDeAcesso();
   await toque(/^Manter R\$/);
-  await verTexto(pagina, /Registrado\. Valor final/);
+  // V5 (D1 e D2): materiais discriminados, aprovação do cliente e pagamento de teste pela folha.
+  await toque("Só mão de obra");
+  await verTexto(pagina, /Enviei para .* conferir/);
   await toque(/^Voltar para/, pagina.locator("#barra-demo"));
-  await toque("Deu certo");
+  await toque("Está certo");
+  await toque("Ver pagamento");
+  const folha = pagina.locator("#folha");
+  await verTextoEm(folha, "Pagamento de teste. Nenhum dinheiro será movimentado.");
+  assert.match(await folha.locator(".pagamento-codigo").innerText(), /^DEMO SEM VALOR /);
+  await folha.getByRole("button", { name: "Pagar no teste" }).click();
+  toques += 1;
+  await pagina.clock.runFor(1500);
+  await esperarRespostas(pagina);
+  await verTexto(pagina, /Pagamento confirmado ✅/);
   await escolherNaLista(pagina, "Avaliar", /^5 /);
   toques += 3;
   await semPedidoDeAcesso();
