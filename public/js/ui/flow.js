@@ -218,6 +218,12 @@
         seletor.addEventListener("change", () => {
           atual.valores[componente.nome] = seletor.value;
           marcarAlterado();
+          // V5: a região escolhida muda a lista de cidades da mesma tela.
+          if (componente.nome === "recorte") {
+            renderizar(false);
+            const mesmo = document.getElementById(idCampo(componente.nome));
+            if (mesmo) mesmo.focus();
+          }
         });
         const rotulo = el("label", "flow-rotulo flow-rotulo-fixo", componente.rotulo);
         rotulo.htmlFor = seletor.id;
@@ -575,7 +581,7 @@
     }
     atual = {
       id: contador, definicao: opcoes.definicao, dadosIniciais: opcoes.flow.dadosIniciais || {}, dadosConta, extra: {}, tocados: new Set(),
-      telaId: opcoes.flow.telaInicial || opcoes.definicao.telas[0].id, pilha: opcoes.flow.telaInicial ? [opcoes.definicao.telas[0].id] : [],
+      telaId: opcoes.flow.telaInicial || opcoes.definicao.telas[0].id, pilha: opcoes.flow.telaInicial && !opcoes.flow.semVolta ? [opcoes.definicao.telas[0].id] : [],
       valores: {}, erros: {}, alterado: false, origem: opcoes.origem,
       aoDados: opcoes.aoDados, aoConcluir: opcoes.aoConcluir, aoFechar: opcoes.aoFechar, aoTexto: opcoes.aoTexto,
     };

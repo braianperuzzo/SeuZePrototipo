@@ -325,7 +325,7 @@
   const recortes = Object.freeze({
     RS: Object.freeze({ id: "RS", nome: "Caxias do Sul e Serra Gaúcha", curto: "Serra Gaúcha (RS)", principal: "4305108" }),
     SC: Object.freeze({ id: "SC", nome: "Timbó e região", curto: "Vale do Itajaí (SC)", principal: "4218202" }),
-    PR: Object.freeze({ id: "PR", nome: "Curitiba e região", curto: "Curitiba e região (PR)", principal: "4106902" }),
+    PR: Object.freeze({ id: "PR", nome: "Curitiba e região", curto: "Grande Curitiba (PR)", principal: "4106902" }),
   });
   const ordemRecortes = Object.freeze(["RS", "SC", "PR"]);
   const regioes = Object.freeze(Object.fromEntries(municipios.lista.map((item) => [item.id, Object.freeze({

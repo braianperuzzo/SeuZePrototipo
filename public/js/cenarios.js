@@ -53,7 +53,7 @@
       rascunho: "Oi Zé, minha torneira da cozinha voltou a pingar. Queria chamar o mesmo encanador da última vez, se ele puder amanhã depois das quatro.",
     },
     {
-      id: "sessao_encerrada", titulo: "Sessão encerrada e volta ao ponto", descricao: "Mariana encerrou a sessão com um pedido esperando a Lia. Recarregue a página: o Seu Zé pede o PIN e retoma o pedido.", relogio: QUARTA_10,
+      id: "sessao_encerrada", titulo: "Sessão encerrada e volta ao ponto", descricao: "Mariana encerrou a sessão com um pedido esperando a Lia. Recarregue a página: o Seu Zé pede para entrar de novo e retoma o pedido.", relogio: QUARTA_10,
       passos: [perfil("mariana"), texto("Minha torneira da cozinha está pingando, amanhã à tarde, no Centro"), toque("Pedir à Lia"), encerrar("mariana")],
     },
     { id: "duas_necessidades", titulo: "Duas necessidades, uma delas o chuveiro", descricao: "Bruno, qua 10:00. Chuveiro e prateleira na mesma mensagem.", relogio: QUARTA_10, passos: [perfil("bruno")], rascunho: "preciso consertar o chuveiro e instalar uma prateleira, no centro de caxias do sul, sexta" },
@@ -75,7 +75,7 @@
       id: "conclusao", titulo: "Serviço passou, falta concluir", descricao: "Mariana, qua 16:00. O horário com a Lia já passou; na conversa da Lia, toque em Concluí.", relogio: "2026-12-02T16:00", inicio: "09:00",
       passos: ATE_O_SERVICO,
     },
-    { id: "sessao_expirada", titulo: "Mariana com sessão expirada", descricao: "Sessão criada há 25 h, qua 10:00.", relogio: QUARTA_10, passos: [perfil("mariana"), expirar("mariana")], rascunho: REFERENCIA },
+    { id: "sessao_expirada", titulo: "Mariana com sessão expirada", descricao: "Sessão vencida, qua 10:00.", relogio: QUARTA_10, passos: [perfil("mariana"), expirar("mariana")], rascunho: REFERENCIA },
     { id: "duas_areas", titulo: "Duas necessidades de áreas diferentes", descricao: "Bruno, qua 10:00. Tomada e descarga na mesma mensagem.", relogio: QUARTA_10, passos: [perfil("bruno")], rascunho: "preciso trocar uma tomada e consertar a descarga, em caxias do sul, sábado de manhã" },
     {
       id: "recusa", titulo: "Recusa", descricao: "Mariana, qua 10:00. Pedido enviado ao Rui, que vai recusar.", relogio: QUARTA_10,
@@ -144,7 +144,10 @@
       sessao.aparelho.perfilProfissional = contexto.perfis.perfilProfissional || "lia";
       sessao.aparelho.perspectiva = contexto.perfis.perspectiva || "cliente";
     }
-    const opcoes = { config: contexto.config, aleatorio: () => 0.3712 };
+    // V5 (D7): sessões seguem o relógio real, mesmo quando o cenário fixa o relógio da demonstração.
+    // A interface passa o relógio real; sem ele (testes sem navegador), vale o instante do próprio cenário.
+    const real = typeof contexto.agoraRealSessao === "number" ? contexto.agoraRealSessao : fim;
+    const opcoes = { config: contexto.config, aleatorio: () => 0.3712, agoraReal: real };
     sessao = dialog.responder(sessao, { tipo: "sistema", acao: "iniciar" }, { ...opcoes, agora: instante }).sessao;
     for (const passo of cenario.passos) {
       if (passo.em) instante = clock.dataDaChave(dia, passo.em);
@@ -156,7 +159,7 @@
       if (passo.tipo === "expirar") {
         const contaId = contasDemo.contaIdDe(passo.perfil);
         const conta = sessao.contas[contaId];
-        if (conta) sessao.contas = contas.atualizar(sessao.contas, contaId, { sessao: { criadaEm: fim - passo.horas * 3600 * 1000, encerrada: false } });
+        if (conta) sessao.contas = contas.expirarSessao(sessao.contas, contaId, real);
         continue;
       }
       if (passo.tipo === "aviso") {
