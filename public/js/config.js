@@ -31,10 +31,38 @@
     DIGITACAO_MS: Object.freeze({ minimo: 500, porCaractere: 12, maximo: 1400 }),
     PAUSA_LEITURA_MS: 400,
     INTERVALO_LOTE_MS: 350,
-    // Sessão do Seu Zé (não tem relação com a janela de atendimento de 24 h da Meta).
-    SESSAO_HORAS: 24,
-    TENTATIVAS_PIN: 3,
+    /*
+     * Acesso (D5) no relógio REAL, nunca no da demonstração (D7): avançar o
+     * atendimento não pede login de novo. Sem "manter conectado", a sessão
+     * vale só na aba aberta, por até SESSAO_ABA_HORAS; com a opção, sete dias reais.
+     */
+    SESSAO_ABA_HORAS: 12,
+    SESSAO_LEMBRAR_DIAS: 7,
+    TENTATIVAS_ACESSO: 5,
     BLOQUEIO_MIN: 15,
+    /*
+     * Prazos do negócio (D7), no relógio DA DEMONSTRAÇÃO, num lugar só e
+     * ajustáveis por cenário no painel. Validade não é garantia de
+     * atendimento, prazo comercial, SLA nem previsão bancária.
+     */
+    PRAZOS: Object.freeze({
+      // Resposta do profissional a um pedido.
+      RESPOSTA_PEDIDO_MIN: 15,
+      // Validade de cada proposta ou contraproposta.
+      PROPOSTA_MIN: 15,
+      // Revisões permitidas depois da oferta inicial.
+      MAX_REVISOES: 3,
+      // Validade da cobrança de teste.
+      COBRANCA_MIN: 15,
+      // Liquidação simulada depois do pagamento confirmado (provedor fictício).
+      LIQUIDACAO_MIN: 1,
+      // Duração padrão de um atendimento na agenda ([início, fim)).
+      DURACAO_ATENDIMENTO_MIN: 120,
+    }),
+    // Política de comissão aprovada para a V5 (D1): 15% sobre mão de obra + deslocamento + adicionais - desconto; materiais fora da base.
+    PERCENTUAL_COMISSAO: 15,
+    // Plano Pro (D4), em centavos por mês civil, renovação manual.
+    PRO_CENTAVOS: 3990,
     // Prazo de um comando que espera cadastro ou acesso.
     PENDENTE_MIN: 30,
     // Abaixo desta confiança no problema, o Seu Zé pergunta com opções em vez de assumir.

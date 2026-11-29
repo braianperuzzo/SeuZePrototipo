@@ -1,34 +1,27 @@
 "use strict";
 
 /*
- * Armazenamento (seções 6.8 e 13.1): gravação, leitura, migração, descarte,
- * indisponibilidade, campos proibidos e outra aba.
+ * Persistência local transacional da V5 (D5). Substitui os testes da V4
+ * sobre localStorage (chave seuze.v4, evento storage), que deixou de ser o
+ * armazenamento: agora é IndexedDB com conferência de revisão. Os testes
+ * rodam no backend em memória, que tem a mesma semântica de compare-and-set;
+ * o backend IndexedDB é exercitado no navegador (tests/browser).
  */
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const armazenamento = require("../public/js/armazenamento.js");
 const contas = require("../public/js/contas.js");
 const clock = require("../public/js/clock.js");
+const config = require("../public/js/config.js");
+const store = require("../public/js/store.js");
 
 const agora = clock.interpretarRelogio("2026-12-02T10:00");
-
-class ArmazemFalso {
-  constructor() { this.dados = new Map(); }
-  getItem(chave) { return this.dados.has(chave) ? this.dados.get(chave) : null; }
-  setItem(chave, valor) { this.dados.set(chave, String(valor)); }
-  removeItem(chave) { this.dados.delete(chave); }
-}
-
-class JanelaFalsa {
-  constructor() { this.ouvintes = []; }
-  addEventListener(tipo, funcao) { if (tipo === "storage") this.ouvintes.push(funcao); }
-  disparar(chave) { for (const funcao of this.ouvintes) funcao({ key: chave }); }
-}
+const CRED = Object.freeze({ versao: 1, iteracoes: 1, sal: "c2FsLWRlLXRlc3Rl", verificador: "dmVyaWZpY2Fkb3ItdGVzdGU=" });
 
 function dados() {
   return {
     aparelho: { perfilCliente: "bruno", perfilProfissional: "lia", perspectiva: "cliente", relogio: { modo: "url", origem: String(agora), agoraMs: agora, deslocamentoMs: 0 }, pendentes: {}, materializados: ["bruno"], seq: { pedido: 1 }, tema: "escuro", atendimentoId: null },
-    contas: contas.cadastrarCliente({}, "bruno", { regiao: "centro", digitou: true }, agora, "4721"),
+    contas: contas.cadastrarCliente({}, "bruno", { nome: "Bruno Teste", email: "bruno@exemplo.test", regiao: "centro", credencial: CRED }, agora).contas,
     pedidos: {
       P1: {
         id: "P1", chave: "conta-0001-1", clienteId: "conta-0001", profissionalId: "h4", versao: 1, estado: "pending", problemaId: "torneira", categoria: "hidraulica",
@@ -41,115 +34,175 @@ function dados() {
   };
 }
 
-// v4: a chave mudou para seuze.v4 (os perfis mudaram de nome) e a da v3 é apagada na carga.
-test("grava e lê só pela chave seuze.v4, com revisão crescente; a chave da v3 é apagada", () => {
-  const armazem = new ArmazemFalso();
-  armazem.setItem("seuze.v3", JSON.stringify({ versao: 1, contas: {} }));
-  const um = armazenamento.criarArmazenamento({ armazem, janela: null });
-  assert.equal(armazenamento.CHAVE, "seuze.v4");
-  assert.equal(armazem.getItem("seuze.v3"), null, "chave antiga apagada");
-  assert.equal(um.disponivel, true);
-  assert.equal(um.salvar(dados()), true);
-  assert.equal(um.salvar(dados()), true);
-  assert.deepEqual([...armazem.dados.keys()], ["seuze.v4"]);
-  const { dados: lido } = armazenamento.criarArmazenamento({ armazem, janela: null }).carregar();
+// Canal falso no lugar do BroadcastChannel: entrega a mensagem às outras abas.
+function rede() {
+  const canais = [];
+  return () => {
+    const canal = { onmessage: null, postMessage(mensagem) { for (const outro of canais) if (outro !== canal && outro.onmessage) outro.onmessage({ data: mensagem }); } };
+    canais.push(canal);
+    return canal;
+  };
+}
+
+const semV4 = { lerV4: () => null, apagarV4: () => {} };
+
+test("grava e lê a rodada ativa com revisão crescente; nenhuma chave fora do esquema", async () => {
+  const backend = armazenamento.backendMemoria();
+  const um = await armazenamento.criarArmazenamento({ backend, canal: null, abaId: "abaA", ...semV4 });
+  assert.equal(um.disponivel, false, "backend em memória não conta como persistente");
+  await um.carregar();
+  assert.equal((await um.salvar(dados())).revisao, 1);
+  assert.equal((await um.salvar(dados())).revisao, 2);
+  const outro = await armazenamento.criarArmazenamento({ backend, canal: null, abaId: "abaB", ...semV4 });
+  const { dados: lido } = await outro.carregar();
   assert.equal(lido.revisao, 2);
   assert.equal(lido.pedidos.P1.estado, "pending");
-  assert.equal(lido.aparelho.tema, "escuro", "a preferência de tema fica no mesmo objeto");
-  assert.deepEqual(Object.keys(lido).sort(), [...armazenamento.CHAVES_RAIZ].sort(), "nenhuma chave fora do esquema");
+  assert.equal(lido.aparelho.tema, "escuro");
+  assert.equal(lido.contas["conta-0001"].email, "bruno@exemplo.test");
+  assert.deepEqual(Object.keys(lido).sort(), [...armazenamento.CHAVES_RAIZ].sort());
+});
+
+test("campos proibidos e texto livre são descartados: senha, código, mensagens, coordenadas, mídia, comentários", () => {
+  const base = dados();
+  const conta = base.contas["conta-0001"];
+  const sujo = {
+    ...base, versao: armazenamento.VERSAO,
+    mensagens: [{ texto: "oi" }], senha: "teste2026x",
+    contas: { "conta-0001": { ...conta, senha: "teste2026x", codigoRecuperacao: "K7QP-2M9X-4R", credencial: { ...CRED, senha: "teste2026x" } } },
+    pedidos: { P1: { ...base.pedidos.P1, latitude: -29.16, longitude: -51.17, descricao: "texto livre", imagem: "blob:abc", audio: "blob:def" } },
+    ocorrencias: { O0001: { id: "O0001", protocolo: "ZT-2612-0001", pedidoId: "P1", autorId: "conta-0001", motivo: "atraso", status: "aberta", descricao: "texto livre da pessoa", abertaEm: agora } },
+    avaliacoes: { VP1: { id: "VP1", pedidoId: "P1", profissionalId: "h4", nota: 5, comentario: "texto livre", criadaEm: agora } },
+  };
+  const limpo = armazenamento.limpar(sujo);
+  const texto = JSON.stringify(limpo);
+  for (const proibido of ["teste2026x", "K7QP", "texto livre", "blob:", "-29.16", "latitude", "mensagens", "comentario", "descricao"]) {
+    assert.ok(!texto.includes(proibido), proibido);
+  }
+  assert.deepEqual(limpo.contas["conta-0001"].credencial, CRED, "credencial só com versão, iterações, sal e verificador");
+  assert.equal(limpo.ocorrencias.O0001.protocolo, "ZT-2612-0001");
+  assert.equal(limpo.avaliacoes.VP1.nota, 5);
+  const convidado = armazenamento.limpar({ ...base, versao: armazenamento.VERSAO, contas: { "conta-0001": { ...conta, convidado: true, credencial: null } } });
+  assert.deepEqual(convidado.contas, {}, "conta de convidado nunca é gravada");
 });
 
 test("tema: só claro, escuro ou automático; sem preferência é automático", () => {
-  for (const tema of ["claro", "escuro", "auto"]) {
-    const valor = dados();
-    valor.aparelho.tema = tema;
-    assert.equal(armazenamento.limpar({ ...valor, versao: 1 }).aparelho.tema, tema);
-  }
-  const invalido = dados();
-  invalido.aparelho.tema = "roxo";
-  assert.equal(armazenamento.limpar({ ...invalido, versao: 1 }).aparelho.tema, "auto");
-  const sem = dados();
-  delete sem.aparelho.tema;
-  assert.equal(armazenamento.limpar({ ...sem, versao: 1 }).aparelho.tema, "auto");
+  for (const tema of ["claro", "escuro", "auto"]) assert.equal(armazenamento.limpar({ ...dados(), versao: armazenamento.VERSAO, aparelho: { ...dados().aparelho, tema } }).aparelho.tema, tema);
+  assert.equal(armazenamento.limpar({ ...dados(), versao: armazenamento.VERSAO, aparelho: { ...dados().aparelho, tema: "roxo" } }).aparelho.tema, "auto");
 });
 
-test("campos proibidos e texto livre são descartados na gravação", () => {
-  const armazem = new ArmazemFalso();
-  const modulo = armazenamento.criarArmazenamento({ armazem, janela: null });
-  const sujo = dados();
-  sujo.pedidos.P1.problema = "texto livre do cliente com endereço real";
-  sujo.pedidos.P1.latitude = -23.5;
-  sujo.pedidos.P1.coordenadas = { lat: 1, lng: 2 };
-  sujo.pedidos.P1.foto = "blob:http://exemplo/123";
-  sujo.pedidos.P1.detalhes.push("moro na rua tal");
-  sujo.mensagens = [{ texto: "oi" }];
-  sujo.contas["conta-0001"].telefone = "11999999999";
-  sujo.aparelho.pendentes["conta-0001"] = { comando: { tipo: "responder", texto: "minha resposta livre" }, contaId: "conta-0001", criadoEm: agora };
-  sujo.contas["conta-0001"].email = "bruno.ficticio@exemplo.com";
-  sujo.contas["conta-0001"].referencia = "portão verde";
-  sujo.digitados = { "conta-0001": { nome: "Bruno Digitado", email: "bruno.ficticio@exemplo.com", referencia: "portão verde" } };
-  modulo.salvar(sujo);
-  const bruto = armazem.getItem("seuze.v4");
-  for (const proibido of ["texto livre", "-23.5", "coordenadas", "blob:", "moro na rua", "mensagens", "11999999999", "minha resposta livre", "latitude",
-    "bruno.ficticio", "portão verde", "Bruno Digitado", "digitados"]) {
-    assert.ok(!bruto.includes(proibido), `não grava ${proibido}`);
-  }
-  assert.ok(bruto.includes("\"dadosDigitados\":true"), "guarda só que houve dados digitados");
+test("dado corrompido ou de versão desconhecida é descartado com segurança", async () => {
+  assert.equal(armazenamento.limpar(null), null);
+  assert.equal(armazenamento.limpar([]), null);
+  assert.equal(armazenamento.limpar({ ...dados(), versao: 99 }), null);
+  const backend = armazenamento.backendMemoria();
+  await backend.gravar("R0001", 0, { versao: 99, lixo: true });
+  const arm = await armazenamento.criarArmazenamento({ backend, canal: null, ...semV4 });
+  const lido = await arm.carregar();
+  assert.equal(lido.dados, null);
+  assert.equal(lido.descartado, true);
 });
 
-test("dado corrompido ou de versão desconhecida é descartado com segurança; versão sem número migra", () => {
-  const armazem = new ArmazemFalso();
-  armazem.setItem("seuze.v4", "{isso não é json");
-  let resultado = armazenamento.criarArmazenamento({ armazem, janela: null }).carregar();
-  assert.deepEqual([resultado.dados, resultado.descartado], [null, true]);
-  armazem.setItem("seuze.v4", JSON.stringify({ ...dados(), versao: 99 }));
-  resultado = armazenamento.criarArmazenamento({ armazem, janela: null }).carregar();
-  assert.equal(resultado.dados, null);
-  const antigo = dados();
-  delete antigo.versao;
-  armazem.setItem("seuze.v4", JSON.stringify(antigo));
-  resultado = armazenamento.criarArmazenamento({ armazem, janela: null }).carregar();
-  assert.equal(resultado.dados.versao, 1);
-  const conta = { ...dados().contas["conta-0001"], nome: "Nome Real Inventado" };
-  assert.equal(armazenamento.limparConta(conta), null, "nome diferente do perfil de demonstração não é aceito");
-  const outroPerfil = { ...dados().contas["conta-0001"], nome: "Mariana Alves" };
-  assert.equal(armazenamento.limparConta(outroPerfil), null, "nome de outro perfil também não");
+test("sem IndexedDB, cai para memória e avisa (disponivel = false), sem erro", async () => {
+  const arm = await armazenamento.criarArmazenamento({ canal: null, abaId: "abaA", ...semV4 });
+  assert.equal(arm.disponivel, false);
+  assert.equal(arm.tipo, "memoria");
+  await arm.carregar();
+  assert.equal((await arm.salvar(dados())).ok, true);
 });
 
-test("sem localStorage, funciona só em memória e sem erro", () => {
-  const quebrado = { getItem() { throw new Error("negado"); }, setItem() { throw new Error("cota"); }, removeItem() {} };
-  const modulo = armazenamento.criarArmazenamento({ armazem: quebrado, janela: null });
-  assert.equal(modulo.disponivel, false);
-  assert.equal(modulo.salvar(dados()), false);
-  assert.deepEqual(modulo.carregar(), { dados: null, descartado: false });
-  assert.equal(armazenamento.criarArmazenamento({ armazem: null, janela: null }).disponivel, false);
+test("duas abas: a gravação com revisão antiga é recusada e devolve o estado da outra; o aviso chega pelo canal", async () => {
+  const backend = armazenamento.backendMemoria();
+  const canal = rede();
+  const a = await armazenamento.criarArmazenamento({ backend, canal: canal(), abaId: "abaA", ...semV4 });
+  const b = await armazenamento.criarArmazenamento({ backend, canal: canal(), abaId: "abaB", ...semV4 });
+  await a.carregar();
+  await b.carregar();
+  const avisos = [];
+  b.aoOutraAba((mensagem) => avisos.push(mensagem.revisao));
+  const deA = dados();
+  deA.pedidos.P1.estado = "accepted";
+  assert.equal((await a.salvar(deA)).ok, true);
+  assert.deepEqual(avisos, [1], "a outra aba é avisada");
+  const deB = dados();
+  deB.pedidos.P1.estado = "cancelled";
+  const conflito = await b.salvar(deB);
+  assert.equal(conflito.conflito, true, "B não sobrescreve A em silêncio");
+  assert.equal(conflito.atual.pedidos.P1.estado, "accepted");
+  await b.reler();
+  assert.equal((await b.salvar(deB)).ok, true, "depois de reler, B grava em cima da revisão atual");
 });
 
-test("outra aba: evento storage ou revisão maior param a gravação", () => {
-  const armazem = new ArmazemFalso();
-  const janela = new JanelaFalsa();
-  const modulo = armazenamento.criarArmazenamento({ armazem, janela });
-  let avisado = 0;
-  modulo.aoOutraAba(() => { avisado += 1; });
-  modulo.salvar(dados());
-  janela.disparar("seuze.v4");
-  assert.equal(modulo.bloqueado, true);
-  assert.equal(modulo.salvar(dados()), false);
-  assert.equal(avisado, 1);
-  const outro = new ArmazemFalso();
-  const a = armazenamento.criarArmazenamento({ armazem: outro, janela: null });
-  const b = armazenamento.criarArmazenamento({ armazem: outro, janela: null });
-  a.carregar();
-  b.carregar();
-  assert.equal(a.salvar(dados()), true);
-  assert.equal(b.salvar(dados()), false, "a aba que ficou para trás não sobrescreve a gravação da outra");
-  assert.equal(b.bloqueado, true);
+test("store: a saída só aparece depois da gravação; conflito carrega o estado da outra aba", async () => {
+  const backend = armazenamento.backendMemoria();
+  const relogio = clock.criarRelogio(() => agora);
+  const a = await armazenamento.criarArmazenamento({ backend, canal: null, abaId: "abaA", ...semV4 });
+  const b = await armazenamento.criarArmazenamento({ backend, canal: null, abaId: "abaB", ...semV4 });
+  const storeA = store.criarStore({ relogio, config, armazenamento: a, carregado: await a.carregar() });
+  const storeB = store.criarStore({ relogio, config, armazenamento: b, carregado: await b.carregar() });
+  await storeA.gravado();
+  await storeB.gravado();
+  let conflitos = 0;
+  storeB.aoConflito(() => { conflitos += 1; });
+  const resultado = storeA.entrada({ tipo: "sistema", acao: "tema", tema: "escuro" });
+  assert.ok(resultado.gravado && typeof resultado.gravado.then === "function");
+  assert.equal((await resultado.gravado).ok, true);
+  storeB.entrada({ tipo: "sistema", acao: "tema", tema: "claro" });
+  await storeB.gravado();
+  assert.equal(conflitos, 1);
+  assert.equal(storeB.sessao().aparelho.tema, "escuro", "B passa a ver o que A gravou");
 });
 
-test("restaurar apaga a chave inteira", () => {
-  const armazem = new ArmazemFalso();
-  const modulo = armazenamento.criarArmazenamento({ armazem, janela: null });
-  modulo.salvar(dados());
-  modulo.apagar();
-  assert.equal(armazem.getItem("seuze.v4"), null);
+test("migração da V4: só reservas e concluídos, marcados; sem PIN, contas, cobranças ou avaliações retroativas", async () => {
+  const v4 = {
+    versao: 1, revisao: 7,
+    aparelho: { tema: "claro", seq: { pedido: 3 } },
+    contas: { "conta-0002": { id: "conta-0002", tipo: "cliente", perfilDemo: "mariana", nome: "Mariana Alves", pinDemonstracao: "2580" } },
+    pedidos: {
+      P1: { ...dados().pedidos.P1, id: "P1", estado: "completed", valorFinal: 190, avaliacao: 5 },
+      P2: { ...dados().pedidos.P1, id: "P2", estado: "reserved" },
+      P3: { ...dados().pedidos.P1, id: "P3", estado: "pending" },
+    },
+  };
+  let apagada = false;
+  const backend = armazenamento.backendMemoria();
+  const arm = await armazenamento.criarArmazenamento({ backend, canal: null, lerV4: () => v4, apagarV4: () => { apagada = true; } });
+  const { dados: lido, migrado } = await arm.carregar();
+  assert.equal(migrado, true);
+  assert.equal(apagada, true, "a origem só é apagada depois de gravar e conferir");
+  assert.deepEqual(Object.keys(lido.pedidos).sort(), ["P1", "P2"]);
+  assert.equal(lido.pedidos.P1.historicoV4, true);
+  assert.equal(lido.pedidos.P1.avaliacao, null, "nenhuma avaliação retroativa");
+  assert.equal(lido.pedidos.P1.valorFinal, null);
+  assert.deepEqual(lido.contas, {}, "contas e PIN da V4 não vêm junto");
+  assert.doesNotMatch(JSON.stringify(lido), /2580/);
+  assert.deepEqual(lido.financeiro.cobrancas, {});
+  assert.deepEqual(lido.financeiro.lancamentos, []);
+  assert.deepEqual(lido.assinaturas.lista, {});
+  assert.equal(lido.aparelho.tema, "claro");
+  assert.equal(lido.avisos.migracaoV4, true);
+  // Migração interrompida (gravação falha): a origem fica intacta.
+  let apagadaDeNovo = false;
+  const quebrado = { ...armazenamento.backendMemoria(), async gravar() { return { ok: false }; }, async ler() { return null; } };
+  const arm2 = await armazenamento.criarArmazenamento({ backend: quebrado, canal: null, lerV4: () => v4, apagarV4: () => { apagadaDeNovo = true; } });
+  const parcial = await arm2.carregar();
+  assert.equal(parcial.migrado, false);
+  assert.equal(apagadaDeNovo, false, "sem conferência, a chave da V4 não é apagada");
+});
+
+test("rodadas por ambiente: restaurar apaga só a ativa; encerrar teste apaga todas e a chave da V4", async () => {
+  const backend = armazenamento.backendMemoria();
+  let v4Apagada = false;
+  const arm = await armazenamento.criarArmazenamento({ backend, canal: null, lerV4: () => null, apagarV4: () => { v4Apagada = true; } });
+  await arm.carregar();
+  await arm.salvar(dados());
+  await arm.usarRodada("RS-0001");
+  await arm.carregar();
+  await arm.salvar(dados());
+  assert.deepEqual((await arm.rodadas()).sort(), ["R0001", "RS-0001"]);
+  await arm.apagar();
+  assert.deepEqual(await arm.rodadas(), ["R0001"], "só a rodada ativa saiu");
+  await arm.apagarTudo();
+  assert.deepEqual(await arm.rodadas(), []);
+  assert.equal(arm.runId, armazenamento.RODADA_PADRAO);
+  assert.equal(v4Apagada, true);
 });

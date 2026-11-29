@@ -331,6 +331,34 @@
     abrir(dialogo, caixa, origem, cancelar);
   }
 
+  /*
+   * Código de recuperação (D5): mostrado uma vez, fora do chat, com opção de
+   * copiar. Não é guardado em lugar nenhum além do verificador da conta.
+   */
+  function codigoRecuperacao(codigo, origem) {
+    const dialogo = document.getElementById("confirmar");
+    const caixa = el("div", "dialogo-conteudo");
+    const h2 = el("h2", "dialogo-titulo", "Seu código de recuperação");
+    h2.id = "confirmar-titulo";
+    caixa.appendChild(h2);
+    caixa.appendChild(el("p", "dialogo-codigo", codigo));
+    caixa.appendChild(el("p", "dialogo-texto", "Anote este código. Se esquecer a senha, ele permite criar outra. Ele não aparece de novo e nenhum e-mail é enviado neste teste."));
+    const botoes = el("div", "dialogo-botoes");
+    const copiar = el("button", "botao-texto", "Copiar");
+    copiar.type = "button";
+    copiar.addEventListener("click", () => {
+      if (navigator.clipboard) navigator.clipboard.writeText(codigo).then(() => aviso("Código copiado."), () => aviso("Não deu para copiar. Anote o código."));
+    });
+    const ok = el("button", "botao-texto", "Anotei");
+    ok.type = "button";
+    ok.dataset.focoInicial = "";
+    ok.addEventListener("click", () => dialogo.close());
+    botoes.appendChild(copiar);
+    botoes.appendChild(ok);
+    caixa.appendChild(botoes);
+    abrir(dialogo, caixa, origem, ok);
+  }
+
   function aviso(texto) {
     const barra = document.getElementById("aviso");
     barra.textContent = "";
@@ -358,6 +386,6 @@
 
   ui.folhas = {
     EMOJIS, iniciar, abrir, estruturaFolha, botaoFechar, abrirLista, abrirAnexos, abrirEmojis, abrirLocalizacao, abrirGaleria,
-    previa, visualizar, confirmar, aviso, fecharTudo, focar,
+    previa, visualizar, confirmar, codigoRecuperacao, aviso, fecharTudo, focar,
   };
 })(globalThis);

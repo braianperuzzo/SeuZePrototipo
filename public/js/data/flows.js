@@ -5,10 +5,10 @@
  * inspirado no Flow JSON: { id, titulo, exigeSessao, telas: [{ id, titulo,
  * componentes, rodape: { rotulo, acao } }] }.
  *
- * Na v4, nome, e-mail e ponto de referência são campos digitáveis (seção 9,
- * N1 com o ajuste do responsável): ficam só na memória da aba e nunca são
- * guardados no navegador. Região, dias, períodos e preferências vêm de
- * listas; o endereço é o de demonstração, só para leitura; o PIN é atribuído.
+ * Na V5 (D5), nome e e-mail fictícios são digitados e guardados neste
+ * navegador com ciência da pessoa; a senha é criada por ela e a interface só
+ * passa adiante o verificador derivado (PBKDF2). Ponto de referência fica só
+ * na memória da aba. Região, dias, períodos e preferências vêm de listas.
  * Textos com {{chave}} são preenchidos com os dados iniciais da mensagem
  * ou com os dados da conta (data_exchange simulado).
  */
@@ -31,11 +31,11 @@
   const TERMOS = {
     id: "termos", titulo: "Termos",
     componentes: [
-      { tipo: "TextHeading", texto: "Termos e privacidade da demonstração" },
-      { tipo: "TextBody", texto: "Este é um protótipo acadêmico. Profissionais, valores, avaliações, contas e PINs são fictícios, e nenhum serviço é contratado de verdade." },
-      { tipo: "TextBody", texto: "Use dados fictícios. O nome, o e-mail e o ponto de referência que você digitar ficam só nesta aba: somem ao recarregar a página e nunca saem do seu navegador." },
-      { tipo: "TextBody", texto: "Ficam guardados neste navegador só os dados da demonstração escolhidos em listas (região e preferências), o PIN atribuído e os pedidos. Mensagens, fotos e localização nunca são guardadas." },
-      { tipo: "TextBody", texto: "Você pode apagar tudo em Minha conta, em Excluir meus dados. No produto, cadastro e acesso teriam um servidor próprio, com o PIN protegido e limite de tentativas." },
+      { tipo: "TextHeading", texto: "Termos e privacidade do teste" },
+      { tipo: "TextBody", texto: "Ambiente de avaliação do Seu Zé. Profissionais, valores, avaliações e contas são de teste. Nenhum serviço é contratado e nenhum dinheiro é movimentado." },
+      { tipo: "TextBody", texto: "Use nome e e-mail inventados e uma senha que você não usa em nenhum outro lugar. Eles ficam guardados só neste navegador." },
+      { tipo: "TextBody", texto: "A senha não é guardada: fica só uma versão protegida dela. Ainda assim, isto não tem a segurança de um serviço real: quem usa este aparelho pode ver ou apagar os dados." },
+      { tipo: "TextBody", texto: "Mensagens, fotos, áudios, ponto de referência e localização precisa não são guardados. Você pode apagar tudo em Minha conta, em Excluir meus dados." },
     ],
     rodape: voltar,
   };
@@ -47,17 +47,19 @@
         id: "conta", titulo: "Sua conta",
         componentes: [
           { tipo: "TextBody", texto: "WhatsApp: {{whatsapp}}" },
-          { tipo: "TextInput", entrada: "text", formato: "nome", nome: "nome", rotulo: "Nome", obrigatorio: true, inicial: "nome", ajuda: "Como o profissional vai te chamar" },
-          { tipo: "TextInput", entrada: "email", formato: "email", nome: "email", rotulo: "E-mail (opcional)", ajuda: "Use um e-mail fictício nesta demonstração" },
-          { tipo: "Dropdown", nome: "regiao", rotulo: "Região", obrigatorio: true, opcoes: regioes, inicial: "regiao" },
-          { tipo: "TextInput", entrada: "text", formato: "livre", maximo: 60, nome: "referencia", rotulo: "Ponto de referência", ajuda: "Opcional. Ex.: portão verde, casa 2. Use dados fictícios" },
-          { tipo: "TextBody", texto: "Endereço de demonstração: {{endereco}}" },
-          { tipo: "TextCaption", texto: "Seu PIN de demonstração: {{pinEspacado}}" },
-          { tipo: "OptIn", nome: "termos", rotulo: "Li e aceito os termos e a privacidade da demonstração", obrigatorio: true },
+          { tipo: "TextInput", entrada: "text", formato: "nome", nome: "nome", rotulo: "Nome", obrigatorio: true, inicial: "nome", ajuda: "Como o profissional vai te chamar. Pode ser inventado" },
+          { tipo: "TextInput", entrada: "email", formato: "email", nome: "email", rotulo: "E-mail", obrigatorio: true, ajuda: "Para entrar de novo. Use um e-mail inventado" },
+          { tipo: "TextInput", entrada: "senha", nova: true, nome: "senha", rotulo: "Senha", obrigatorio: true, ajuda: "8 ou mais, com letras e números. Só para este teste" },
+          { tipo: "TextInput", entrada: "senha", confirma: "senha", nome: "confirmacao", rotulo: "Confirme a senha", obrigatorio: true },
+          { tipo: "Dropdown", nome: "regiao", rotulo: "Cidade", obrigatorio: true, opcoes: regioes, inicial: "regiao" },
+          { tipo: "TextInput", entrada: "text", formato: "livre", maximo: 60, nome: "referencia", rotulo: "Ponto de referência", ajuda: "Opcional. Ex.: portão verde, casa 2" },
+          { tipo: "TextCaption", texto: "Ao criar a conta, você recebe um código de recuperação. Ele aparece uma vez só." },
+          { tipo: "OptIn", nome: "termos", rotulo: "Li e aceito os termos e a privacidade do teste", obrigatorio: true },
           { tipo: "EmbeddedLink", rotulo: "Ler termos", destino: "termos" },
           { tipo: "OptIn", nome: "lembrar", rotulo: "Lembrar minhas preferências nos próximos pedidos" },
+          { tipo: "OptIn", nome: "manterConectado", rotulo: "Manter conectado neste aparelho por 7 dias" },
         ],
-        rodape: { rotulo: "Criar conta e enviar pedido", acao: { tipo: "complete", campos: ["nome", "email", "regiao", "referencia", "termos", "lembrar"], dados: ["pin"] } },
+        rodape: { rotulo: "Criar conta e enviar pedido", acao: { tipo: "complete", campos: ["nome", "email", "senha", "confirmacao", "regiao", "referencia", "termos", "lembrar", "manterConectado"] } },
       },
       TERMOS,
     ],
@@ -67,20 +69,33 @@
     id: "acesso", titulo: "Acesso", exigeSessao: false,
     telas: [
       {
-        id: "pin", titulo: "Confirme que é você",
+        id: "entrar", titulo: "Entrar",
         componentes: [
           { tipo: "TextBody", texto: "{{conta}}" },
-          { tipo: "TextInput", entrada: "passcode", nome: "pin", rotulo: "PIN", obrigatorio: true, comprimento: 4, ajuda: "PIN de demonstração. Ele aparece no painel Demo." },
-          { tipo: "TextCaption", texto: "Tente de novo às {{bloqueadaAte}}.", visivelSe: "bloqueadaAte", regiaoViva: true },
-          { tipo: "EmbeddedLink", rotulo: "Esqueci o PIN", destino: "esqueci" },
+          { tipo: "TextInput", entrada: "email", formato: "email", nome: "email", rotulo: "E-mail", obrigatorio: true, inicial: "email" },
+          { tipo: "TextInput", entrada: "senha", nome: "senha", rotulo: "Senha", obrigatorio: true },
+          { tipo: "OptIn", nome: "manterConectado", rotulo: "Manter conectado neste aparelho por 7 dias" },
+          { tipo: "TextCaption", texto: "Muitas tentativas. Tente de novo às {{bloqueadaAte}}.", visivelSe: "bloqueadaAte", regiaoViva: true },
+          { tipo: "EmbeddedLink", rotulo: "Esqueci a senha", destino: "recuperar" },
         ],
-        rodape: { rotulo: "Entrar", acao: { tipo: "complete", campos: ["pin"] }, desabilitadoSe: "bloqueadaAte" },
+        rodape: { rotulo: "Entrar", acao: { tipo: "complete", resposta: { acao: "entrar" }, campos: ["email", "senha", "manterConectado"] }, desabilitadoSe: "bloqueadaAte" },
       },
       {
-        id: "esqueci", titulo: "Esqueci o PIN",
+        id: "recuperar", titulo: "Esqueci a senha",
         componentes: [
-          { tipo: "TextBody", texto: "No produto, o acesso seria recuperado por uma verificação com a equipe." },
-          { tipo: "TextBody", texto: "Nesta demonstração, o PIN de cada perfil aparece no painel Demo, em Quem está usando." },
+          { tipo: "TextBody", texto: "Use o código de recuperação que apareceu quando você criou a conta. Nenhum e-mail é enviado neste teste." },
+          { tipo: "TextInput", entrada: "email", formato: "email", nome: "email", rotulo: "E-mail", obrigatorio: true, inicial: "email" },
+          { tipo: "TextInput", entrada: "text", formato: "livre", maximo: 14, nome: "codigo", rotulo: "Código", obrigatorio: true, ajuda: "Ex.: K7QP-2M9X-4R" },
+          { tipo: "TextInput", entrada: "senha", nova: true, nome: "novaSenha", rotulo: "Nova senha", obrigatorio: true, ajuda: "8 ou mais, com letras e números" },
+          { tipo: "TextInput", entrada: "senha", confirma: "novaSenha", nome: "novaConfirmacao", rotulo: "Confirme a senha", obrigatorio: true },
+        ],
+        rodape: { rotulo: "Trocar senha e entrar", acao: { tipo: "complete", resposta: { acao: "recuperar" }, campos: ["email", "codigo", "novaSenha", "novaConfirmacao"] } },
+      },
+      {
+        id: "sem_senha", titulo: "Conta de teste",
+        componentes: [
+          { tipo: "TextBody", texto: "Esta conta de teste ainda não tem senha, porque já vem pronta." },
+          { tipo: "TextBody", texto: "Para continuar, use Restaurar acesso em Controles. Lá também dá para trocar de perfil." },
         ],
         rodape: voltar,
       },
@@ -100,7 +115,7 @@
 
   const encerrarTela = {
     id: "encerrar", titulo: "Encerrar sessão",
-    componentes: [{ tipo: "TextBody", texto: "Seus pedidos e seu histórico continuam guardados. Na próxima ação da conta, eu peço seu PIN de demonstração." }],
+    componentes: [{ tipo: "TextBody", texto: "Seus pedidos e seu histórico continuam guardados. Na próxima ação da conta, eu peço seu e-mail e sua senha." }],
     rodape: { rotulo: "Encerrar sessão", acao: { tipo: "complete", resposta: { acao: "encerrar" } } },
   };
 
@@ -149,14 +164,13 @@
         id: "dados", titulo: "Meus dados",
         componentes: [
           { tipo: "TextBody", texto: "WhatsApp: {{dados.whatsapp}}" },
+          { tipo: "TextBody", texto: "E-mail de acesso: {{dados.email}}" },
           { tipo: "TextInput", entrada: "text", formato: "nome", nome: "nome", rotulo: "Nome", obrigatorio: true, inicial: "dados.nome", ajuda: "Como o profissional vai te chamar" },
-          { tipo: "TextInput", entrada: "email", formato: "email", nome: "email", rotulo: "E-mail (opcional)", ajuda: "Use um e-mail fictício nesta demonstração", inicial: "dados.email" },
-          { tipo: "Dropdown", nome: "regiao", rotulo: "Região", obrigatorio: true, opcoes: regioes, inicial: "dados.regiao" },
-          { tipo: "TextInput", entrada: "text", formato: "livre", maximo: 60, nome: "referencia", rotulo: "Ponto de referência", ajuda: "Opcional. Use dados fictícios", inicial: "dados.referencia" },
-          { tipo: "TextBody", texto: "Endereço de demonstração: {{dados.endereco}} (só para leitura)" },
+          { tipo: "Dropdown", nome: "regiao", rotulo: "Cidade", obrigatorio: true, opcoes: regioes, inicial: "dados.regiao" },
+          { tipo: "TextInput", entrada: "text", formato: "livre", maximo: 60, nome: "referencia", rotulo: "Ponto de referência", ajuda: "Opcional", inicial: "dados.referencia" },
           { tipo: "TextCaption", texto: "{{dados.aviso}}" },
         ],
-        rodape: { rotulo: "Salvar", acao: { tipo: "complete", resposta: { acao: "dados" }, campos: ["nome", "email", "regiao", "referencia"] } },
+        rodape: { rotulo: "Salvar", acao: { tipo: "complete", resposta: { acao: "dados" }, campos: ["nome", "regiao", "referencia"] } },
       },
       {
         id: "preferencias", titulo: "Preferências",
@@ -178,8 +192,11 @@
         id: "dados", titulo: "Seus dados",
         componentes: [
           { tipo: "TextBody", texto: "WhatsApp: {{whatsapp}}" },
-          { tipo: "TextInput", entrada: "text", formato: "nome", nome: "nome", rotulo: "Nome", obrigatorio: true, inicial: "nome", ajuda: "Como os clientes vão te chamar" },
-          { tipo: "TextInput", entrada: "email", formato: "email", nome: "email", rotulo: "E-mail (opcional)", ajuda: "Use um e-mail fictício nesta demonstração" },
+          { tipo: "TextInput", entrada: "text", formato: "nome", nome: "nome", rotulo: "Nome", obrigatorio: true, inicial: "nome", ajuda: "Como os clientes vão te chamar. Pode ser inventado" },
+          { tipo: "TextInput", entrada: "email", formato: "email", nome: "email", rotulo: "E-mail", obrigatorio: true, ajuda: "Para entrar de novo. Use um e-mail inventado" },
+          { tipo: "TextInput", entrada: "senha", nova: true, nome: "senha", rotulo: "Senha", obrigatorio: true, ajuda: "8 ou mais, com letras e números. Só para este teste" },
+          { tipo: "TextInput", entrada: "senha", confirma: "senha", nome: "confirmacao", rotulo: "Confirme a senha", obrigatorio: true },
+          { tipo: "OptIn", nome: "manterConectado", rotulo: "Manter conectado neste aparelho por 7 dias" },
         ],
         rodape: { rotulo: "Continuar", acao: { tipo: "navigate", tela: "servicos" } },
       },
@@ -204,12 +221,12 @@
         id: "valor", titulo: "Valor e termos",
         componentes: [
           { tipo: "TextInput", entrada: "number", nome: "valorBase", rotulo: "Valor base (R$)", obrigatorio: true, minimo: 80, maximo: 400, ajuda: "Mão de obra, de 80 a 400. Aparece aos clientes como estimativa" },
-          { tipo: "TextCaption", texto: "Seu PIN de demonstração: {{pinEspacado}}" },
-          { tipo: "TextBody", texto: "Depois do envio, a equipe confere seus documentos antes de liberar pedidos." },
-          { tipo: "OptIn", nome: "termos", rotulo: "Aceito a comissão de 15% sobre serviços concluídos e os termos da demonstração", obrigatorio: true },
+          { tipo: "TextBody", texto: "Comissão do Seu Zé: 15% da mão de obra aprovada pelo cliente (com deslocamento e adicionais, menos descontos). Materiais discriminados ficam fora." },
+          { tipo: "TextBody", texto: "Depois do envio, a equipe da ZeTech confere seu cadastro antes de liberar pedidos. Ao criar a conta, você recebe um código de recuperação." },
+          { tipo: "OptIn", nome: "termos", rotulo: "Aceito a comissão de 15% e os termos do teste", obrigatorio: true },
           { tipo: "EmbeddedLink", rotulo: "Ler termos", destino: "termos" },
         ],
-        rodape: { rotulo: "Enviar cadastro", acao: { tipo: "complete", campos: ["nome", "email", "areas", "especialidades", "regioes", "dias", "periodos", "valorBase", "termos"], dados: ["pin"] } },
+        rodape: { rotulo: "Enviar cadastro", acao: { tipo: "complete", campos: ["nome", "email", "senha", "confirmacao", "manterConectado", "areas", "especialidades", "regioes", "dias", "periodos", "valorBase", "termos"] } },
       },
       TERMOS,
     ],

@@ -5,13 +5,17 @@
  * A interface não chama regras de negócio: toda ação vira uma entrada de
  * dialog.responder (pelo store), que aplica sessão, versões e estados.
  */
-(function (root) {
+(async function (root) {
   const SeuZe = root.SeuZe;
   const { config, clock, cenarios, ui, contasDemo } = SeuZe;
   const relogio = clock.relogio;
   relogio.configurarUrl(root.location.search);
-  const armazenamento = SeuZe.armazenamento.criarArmazenamento();
-  const store = SeuZe.store.criarStore({ relogio, config, armazenamento });
+  // V5: IndexedDB transacional; lê a rodada ativa (e migra a V4) antes de montar a conversa.
+  const armazenamento = await SeuZe.armazenamento.criarArmazenamento();
+  const carregado = await armazenamento.carregar();
+  const store = SeuZe.store.criarStore({ relogio, config, armazenamento, carregado });
+  // Saídas do Seu Zé esperando a gravação terminar (cada resposta só aparece depois de guardada).
+  let aguardandoGravacao = 0;
 
   const $ = (seletor) => document.querySelector(seletor);
   const areaMensagens = $("#mensagens");
@@ -100,13 +104,39 @@
       origem,
       aoDados: (acao, dados) => store.entrada({ tipo: "flow_dados", flowToken: token, acao, dados }).fluxo,
       aoConcluir: (resposta) => {
-        const resultado = store.entrada({ tipo: "flow_concluir", flowToken: token, resposta });
-        if (resultado.fluxo && resultado.fluxo.ok) esperar(() => processar(resultado), 0);
-        return resultado.fluxo;
+        // Senhas (D5): a interface troca a senha pelo verificador antes de o diálogo ver qualquer coisa.
+        if (!SeuZe.segredos.CAMPOS_EM_CLARO.some((campo) => resposta[campo] !== undefined)) return concluirFlow(token, resposta, null);
+        const conta = contaDoPerfilAtivo();
+        return SeuZe.segredos.preparar(mensagem.flow.id, resposta, conta).then((preparado) => {
+          if (!preparado.ok) return preparado;
+          return concluirFlow(token, preparado.resposta, preparado);
+        });
       },
       aoFechar: () => processar(store.entrada({ tipo: "flow_fechar", flowToken: token })),
       aoTexto: (texto) => enviarTextoDireto(texto),
     });
+  }
+
+  function contaDoPerfilAtivo() {
+    const sessao = store.sessao();
+    const perfil = perspectiva() === "profissional" ? sessao.aparelho.perfilProfissional : sessao.aparelho.perfilCliente;
+    return sessao.contas[contasDemo.contaIdDe(perfil)] || null;
+  }
+
+  function concluirFlow(token, resposta, preparado) {
+    const resultado = store.entrada({ tipo: "flow_concluir", flowToken: token, resposta });
+    if (resultado.fluxo && resultado.fluxo.ok) {
+      esperar(() => processar(resultado), 0);
+      // Código de recuperação: mostrado uma vez, numa folha própria, nunca no chat nem guardado.
+      if (preparado && preparado.codigo && resultado.fluxo.aplicado) {
+        const codigo = preparado.codigo;
+        esperar(() => ui.folhas.codigoRecuperacao(codigo, campo), 0);
+      }
+      if (preparado && preparado.convidado && resultado.fluxo.aplicado) {
+        esperar(() => ui.folhas.aviso("Este navegador não permite proteger a senha aqui. A conta vale só enquanto esta aba estiver aberta."), 0);
+      }
+    }
+    return resultado.fluxo;
   }
 
   // ---------- Renderização por acréscimo ----------
@@ -247,14 +277,21 @@
 
   function processar(resultado) {
     for (const id of resultado.atualizadas || []) refrescar(id);
-    const lotes = new Set();
+    const doZe = resultado.saidas.filter((mensagem) => mensagem.autor === "ze");
+    if (doZe.length) {
+      aguardandoGravacao += 1;
+      Promise.resolve(resultado.gravado).then(() => {
+        aguardandoGravacao -= 1;
+        const lotes = new Set();
+        for (const mensagem of doZe) {
+          const chave = chaveDe(mensagem);
+          enfileirar(mensagem, !lotes.has(chave));
+          lotes.add(chave);
+        }
+      });
+    }
     for (const mensagem of resultado.saidas) {
-      if (mensagem.autor === "ze") {
-        const chave = chaveDe(mensagem);
-        enfileirar(mensagem, !lotes.has(chave));
-        lotes.add(chave);
-        continue;
-      }
+      if (mensagem.autor === "ze") continue;
       const exibida = store.exibir(mensagem.id);
       if (mensagem.autor === "sistema") {
         if (chaveDe(exibida) === chaveVisivel() && chaveRenderizada === chaveVisivel()) anexar(exibida);
@@ -295,11 +332,11 @@
     ui.folhas.aviso("Nesta demonstração, seus dados não serão lembrados neste navegador.");
   }
 
-  armazenamento.aoOutraAba(() => {
-    ui.folhas.aviso("Esta demonstração foi aberta em outra aba. Recarregue para continuar.");
-    document.body.classList.add("outra-aba");
-    const faixa = $("#aviso-outra-aba");
-    if (faixa) faixa.hidden = false;
+  // Outra aba gravou antes: a store já carregou o estado dela; aqui só redesenha e avisa.
+  store.aoConflito(() => {
+    renderizarTudo();
+    atualizarDemo();
+    ui.folhas.aviso("Atualizei com o que foi feito em outra aba.");
   });
 
   // ---------- Campo de mensagem ----------
@@ -670,9 +707,9 @@
       titulo: "Restaurar a demonstração?",
       texto: "Isso apaga todas as contas, pedidos e históricos guardados neste navegador e volta aos perfis de fábrica.",
       confirmar: "Restaurar",
-      aoConfirmar: () => {
+      aoConfirmar: async () => {
         zerar();
-        store.restaurar();
+        await store.restaurar();
         retomadas.clear();
         campo.value = "";
         ajustarAltura();
@@ -689,9 +726,9 @@
       titulo: "Encerrar o teste?",
       texto: "Isso apaga todos os dados desta demonstração neste navegador, inclusive o tema escolhido, e recarrega a página para o próximo participante.",
       confirmar: "Encerrar teste",
-      aoConfirmar: () => {
+      aoConfirmar: async () => {
         zerar();
-        store.encerrarTeste();
+        await store.encerrarTeste();
         root.location.reload();
       },
     }, campo);
@@ -745,7 +782,7 @@
     },
     expirar: () => {
       store.entrada({ tipo: "demo", acao: "expirar_sessao" });
-      ui.folhas.aviso("Sessão marcada como expirada. A próxima operação protegida pede o PIN.");
+      ui.folhas.aviso("Sessão marcada como expirada. A próxima ação da conta pede e-mail e senha.");
       atualizarDemo();
     },
     avancar24: () => {
@@ -756,8 +793,13 @@
       atualizarDemo();
     },
     desbloquear: () => {
-      store.entrada({ tipo: "demo", acao: "desbloquear_pin" });
-      ui.folhas.aviso("PIN desbloqueado.");
+      store.entrada({ tipo: "demo", acao: "desbloquear_acesso" });
+      ui.folhas.aviso("Acesso desbloqueado.");
+      atualizarDemo();
+    },
+    restaurar_acesso: () => {
+      store.entrada({ tipo: "demo", acao: "restaurar_acesso" });
+      ui.folhas.aviso("Acesso do perfil restaurado.");
       atualizarDemo();
     },
     aprovar: () => processar(store.entrada({ tipo: "demo", acao: "aprovar_cadastro" })),
@@ -813,7 +855,7 @@
     sessao: () => store.sessao(),
     temPosicao: () => posicaoAtual !== null,
     urlsTemporarias: () => urlsTemporarias.length,
-    filasVazias: () => [...filas.values()].every((fila) => !fila.itens.length),
+    filasVazias: () => aguardandoGravacao === 0 && [...filas.values()].every((fila) => !fila.itens.length),
     estadoDemo: () => store.estadoDemo(),
   };
 })(globalThis);
