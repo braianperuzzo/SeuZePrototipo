@@ -1,5 +1,8 @@
 # Auto detect text files and perform LF normalization
 * text=auto
 
+# Scripts de shell com LF também no Windows.
+*.sh text eol=lf
+
 # Versão publicada: o git archive troca $Format:%h$ pelo commit.
 public/js/versao.js export-subst
