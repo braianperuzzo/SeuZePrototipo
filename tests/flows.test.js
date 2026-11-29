@@ -52,7 +52,29 @@ test("campos de texto só com formato de validação; nenhum TextArea; todo OptI
       }
     }
   }
-  assert.deepEqual([...digitaveis].sort(), ["email", "nome", "referencia"]);
+  // V5 (D5): entra o código de recuperação, digitado só na tela de "Esqueci a senha".
+  assert.deepEqual([...digitaveis].sort(), ["codigo", "email", "nome", "referencia"]);
+});
+
+// V5 (D5): senha oculta, criada pela pessoa, com confirmação; nunca chega ao diálogo em claro.
+test("senha: regras na criação, confirmação conferida e resposta com senha em claro recusada", () => {
+  const cadastro = definicoes.porId("cadastro_cliente").telas[0];
+  const senha = cadastro.componentes.find((item) => item.nome === "senha");
+  assert.equal(senha.entrada, "senha");
+  assert.equal(flows.erroDoCampo(senha, "curta1"), "Use 8 caracteres ou mais");
+  assert.equal(flows.erroDoCampo(senha, "somenteletras"), "Use letras e números");
+  assert.equal(flows.erroDoCampo(senha, "teste2026x"), "");
+  const erros = flows.validarTela(cadastro, { nome: "Bruno Lima", email: "bruno@exemplo.test", senha: "teste2026x", confirmacao: "teste2026y", regiao: "centro", termos: true }, {});
+  assert.deepEqual(erros, { confirmacao: "As senhas não conferem" });
+  const credencial = { versao: 1, iteracoes: 1, sal: "c2FsLWRlLXRlc3Rl", verificador: "dmVyaWZpY2Fkb3ItdGVzdGU=" };
+  const definicao = definicoes.porId("cadastro_cliente");
+  const base = { nome: "Bruno Lima", email: "bruno@exemplo.test", regiao: "centro", termos: true };
+  assert.equal(flows.validarResposta(definicao, { ...base, credencial }).ok, true);
+  assert.equal(flows.validarResposta(definicao, { ...base, credencial, senha: "teste2026x" }).ok, false, "senha em claro nunca passa");
+  assert.equal(flows.validarResposta(definicao, base).campo, "senha", "sem credencial derivada não cria conta");
+  const acesso = definicoes.porId("acesso");
+  assert.equal(flows.validarResposta(acesso, { acao: "entrar", email: "bruno@exemplo.test", verificador: "abc" }).ok, true);
+  assert.equal(flows.validarResposta(acesso, { acao: "entrar", email: "bruno@exemplo.test", senha: "teste2026x" }).ok, false);
 });
 
 test("validação dos campos digitáveis: nome, e-mail e ponto de referência", () => {
@@ -72,25 +94,28 @@ test("validação dos campos digitáveis: nome, e-mail e ponto de referência", 
   assert.equal(flows.erroDoCampo(referencia, "x".repeat(61)), "Até 60 caracteres");
 });
 
-test("pré-preenchimento: nome do perfil, região do pedido e PIN atribuído", () => {
+// V5 (D5): sem PIN atribuído; o aviso de código de recuperação aparece antes de criar a conta.
+test("pré-preenchimento: nome do perfil e região do pedido; senha nunca pré-preenchida", () => {
   const definicao = definicoes.porId("cadastro_cliente");
-  const dados = flows.dadosCompletos({ nome: "Bruno Lima", regiao: "centro", pin: "4721", whatsapp: "(11) 9 0000-0001" });
+  const dados = flows.dadosCompletos({ nome: "Bruno Lima", regiao: "centro", whatsapp: "(11) 9 0000-0001" });
   const tela = definicao.telas[0];
   const nome = tela.componentes.find((item) => item.nome === "nome");
   const regiao = tela.componentes.find((item) => item.nome === "regiao");
   assert.equal(flows.valorInicial(nome, dados), "Bruno Lima");
   assert.equal(flows.valorInicial(regiao, dados), "centro");
-  const pin = tela.componentes.find((item) => /PIN/.test(item.texto || ""));
-  assert.match(flows.preencher(pin.texto, dados), /4 7 2 1/);
+  for (const campo of tela.componentes.filter((item) => item.entrada === "senha")) assert.equal(campo.inicial, undefined);
+  assert.ok(tela.componentes.some((item) => /código de recuperação/.test(item.texto || "")));
+  assert.ok(!JSON.stringify(definicoes.lista).includes("PIN"));
 });
 
 test("validação de campos com erro de até 30 caracteres", () => {
   const cadastro = definicoes.porId("cadastro_cliente").telas[0];
+  // V5: e-mail, senha e confirmação passaram a ser obrigatórios no cadastro.
   const erros = flows.validarTela(cadastro, { nome: "", regiao: "centro", termos: false }, {});
-  assert.deepEqual(Object.keys(erros).sort(), ["nome", "termos"]);
+  assert.deepEqual(Object.keys(erros).sort(), ["confirmacao", "email", "nome", "senha", "termos"]);
   for (const texto of Object.values(erros)) assert.ok(texto.length <= 30);
   const acesso = definicoes.porId("acesso").telas[0];
-  assert.equal(flows.validarTela(acesso, { pin: "12" }, {}).pin, "Digite os 4 dígitos");
+  assert.deepEqual(Object.keys(flows.validarTela(acesso, { email: "" }, {})).sort(), ["email", "senha"]);
   const valor = definicoes.porId("cadastro_profissional").telas.find((tela) => tela.id === "valor");
   assert.equal(flows.validarTela(valor, { valorBase: "50", termos: true }, {}).valorBase, "Entre 80 e 400");
 });
@@ -118,13 +143,17 @@ test("especialidades dependem das áreas marcadas", () => {
 });
 
 // v4: o nome é digitado; a revalidação confere o formato em vez de uma lista fixa.
+// V5: o e-mail passou a ser obrigatório (é o login) e a credencial derivada acompanha a resposta.
 test("revalidação da resposta recusa nome inválido, e-mail inválido e região inventada", () => {
   const definicao = definicoes.porId("cadastro_cliente");
-  assert.equal(flows.validarResposta(definicao, { nome: "Bruno Lima", regiao: "centro", termos: true }).ok, true);
-  assert.equal(flows.validarResposta(definicao, { nome: "Bruno Lima", email: "bruno.ficticio@exemplo.com", referencia: "casa 2", regiao: "centro", termos: true }).ok, true);
-  assert.equal(flows.validarResposta(definicao, { nome: "B", regiao: "centro", termos: true }).campo, "nome");
-  assert.equal(flows.validarResposta(definicao, { nome: "Bruno Lima", email: "bruno@", regiao: "centro", termos: true }).campo, "email");
-  assert.equal(flows.validarResposta(definicao, { nome: "Bruno Lima", referencia: "x".repeat(70), regiao: "centro", termos: true }).campo, "referencia");
-  assert.equal(flows.validarResposta(definicao, { nome: "Bruno Lima", regiao: "zona oeste", termos: true }).ok, false);
-  assert.equal(flows.validarResposta(definicao, { nome: "Bruno Lima", regiao: "centro", termos: false }).ok, false);
+  const credencial = { versao: 1, iteracoes: 1, sal: "c2FsLWRlLXRlc3Rl", verificador: "dmVyaWZpY2Fkb3ItdGVzdGU=" };
+  const email = "bruno.ficticio@exemplo.com";
+  assert.equal(flows.validarResposta(definicao, { nome: "Bruno Lima", email, credencial, regiao: "centro", termos: true }).ok, true);
+  assert.equal(flows.validarResposta(definicao, { nome: "Bruno Lima", email, credencial, referencia: "casa 2", regiao: "centro", termos: true }).ok, true);
+  assert.equal(flows.validarResposta(definicao, { nome: "Bruno Lima", credencial, regiao: "centro", termos: true }).campo, "email");
+  assert.equal(flows.validarResposta(definicao, { nome: "B", email, credencial, regiao: "centro", termos: true }).campo, "nome");
+  assert.equal(flows.validarResposta(definicao, { nome: "Bruno Lima", email: "bruno@", credencial, regiao: "centro", termos: true }).campo, "email");
+  assert.equal(flows.validarResposta(definicao, { nome: "Bruno Lima", email, credencial, referencia: "x".repeat(70), regiao: "centro", termos: true }).campo, "referencia");
+  assert.equal(flows.validarResposta(definicao, { nome: "Bruno Lima", email, credencial, regiao: "zona oeste", termos: true }).ok, false);
+  assert.equal(flows.validarResposta(definicao, { nome: "Bruno Lima", email, credencial, regiao: "centro", termos: false }).ok, false);
 });

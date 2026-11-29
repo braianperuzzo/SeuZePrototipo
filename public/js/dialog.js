@@ -120,6 +120,9 @@
     const ctx = {
       s,
       agora: typeof contexto.agora === "number" ? contexto.agora : contexto.agora.getTime(),
+      // Relógio real (sessões de acesso). Sem ele (testes antigos), vale o relógio da demonstração.
+      agoraReal: typeof contexto.agoraReal === "number" ? contexto.agoraReal : (typeof contexto.agora === "number" ? contexto.agora : contexto.agora.getTime()),
+      abaId: contexto.abaId || null,
       config,
       catalogo,
       base,
@@ -209,15 +212,16 @@
   }
 
   function sessaoAtivaCliente(ctx) {
-    return contas.sessaoAtiva(contaCliente(ctx), ctx.agora, ctx.config);
+    return contas.sessaoAtiva(contaCliente(ctx), ctx.agoraReal, ctx.config, ctx.abaId);
   }
 
   // Nome digitado no cadastro (memória da aba) ou o nome do perfil de demonstração.
+  // V5: o nome digitado no cadastro fica na conta (D5); o da memória da aba só vale antes de salvar.
   function nomeDaConta(ctx, contaId) {
-    const digitado = ctx.s.digitados && ctx.s.digitados[contaId];
-    if (digitado && digitado.nome) return digitado.nome;
     const conta = ctx.s.contas[contaId];
     if (conta) return conta.nome;
+    const digitado = ctx.s.digitados && ctx.s.digitados[contaId];
+    if (digitado && digitado.nome) return digitado.nome;
     const perfil = contasDemo.perfilDaConta(contaId);
     return perfil ? contasDemo.perfis[perfil].nomePerfil : null;
   }
@@ -577,7 +581,7 @@
     const conversa = conversaDaOperacao(operacao);
     const perfil = conversa === "cliente" ? perfilCliente(ctx) : ctx.s.proMontado;
     const contaId = contasDemo.contaIdDe(perfil);
-    const resultado = contas.exigirSessao(ctx.s, contaId, operacao, ctx.agora, { config: ctx.config, pedido });
+    const resultado = contas.exigirSessao(ctx.s, contaId, operacao, ctx.agoraReal, { config: ctx.config, pedido, abaId: ctx.abaId });
     if (resultado.ok) return true;
     if (resultado.motivo === "sem_permissao" || resultado.motivo === "operacao_desconhecida") {
       const texto = "Esse pedido não é desta conta, então não posso fazer isso por aqui.";
@@ -627,21 +631,19 @@
 
   function abrirCadastroCliente(ctx, extra = {}) {
     const pedido = atual(ctx);
-    const pin = contas.gerarPin(ctx.aleatorio, contas.pinsEmUso(ctx.s.contas));
     const item = pedido && pedido.profissionalId ? pessoa(ctx, pedido.profissionalId) : null;
     const texto = item
       ? `Para pedir ${paraONome(item)}, preciso criar sua conta. É uma tela só e já vem preenchida.`
       : "Para isso, preciso criar sua conta. É uma tela só e já vem preenchida.";
     abrirFlow(ctx, "cliente", "cadastro_cliente", texto, "Fazer cadastro", {
       whatsapp: contasDemo.whatsappFicticio(perfilCliente(ctx)), nome: contasDemo.perfis[perfilCliente(ctx)].nomePerfil,
-      regiao: (pedido && pedido.regiao) || null, pin, endereco: ctx.config.ENDERECO_DEMONSTRACAO,
+      regiao: (pedido && pedido.regiao) || null,
     });
   }
 
   function abrirCadastroProfissional(ctx) {
-    const pin = contas.gerarPin(ctx.aleatorio, contas.pinsEmUso(ctx.s.contas));
     abrirFlow(ctx, "profissional", "cadastro_profissional", "Que bom! São 4 telas rápidas: seus dados, o que você faz, onde e quando, e valor.", "Fazer cadastro", {
-      whatsapp: contasDemo.whatsappFicticio(ctx.s.proMontado), nome: contasDemo.perfis[ctx.s.proMontado].nomePerfil, pin,
+      whatsapp: contasDemo.whatsappFicticio(ctx.s.proMontado), nome: contasDemo.perfis[ctx.s.proMontado].nomePerfil,
     });
   }
 
@@ -650,10 +652,12 @@
     const conta = ctx.s.contas[contasDemo.contaIdDe(perfil)];
     const dados = {
       conta: `Conta de ${nomeDaConta(ctx, conta.id)} · WhatsApp terminado em ${contasDemo.perfis[perfil].numero}`,
-      bloqueadaAte: conta.bloqueadaAte && conta.bloqueadaAte > ctx.agora ? clock.hora(conta.bloqueadaAte) : null,
+      email: conta.email || "",
+      bloqueadaAte: conta.bloqueadaAte && conta.bloqueadaAte > ctx.agoraReal ? clock.hora(conta.bloqueadaAte) : null,
     };
-    const final = motivo === "bloqueada" ? `${texto} O acesso está bloqueado até ${dados.bloqueadaAte}.` : texto;
-    abrirFlow(ctx, conversa, "acesso", final, "Entrar", dados);
+    const final = motivo === "bloqueada" ? `${texto} Muitas tentativas: dá para tentar de novo às ${dados.bloqueadaAte}.` : texto;
+    // Conta de fábrica sem senha (D5): só o coordenador restaura o acesso, em Controles.
+    abrirFlow(ctx, conversa, "acesso", final, "Entrar", dados, null, conta.credencial ? {} : { telaInicial: "sem_senha" });
   }
 
   // ---------- Textos ----------
@@ -2264,7 +2268,7 @@
       ze(ctx, `${prefixo}Você ainda não tem conta aqui, então não tenho histórico nem endereço salvo. A conta é criada no primeiro pedido, numa tela só.`);
       return false;
     }
-    if (prefixo && !contas.sessaoAtiva(contaCliente(ctx), ctx.agora, ctx.config)) ze(ctx, prefixo.trim());
+    if (prefixo && !contas.sessaoAtiva(contaCliente(ctx), ctx.agoraReal, ctx.config, ctx.abaId)) ze(ctx, prefixo.trim());
     return exigir(ctx, operacao, comando, null);
   }
 
@@ -3951,9 +3955,9 @@
     const definicao = definicoesFlows.porId(aberto.flowId);
     const contaId = contasDemo.contaIdDe(aberto.perfil);
     // 3. Sessão, para Flows que exigem.
-    if (definicao.exigeSessao && !contas.sessaoAtiva(ctx.s.contas[contaId], ctx.agora, ctx.config)) {
+    if (definicao.exigeSessao && !contas.sessaoAtiva(ctx.s.contas[contaId], ctx.agoraReal, ctx.config, ctx.abaId)) {
       delete ctx.s.flowTokens[aberto.proposito];
-      abrirAcesso(ctx, conversa, "Sua sessão terminou enquanto o formulário estava aberto. Confirme que é você para continuar.", contas.estadoSessao(ctx.s.contas[contaId], ctx.agora, ctx.config));
+      abrirAcesso(ctx, conversa, "Sua sessão terminou enquanto o formulário estava aberto. Confirme que é você para continuar.", contas.estadoSessao(ctx.s.contas[contaId], ctx.agoraReal, ctx.config, ctx.abaId));
       return { ok: true, fechar: true, aplicado: false };
     }
     const resposta = entrada.resposta || {};
@@ -3961,8 +3965,12 @@
     if (!validacao.ok) return erroFlow(validacao.erro, validacao.campo);
     switch (aberto.flowId) {
       case "cadastro_cliente": {
-        const pin = resposta.pin && /^\d{4}$/.test(resposta.pin) ? resposta.pin : contas.gerarPin(ctx.aleatorio, contas.pinsEmUso(ctx.s.contas));
-        ctx.s.contas = contas.cadastrarCliente(ctx.s.contas, aberto.perfil, { regiao: resposta.regiao, lembrar: resposta.lembrar === true, digitou: true }, ctx.agora, pin);
+        const cadastro = contas.cadastrarCliente(ctx.s.contas, aberto.perfil, {
+          nome: resposta.nome, email: resposta.email, regiao: resposta.regiao, lembrar: resposta.lembrar === true, manterConectado: resposta.manterConectado === true,
+          credencial: resposta.credencial, recuperacao: resposta.recuperacao, convidado: resposta.convidado === true,
+        }, ctx.agoraReal, { config: ctx.config, abaId: ctx.abaId });
+        if (!cadastro.ok) return erroFlow(cadastro.erro, cadastro.campo);
+        ctx.s.contas = cadastro.contas;
         guardarDigitados(ctx, contaId, resposta);
         delete ctx.s.flowTokens[aberto.proposito];
         const regiao = regiaoDe(ctx, resposta.regiao);
@@ -3977,14 +3985,20 @@
         return { ok: true, fechar: true, aplicado: true };
       }
       case "acesso": {
-        const resultado = contas.conferirPin(ctx.s.contas, contaId, resposta.pin, ctx.agora, ctx.config);
+        const opcoesAcesso = { config: ctx.config, abaId: ctx.abaId };
+        const resultado = resposta.acao === "recuperar"
+          ? contas.recuperar(ctx.s.contas, contaId, { email: resposta.email, verificadorCodigo: resposta.verificadorCodigo, credencial: resposta.credencial, recuperacaoNova: resposta.recuperacao }, ctx.agoraReal, opcoesAcesso)
+          : contas.conferirSenha(ctx.s.contas, contaId, { email: resposta.email, verificador: resposta.verificador, manterConectado: resposta.manterConectado === true }, ctx.agoraReal, opcoesAcesso);
         ctx.s.contas = resultado.contas;
         if (!resultado.ok) {
-          if (resultado.motivo === "bloqueada") return { ok: false, erro: `Tente de novo às ${clock.hora(resultado.liberaEm)}.`, campo: "pin", bloqueadoAte: clock.hora(resultado.liberaEm) };
-          return erroFlow(`PIN incorreto. Restam ${resultado.restam}.`, "pin");
+          const campo = resposta.acao === "recuperar" ? "codigo" : "senha";
+          if (resultado.motivo === "bloqueada") return { ok: false, erro: `Tente de novo às ${clock.hora(resultado.liberaEm)}.`, campo, bloqueadoAte: clock.hora(resultado.liberaEm) };
+          if (resultado.motivo === "sem_senha") return erroFlow("Conta de teste sem senha", campo);
+          // Erro genérico: nunca diz se o e-mail existe ou é de outra conta.
+          return erroFlow(resposta.acao === "recuperar" ? "E-mail ou código incorretos" : "E-mail ou senha incorretos", campo);
         }
         delete ctx.s.flowTokens[aberto.proposito];
-        respostaDeFlow(ctx, conversa, "Acesso confirmado ✓", "");
+        respostaDeFlow(ctx, conversa, resposta.acao === "recuperar" ? "Senha trocada ✓" : "Acesso confirmado ✓", "");
         executarPendente(ctx, conversa, contaId, {
           semPendente: () => {
             if (conversa === "cliente") {
@@ -3999,11 +4013,14 @@
         return { ok: true, fechar: true, aplicado: true };
       }
       case "cadastro_profissional": {
-        const pin = resposta.pin && /^\d{4}$/.test(resposta.pin) ? resposta.pin : contas.gerarPin(ctx.aleatorio, contas.pinsEmUso(ctx.s.contas));
-        ctx.s.contas = contas.cadastrarProfissional(ctx.s.contas, aberto.perfil, {
+        const cadastro = contas.cadastrarProfissional(ctx.s.contas, aberto.perfil, {
+          nome: resposta.nome, email: resposta.email, manterConectado: resposta.manterConectado === true,
+          credencial: resposta.credencial, recuperacao: resposta.recuperacao, convidado: resposta.convidado === true,
           areas: resposta.areas, especialidades: resposta.especialidades, regioes: resposta.regioes,
-          dias: resposta.dias.map(Number), periodos: resposta.periodos, valorBase: Number(resposta.valorBase), digitou: true,
-        }, ctx.agora, pin);
+          dias: resposta.dias.map(Number), periodos: resposta.periodos, valorBase: Number(resposta.valorBase),
+        }, ctx.agoraReal, { config: ctx.config, abaId: ctx.abaId });
+        if (!cadastro.ok) return erroFlow(cadastro.erro, cadastro.campo);
+        ctx.s.contas = cadastro.contas;
         guardarDigitados(ctx, contaId, resposta);
         delete ctx.s.flowTokens[aberto.proposito];
         delete ctx.s.aparelho.pendentes[contaId];
@@ -4028,7 +4045,7 @@
         return { ok: true, fechar: true, aplicado: false, texto: String(resposta.texto || "").slice(0, 120) };
       case "dados":
         if (!exigir(ctx, "editar_dados", { tipo: "minha_conta" }, null)) return { ok: true, fechar: true };
-        ctx.s.contas = contas.atualizar(ctx.s.contas, contaId, { regiao: resposta.regiao, dadosDigitados: true });
+        ctx.s.contas = contas.atualizar(ctx.s.contas, contaId, { nome: resposta.nome, regiao: resposta.regiao, dadosDigitados: true });
         guardarDigitados(ctx, contaId, resposta);
         respostaDeFlow(ctx, "cliente", "Dados atualizados ✓", `${resposta.nome} · ${regiaoDe(ctx, resposta.regiao).nome}`);
         ze(ctx, "Pronto, atualizei seus dados.");
@@ -4043,7 +4060,7 @@
         ctx.s.contas = contas.encerrarSessao(ctx.s.contas, contaId);
         delete ctx.s.flowTokens[aberto.proposito];
         respostaDeFlow(ctx, "cliente", "Sessão encerrada ✓", "");
-        ze(ctx, "Sessão encerrada. Seus pedidos e seu histórico continuam guardados; na próxima ação da conta eu peço seu PIN.");
+        ze(ctx, "Sessão encerrada. Seus pedidos e seu histórico continuam guardados. Na próxima ação da conta, eu peço seu e-mail e sua senha.");
         return { ok: true, fechar: true, aplicado: true };
       case "excluir":
         if (!exigir(ctx, "excluir_dados", { tipo: "minha_conta" }, null)) return { ok: true, fechar: true };
@@ -4081,7 +4098,7 @@
         ctx.s.contas = contas.encerrarSessao(ctx.s.contas, contaId);
         delete ctx.s.flowTokens[aberto.proposito];
         respostaDeFlow(ctx, "profissional", "Sessão encerrada ✓", "");
-        proMsg(ctx, ctx.s.proAtivo, "Sessão encerrada. Na próxima resposta a um pedido eu peço seu PIN.");
+        proMsg(ctx, ctx.s.proAtivo, "Sessão encerrada. Na próxima resposta a um pedido, eu peço seu e-mail e sua senha.");
         return { ok: true, fechar: true, aplicado: true };
       case "excluir":
         if (!exigir(ctx, "excluir_dados_pro", { tipo: "pro_conta" }, null)) return { ok: true, fechar: true };
@@ -4135,7 +4152,7 @@
     const aberto = ctx.s.flowsAbertos[entrada.flowToken];
     if (!aberto) return { ok: false };
     const conta = ctx.s.contas[contasDemo.contaIdDe(aberto.perfil)];
-    if (!conta || !contas.sessaoAtiva(conta, ctx.agora, ctx.config)) return { ok: false, erro: "Sessão encerrada" };
+    if (!conta || !contas.sessaoAtiva(conta, ctx.agoraReal, ctx.config, ctx.abaId)) return { ok: false, erro: "Sessão encerrada" };
     if (entrada.acao === "previa_agenda") {
       const item = pessoa(ctx, conta.profissional.id);
       const { bloqueios, afetados } = agenda.consequenciasAgenda(ctx.s.pedidos, ctx.base.find((p) => p.id === item.id) || item, { dias: entrada.dados.dias.map(Number), periodos: entrada.dados.periodos }, contextoAgenda(ctx));
@@ -4154,7 +4171,7 @@
         : conta.dadosDigitados ? "E-mail: não guardado nesta demonstração. O que você digitou some ao recarregar a página."
           : "Nome, e-mail e ponto de referência ficam só nesta aba.";
       dados.dados = {
-        ...dados.dados, nome: nomeDaConta(ctx, conta.id), email: digitado ? digitado.email : "", referencia: digitado ? digitado.referencia : "",
+        ...dados.dados, nome: nomeDaConta(ctx, conta.id), email: conta.email || "", referencia: digitado ? digitado.referencia : "",
         whatsapp: contasDemo.whatsappFicticio(conta.perfilDemo), aviso,
       };
     }
@@ -4167,7 +4184,7 @@
   function retomarConversa(ctx, conversa, semAviso = false) {
     const perfil = conversa === "cliente" ? perfilCliente(ctx) : ctx.s.proMontado;
     const conta = ctx.s.contas[contasDemo.contaIdDe(perfil)];
-    const plano = retomada.planejar(ctx.s, perfil, { agora: ctx.agora, config: ctx.config });
+    const plano = retomada.planejar(ctx.s, perfil, { agora: ctx.agora, agoraReal: ctx.agoraReal, abaId: ctx.abaId, config: ctx.config });
     if (!plano.itens.length) return;
     const inicio = ctx.saidas.length;
     try {
@@ -4182,7 +4199,7 @@
     if (plano.modo === "precisa_acesso") {
       const quantos = plano.itens.length;
       ctx.s.aparelho.pendentes[conta.id] = { comando: { tipo: "retomar" }, contaId: conta.id, pedidoId: null, versaoPedido: null, criadoEm: ctx.agora, proposito: "acesso", operacao: "ver_historico" };
-      abrirAcesso(ctx, conversa, `Você tem ${quantos === 1 ? "1 pedido" : `${quantos} pedidos`} em andamento. Confirme que é você para ver.`, contas.estadoSessao(conta, ctx.agora, ctx.config));
+      abrirAcesso(ctx, conversa, `Você tem ${quantos === 1 ? "1 pedido" : `${quantos} pedidos`} em andamento. Confirme que é você para ver.`, contas.estadoSessao(conta, ctx.agoraReal, ctx.config, ctx.abaId));
       return;
     }
     for (const item of plano.itens) {
@@ -4399,7 +4416,7 @@
     const aparelho = ctx.s.aparelho;
     if (aparelho.materializados.includes(perfil)) return;
     aparelho.materializados.push(perfil);
-    const conta = contas.contaDeFabrica(perfil, ctx.agora);
+    const conta = contas.contaDeFabrica(perfil, ctx.agoraReal, ctx.config);
     if (!conta) return;
     ctx.s.contas = { ...ctx.s.contas, [conta.id]: conta };
     const dados = contasDemo.perfis[perfil].conta;
@@ -4450,18 +4467,24 @@
         return;
       case "expirar_sessao": {
         const contaId = contasDemo.contaIdDe(ctx.s.aparelho.perspectiva === "profissional" ? ctx.s.proMontado : perfilCliente(ctx));
-        ctx.s.contas = contas.expirarSessao(ctx.s.contas, contaId, ctx.agora, ctx.config);
+        ctx.s.contas = contas.expirarSessao(ctx.s.contas, contaId, ctx.agoraReal);
         return;
       }
-      case "desbloquear_pin": {
+      case "desbloquear_acesso": {
         const contaId = contasDemo.contaIdDe(ctx.s.aparelho.perspectiva === "profissional" ? ctx.s.proMontado : perfilCliente(ctx));
         ctx.s.contas = contas.desbloquear(ctx.s.contas, contaId);
+        return;
+      }
+      // Restauração explícita do perfil de avaliação pelo coordenador (D5).
+      case "restaurar_acesso": {
+        const contaId = contasDemo.contaIdDe(ctx.s.aparelho.perspectiva === "profissional" ? ctx.s.proMontado : perfilCliente(ctx));
+        ctx.s.contas = contas.restaurarAcesso(ctx.s.contas, contaId, ctx.agoraReal, { config: ctx.config });
         return;
       }
       case "aprovar_cadastro": {
         const contaId = contasDemo.contaIdDe(ctx.s.proMontado);
         const antes = ctx.s.contas[contaId];
-        ctx.s.contas = contas.aprovarProfissional(ctx.s.contas, contaId);
+        ctx.s.contas = contas.aprovarProfissional(ctx.s.contas, contaId, { autor: "operador", em: ctx.agora });
         if (antes && antes !== ctx.s.contas[contaId]) {
           const conta = ctx.s.contas[contaId];
           if (!ctx.s.agenda.ajustes[conta.profissional.id]) {
@@ -4705,20 +4728,19 @@
   }
 
   // Estado usado pelos controles de demonstração.
-  function estadoDemo(sessao, agora, config = configPadrao) {
-    const ctx = criarCtx(sessao || criarSessao(), { agora, config });
+  function estadoDemo(sessao, agora, config = configPadrao, opcoes = {}) {
+    const ctx = criarCtx(sessao || criarSessao(), { agora, config, agoraReal: opcoes.agoraReal, abaId: opcoes.abaId });
     const pendente = pendenteMaisRecente(ctx);
     const reservado = reservadoMaisRecente(ctx);
     const perfis = contasDemo.ordem.map((id) => {
       const conta = ctx.s.contas[contasDemo.contaIdDe(id)];
       const materializado = ctx.s.aparelho.materializados.includes(id);
       const fabrica = contasDemo.perfis[id].conta;
-      const pin = conta ? conta.pinDemonstracao : (!materializado && fabrica ? fabrica.pin : null);
       // Perfil de fábrica ainda não aberto: a conta nasce com sessão ativa na primeira abertura.
-      const sessao = conta ? contas.estadoSessao(conta, ctx.agora, ctx.config) : (fabrica && !materializado ? "nova" : "sem_conta");
+      const sessao = conta ? contas.estadoSessao(conta, ctx.agoraReal, ctx.config, ctx.abaId) : (fabrica && !materializado ? "nova" : "sem_conta");
       return {
         id, tipo: contasDemo.perfis[id].tipo, nome: contasDemo.perfis[id].nomePerfil, descricao: !conta && fabrica && materializado ? "Conta excluída nesta demonstração" : contasDemo.perfis[id].descricao,
-        pin, sessao,
+        senhaPropria: Boolean(conta && conta.credencial), sessao,
         situacao: conta && conta.profissional ? conta.profissional.situacao : null,
       };
     });
@@ -4751,8 +4773,9 @@
       simular: Boolean(pendente || (reservado && ctx.agora >= reservado.vaga.inicio)),
       avancar: Boolean(reservado),
       reservado: reservado ? { id: reservado.id, inicio: reservado.vaga.inicio } : null,
-      sessaoAtiva: contaAtiva ? contas.estadoSessao(contaAtiva, ctx.agora, ctx.config) : "sem_conta",
-      bloqueada: Boolean(contaAtiva && contaAtiva.bloqueadaAte && contaAtiva.bloqueadaAte > ctx.agora),
+      sessaoAtiva: contaAtiva ? contas.estadoSessao(contaAtiva, ctx.agoraReal, ctx.config, ctx.abaId) : "sem_conta",
+      bloqueada: Boolean(contaAtiva && contaAtiva.bloqueadaAte && contaAtiva.bloqueadaAte > ctx.agoraReal),
+      semSenhaPropria: Boolean(contaAtiva && !contaAtiva.credencial),
       podeAprovar: Boolean(perspectiva === "profissional" && contaAtiva && contaAtiva.profissional && contaAtiva.profissional.situacao === "em_analise"),
       podeOcupar: Boolean(vagaEmEspera(ctx)),
     };

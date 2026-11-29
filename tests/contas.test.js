@@ -1,93 +1,133 @@
 "use strict";
 
 /*
- * Contas, sessão, PIN e guarda único (seções 6.4, 6.5 e 13.1).
+ * Contas, sessão, acesso e guarda único. V5 (D5): o PIN da V4 deu lugar a
+ * e-mail fictício e senha própria; estes testes substituem os de PIN (PIN
+ * certo/errado, PIN atribuído não trivial), que deixaram de ter objeto. Os
+ * testes de guarda e de habilitação continuam com as mesmas expectativas.
  */
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const config = require("../public/js/config.js");
 const clock = require("../public/js/clock.js");
 const contas = require("../public/js/contas.js");
+const acesso = require("../public/js/negocio/acesso.js");
+const segredos = require("../public/js/segredos.js");
 const contasDemo = require("../public/js/data/contas-demo.js");
 
 const agora = clock.interpretarRelogio("2026-12-02T10:00");
 const HORA = 3600 * 1000;
-// v4: o cliente novo passou a ser o Bruno; o nome digitado não entra na conta (N1 com o ajuste do responsável).
-const ANA = contasDemo.contaIdDe("bruno");
+const DIA = 24 * HORA;
+const BRUNO = contasDemo.contaIdDe("bruno");
 const LIA = contasDemo.contaIdDe("lia");
+const CRED = Object.freeze({ versao: 1, iteracoes: 1, sal: "c2FsLWRlLXRlc3Rl", verificador: "dmVyaWZpY2Fkb3ItdGVzdGU=" });
 
-function cliente(criadaEm = agora) {
-  return contas.cadastrarCliente({}, "bruno", { regiao: "centro", lembrar: false, digitou: true }, criadaEm, "4721");
+function cliente(criadaEm = agora, extra = {}, opcoes = {}) {
+  const resultado = contas.cadastrarCliente({}, "bruno", { nome: "Bruno Teste", email: "Bruno@Exemplo.test", regiao: "centro", credencial: CRED, ...extra }, criadaEm, { config, ...opcoes });
+  assert.equal(resultado.ok, true, resultado.erro);
+  return resultado.contas;
 }
 
-test("cadastro cria conta e sessão; repetido atualiza a mesma conta, sem duplicar; o nome guardado é o do perfil", () => {
+test("cadastro guarda nome e e-mail digitados, nunca senha; repetido atualiza a mesma conta", () => {
   const um = cliente();
-  assert.deepEqual(Object.keys(um), [ANA]);
-  assert.equal(contas.estadoSessao(um[ANA], agora, config), "ativa");
-  assert.equal(um[ANA].nome, "Bruno Lima");
-  assert.equal(um[ANA].dadosDigitados, true);
-  const dois = contas.cadastrarCliente(um, "bruno", { nome: "Nome Digitado", regiao: "sul" }, agora + HORA, "9999");
-  assert.deepEqual(Object.keys(dois), [ANA]);
-  assert.equal(dois[ANA].nome, "Bruno Lima", "o nome digitado nunca vai para a conta");
-  assert.equal(dois[ANA].regiao, "sul");
-  assert.equal(dois[ANA].pinDemonstracao, "4721", "PIN atribuído no primeiro cadastro continua");
+  assert.deepEqual(Object.keys(um), [BRUNO]);
+  assert.equal(um[BRUNO].nome, "Bruno Teste");
+  assert.equal(um[BRUNO].email, "bruno@exemplo.test", "e-mail normalizado");
+  assert.equal(um[BRUNO].consentimento.versao, contas.VERSAO_TERMOS);
+  assert.doesNotMatch(JSON.stringify(um), /senha/i);
+  assert.equal(contas.estadoSessao(um[BRUNO], agora, config), "ativa");
+  const dois = contas.cadastrarCliente(um, "bruno", { nome: "Bruno Lima", email: "bruno@exemplo.test", regiao: "sul" }, agora + HORA, { config });
+  assert.equal(dois.ok, true, "mesma conta reaproveita a credencial");
+  assert.deepEqual(Object.keys(dois.contas), [BRUNO]);
+  assert.equal(dois.contas[BRUNO].nome, "Bruno Lima");
 });
 
-test("sessão: antes, exatamente em e depois de 24 h; relógio voltando não renova", () => {
-  const conta = cliente()[ANA];
-  assert.equal(contas.estadoSessao(conta, agora + 24 * HORA - 1, config), "ativa");
-  assert.equal(contas.estadoSessao(conta, agora + 24 * HORA, config), "expirada");
-  assert.equal(contas.estadoSessao(conta, agora + 30 * HORA, config), "expirada");
-  assert.equal(contas.estadoSessao(conta, agora - HORA, config), "expirada", "sessão com data futura não vale");
-  assert.equal(contas.estadoSessao(null, agora, config), "sem_conta");
+test("cadastro recusa nome inválido, e-mail inválido, e-mail de outra conta e falta de senha", () => {
+  const base = { nome: "Bruno Teste", email: "bruno@exemplo.test", regiao: "centro", credencial: CRED };
+  assert.equal(contas.cadastrarCliente({}, "bruno", { ...base, nome: "B" }, agora).campo, "nome");
+  assert.equal(contas.cadastrarCliente({}, "bruno", { ...base, email: "bruno@" }, agora).campo, "email");
+  assert.equal(contas.cadastrarCliente({}, "bruno", { ...base, credencial: null }, agora).campo, "senha");
+  const comLia = { [LIA]: { ...contas.contaDeFabrica("lia", agora), email: "bruno@exemplo.test" } };
+  const duplicado = contas.cadastrarCliente(comLia, "bruno", base, agora);
+  assert.equal(duplicado.motivo, "email_em_uso");
+  assert.equal(duplicado.contas, comLia, "nada muda");
+  const convidado = contas.cadastrarCliente({}, "bruno", { ...base, credencial: null, convidado: true }, agora);
+  assert.equal(convidado.ok, true, "sem Web Crypto: convidado só na memória");
+  assert.equal(convidado.contas[BRUNO].convidado, true);
 });
 
-test("encerrar e expirar pelo painel Demo", () => {
-  let mapa = cliente();
-  mapa = contas.encerrarSessao(mapa, ANA);
-  assert.equal(contas.estadoSessao(mapa[ANA], agora, config), "encerrada");
-  mapa = contas.expirarSessao(cliente(), ANA, agora, config);
-  assert.equal(contas.estadoSessao(mapa[ANA], agora, config), "expirada");
+test("sessão segue o relógio real: só na aba sem manter conectado; 7 dias com a opção", () => {
+  const aba = cliente(agora, {}, { abaId: "abaA" })[BRUNO];
+  assert.equal(contas.estadoSessao(aba, agora + HORA, config, "abaA"), "ativa");
+  assert.equal(contas.estadoSessao(aba, agora + HORA, config, "abaB"), "outra_aba");
+  assert.equal(contas.estadoSessao(aba, agora + config.SESSAO_ABA_HORAS * HORA, config, "abaA"), "expirada");
+  const lembrada = cliente(agora, { manterConectado: true }, { abaId: "abaA" })[BRUNO];
+  assert.equal(contas.estadoSessao(lembrada, agora + 6 * DIA, config, "abaB"), "ativa");
+  assert.equal(contas.estadoSessao(lembrada, agora + 7 * DIA, config, "abaB"), "expirada");
+  assert.equal(contas.estadoSessao(lembrada, agora - HORA, config), "expirada", "relógio voltando não renova");
 });
 
-test("PIN certo, errado, terceiro erro, bloqueio e fim do bloqueio", () => {
-  let mapa = contas.expirarSessao(cliente(), ANA, agora, config);
-  let r = contas.conferirPin(mapa, ANA, "0000", agora, config);
-  assert.deepEqual([r.ok, r.motivo, r.restam], [false, "incorreto", 2]);
-  r = contas.conferirPin(r.contas, ANA, "1111", agora, config);
-  assert.equal(r.restam, 1);
-  r = contas.conferirPin(r.contas, ANA, "2222", agora, config);
-  assert.deepEqual([r.ok, r.motivo], [false, "bloqueada"]);
-  assert.equal(r.liberaEm, agora + 15 * 60 * 1000);
-  mapa = r.contas;
-  assert.equal(contas.estadoSessao(mapa[ANA], agora, config), "bloqueada");
-  assert.equal(contas.conferirPin(mapa, ANA, "4721", agora + 60 * 1000, config).motivo, "bloqueada", "nem o PIN certo entra durante o bloqueio");
-  const depois = contas.conferirPin(mapa, ANA, "4721", agora + 15 * 60 * 1000, config);
+test("encerrar, expirar e restaurar acesso pelos controles", () => {
+  const um = cliente();
+  assert.equal(contas.estadoSessao(contas.encerrarSessao(um, BRUNO)[BRUNO], agora, config), "encerrada");
+  const expirada = contas.expirarSessao(um, BRUNO, agora);
+  assert.equal(contas.estadoSessao(expirada[BRUNO], agora, config), "expirada");
+  assert.equal(contas.estadoSessao(contas.restaurarAcesso(expirada, BRUNO, agora, { config })[BRUNO], agora, config), "ativa");
+});
+
+test("entrar: certo, errado com erro genérico, bloqueio depois de 5 erros e fim do bloqueio", () => {
+  let mapa = contas.expirarSessao(cliente(), BRUNO, agora);
+  const errado = contas.conferirSenha(mapa, BRUNO, { email: "bruno@exemplo.test", verificador: "outro" }, agora, { config });
+  assert.equal(errado.motivo, "incorreto");
+  const outroEmail = contas.conferirSenha(mapa, BRUNO, { email: "lia@exemplo.test", verificador: CRED.verificador }, agora, { config });
+  assert.equal(outroEmail.motivo, "incorreto", "verificador certo com e-mail de outra conta não entra");
+  for (let i = 0; i < config.TENTATIVAS_ACESSO; i += 1) mapa = contas.conferirSenha(mapa, BRUNO, { email: "bruno@exemplo.test", verificador: "x" }, agora, { config }).contas;
+  const bloqueada = contas.conferirSenha(mapa, BRUNO, { email: "bruno@exemplo.test", verificador: CRED.verificador }, agora + 60 * 1000, { config });
+  assert.equal(bloqueada.motivo, "bloqueada", "nem a senha certa entra durante o bloqueio");
+  const depois = contas.conferirSenha(mapa, BRUNO, { email: "BRUNO@exemplo.test", verificador: CRED.verificador, manterConectado: true }, agora + config.BLOQUEIO_MIN * 60 * 1000, { config });
   assert.equal(depois.ok, true);
-  assert.equal(contas.estadoSessao(depois.contas[ANA], agora + 15 * 60 * 1000, config), "ativa");
-  const desbloqueado = contas.desbloquear(mapa, ANA);
-  assert.equal(contas.conferirPin(desbloqueado, ANA, "4721", agora, config).ok, true);
+  assert.equal(depois.contas[BRUNO].sessao.lembrar, true);
+  const fabrica = { [LIA]: contas.expirarSessao({ [LIA]: contas.contaDeFabrica("lia", agora) }, LIA, agora)[LIA] };
+  assert.equal(contas.conferirSenha(fabrica, LIA, { email: fabrica[LIA].email, verificador: "x" }, agora, { config }).motivo, "sem_senha");
 });
 
-test("PIN atribuído tem 4 dígitos e nunca é trivial", () => {
-  let semente = 0;
-  const aleatorio = () => ((semente = (semente * 9301 + 49297) % 233280) / 233280);
-  for (let i = 0; i < 300; i += 1) {
-    const pin = contas.gerarPin(aleatorio, ["2580", "1357"]);
-    assert.match(pin, /^\d{4}$/);
-    assert.equal(contas.pinTrivial(pin), false, pin);
-  }
-  for (const pin of ["0000", "1234", "4321", "1212", "9999"]) assert.equal(contas.pinTrivial(pin), true, pin);
+test("recuperação: código descartável troca a senha, gera outro código e não serve duas vezes", async () => {
+  const preparado = await segredos.preparar("cadastro_cliente", { nome: "Bruno Teste", email: "bruno@exemplo.test", senha: "teste2026x", confirmacao: "teste2026x" }, null, { iteracoes: 1000 });
+  assert.equal(preparado.ok, true);
+  assert.match(preparado.codigo, /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{2}$/);
+  assert.equal(preparado.resposta.senha, undefined, "senha em claro some antes do diálogo");
+  assert.doesNotMatch(JSON.stringify(preparado.resposta), /teste2026x|K7QP/);
+  let mapa = contas.cadastrarCliente({}, "bruno", { ...preparado.resposta, regiao: "centro" }, agora, { config }).contas;
+  // Entrar com a senha derivada de verdade (PBKDF2).
+  const login = await segredos.preparar("acesso", { acao: "entrar", email: "bruno@exemplo.test", senha: "teste2026x" }, mapa[BRUNO]);
+  assert.equal(contas.conferirSenha(mapa, BRUNO, login.resposta, agora, { config }).ok, true);
+  const erradaLogin = await segredos.preparar("acesso", { acao: "entrar", email: "bruno@exemplo.test", senha: "outra2026x" }, mapa[BRUNO]);
+  assert.equal(contas.conferirSenha(mapa, BRUNO, erradaLogin.resposta, agora, { config }).ok, false);
+  // Recuperar com o código.
+  const rec = await segredos.preparar("acesso", { acao: "recuperar", email: "bruno@exemplo.test", codigo: preparado.codigo.toLowerCase(), novaSenha: "nova2026x", novaConfirmacao: "nova2026x" }, mapa[BRUNO], { iteracoes: 1000 });
+  const recuperado = contas.recuperar(mapa, BRUNO, rec.resposta, agora, { config });
+  assert.equal(recuperado.ok, true);
+  assert.notEqual(recuperado.contas[BRUNO].recuperacao.verificador, mapa[BRUNO].recuperacao.verificador, "código novo");
+  mapa = recuperado.contas;
+  const deNovo = await segredos.preparar("acesso", { acao: "recuperar", email: "bruno@exemplo.test", codigo: preparado.codigo, novaSenha: "outra2026x", novaConfirmacao: "outra2026x" }, mapa[BRUNO], { iteracoes: 1000 });
+  assert.equal(contas.recuperar(mapa, BRUNO, deNovo.resposta, agora, { config }).ok, false, "o código antigo não serve mais");
+  const novaSenha = await segredos.preparar("acesso", { acao: "entrar", email: "bruno@exemplo.test", senha: "nova2026x" }, mapa[BRUNO]);
+  assert.equal(contas.conferirSenha(mapa, BRUNO, novaSenha.resposta, agora, { config }).ok, true);
+  assert.ok(acesso.iguais("abc", "abc") && !acesso.iguais("abc", "abd"));
 });
 
-test("profissional cadastrado fica em análise; só a aprovação marca identidade verificada", () => {
-  let mapa = contas.cadastrarProfissional({}, "carlos", { nome: "Carlos Mendes", areas: ["eletricidade"], regioes: ["centro"], dias: [1, 2], periodos: ["manha"], valorBase: 180 }, agora, "4721");
+test("profissional cadastrado fica em análise; só a operação habilita e marca identidade verificada", () => {
+  const resultado = contas.cadastrarProfissional({}, "carlos", { nome: "Carlos Mendes", email: "carlos@exemplo.test", credencial: CRED, areas: ["eletricidade"], regioes: ["centro"], dias: [1, 2], periodos: ["manha"], valorBase: 180 }, agora);
+  let mapa = resultado.contas;
   const id = contasDemo.contaIdDe("carlos");
   assert.equal(mapa[id].profissional.situacao, "em_analise");
   assert.equal(mapa[id].profissional.identidadeVerificada, false);
-  mapa = contas.aprovarProfissional(mapa, id);
+  assert.equal(contas.mudarSituacao(mapa, id, "suspenso"), mapa, "transição inválida não muda nada");
+  mapa = contas.aprovarProfissional(mapa, id, { autor: "operador", em: agora });
   assert.equal(mapa[id].profissional.situacao, "aprovado");
   assert.equal(mapa[id].profissional.identidadeVerificada, true);
+  mapa = contas.mudarSituacao(mapa, id, "suspenso", { autor: "operador", motivo: "revisao", em: agora + HORA });
+  assert.deepEqual(mapa[id].profissional.historicoSituacao.map((item) => item.situacao), ["em_analise", "aprovado", "suspenso"]);
 });
 
 // Matriz operação x estado (13.1).
@@ -98,15 +138,15 @@ function estados(tipo) {
   return {
     sem_conta: {},
     ativa,
-    expirada: contas.expirarSessao(ativa, id, agora, config),
+    expirada: contas.expirarSessao(ativa, id, agora),
     encerrada: contas.encerrarSessao(ativa, id),
-    bloqueada: { [id]: { ...contas.expirarSessao(ativa, id, agora, config)[id], bloqueadaAte: agora + 10 * 60 * 1000 } },
+    bloqueada: { [id]: { ...contas.expirarSessao(ativa, id, agora)[id], bloqueadaAte: agora + 10 * 60 * 1000 } },
   };
 }
 
 test("guarda: operações livres nunca pedem autenticação, em qualquer estado", () => {
   for (const tipo of ["cliente", "profissional"]) {
-    const id = tipo === "cliente" ? ANA : LIA;
+    const id = tipo === "cliente" ? BRUNO : LIA;
     for (const [nomeEstado, mapa] of Object.entries(estados(tipo))) {
       for (const operacao of contas.OPERACOES.livres) {
         assert.deepEqual(contas.exigirSessao({ contas: mapa }, id, operacao, agora, { config }), { ok: true }, `${tipo} ${nomeEstado} ${operacao}`);
@@ -117,7 +157,7 @@ test("guarda: operações livres nunca pedem autenticação, em qualquer estado"
 
 test("guarda: operações protegidas exigem sessão ativa, para cliente e profissional", () => {
   for (const tipo of ["cliente", "profissional"]) {
-    const id = tipo === "cliente" ? ANA : LIA;
+    const id = tipo === "cliente" ? BRUNO : LIA;
     for (const [nomeEstado, mapa] of Object.entries(estados(tipo))) {
       for (const operacao of contas.OPERACOES[tipo]) {
         const resultado = contas.exigirSessao({ contas: mapa }, id, operacao, agora, { config });
@@ -130,12 +170,12 @@ test("guarda: operações protegidas exigem sessão ativa, para cliente e profis
 
 test("guarda: confere também se a conta é parte do pedido e o tipo da operação", () => {
   const mapa = { ...cliente(), [LIA]: contas.contaDeFabrica("lia", agora) };
-  const deAna = { id: "P1", clienteId: ANA, profissionalId: "h4" };
+  const deBruno = { id: "P1", clienteId: BRUNO, profissionalId: "h4" };
   const deOutro = { id: "P2", clienteId: "conta-0002", profissionalId: "h2" };
-  assert.equal(contas.exigirSessao({ contas: mapa }, ANA, "confirmar", agora, { pedido: deAna }).ok, true);
-  assert.deepEqual(contas.exigirSessao({ contas: mapa }, ANA, "confirmar", agora, { pedido: deOutro }), { ok: false, motivo: "sem_permissao" });
-  assert.equal(contas.exigirSessao({ contas: mapa }, LIA, "aceitar", agora, { pedido: deAna }).ok, true);
+  assert.equal(contas.exigirSessao({ contas: mapa }, BRUNO, "confirmar", agora, { pedido: deBruno }).ok, true);
+  assert.deepEqual(contas.exigirSessao({ contas: mapa }, BRUNO, "confirmar", agora, { pedido: deOutro }), { ok: false, motivo: "sem_permissao" });
+  assert.equal(contas.exigirSessao({ contas: mapa }, LIA, "aceitar", agora, { pedido: deBruno }).ok, true);
   assert.deepEqual(contas.exigirSessao({ contas: mapa }, LIA, "aceitar", agora, { pedido: deOutro }), { ok: false, motivo: "sem_permissao" });
-  assert.deepEqual(contas.exigirSessao({ contas: mapa }, ANA, "aceitar", agora, {}), { ok: false, motivo: "sem_permissao" }, "cliente não faz operação de profissional");
-  assert.deepEqual(contas.exigirSessao({ contas: mapa }, ANA, "inventada", agora, {}), { ok: false, motivo: "operacao_desconhecida" });
+  assert.deepEqual(contas.exigirSessao({ contas: mapa }, BRUNO, "aceitar", agora, {}), { ok: false, motivo: "sem_permissao" }, "cliente não faz operação de profissional");
+  assert.deepEqual(contas.exigirSessao({ contas: mapa }, BRUNO, "inventada", agora, {}), { ok: false, motivo: "operacao_desconhecida" });
 });

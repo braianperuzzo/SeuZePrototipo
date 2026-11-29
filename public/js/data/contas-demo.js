@@ -10,9 +10,10 @@
  * catálogo, cada um com uma conta de demonstração aprovada (N3), criada com
  * sessão ativa na primeira vez em que o perfil é aberto.
  *
- * Tudo aqui é inventado: nomes, números, PINs e históricos. Os PINs são
- * públicos de propósito (aparecem no painel Demo); no produto, cada pessoa
- * criaria o próprio PIN, guardado com proteção no servidor.
+ * Tudo aqui é inventado: nomes, números, e-mails (domínio reservado .test) e
+ * históricos. V5 (D5): não há PIN nem senha de exemplo. As contas de fábrica
+ * começam com sessão aberta e sem senha; quem cria conta escolhe a própria
+ * senha, e só um verificador derivado fica guardado.
  */
 (function (root) {
   const SeuZe = root.SeuZe || (root.SeuZe = {});
@@ -22,12 +23,6 @@
   const catalogo = dep("catalogo", "./catalogo.js");
   const profissionais = dep("profissionais", "./profissionais.js");
 
-  // PIN público de cada profissional do catálogo (nenhum trivial, nenhum repetido).
-  const PINS = Object.freeze({
-    h1: "3816", h2: "4927", h3: "5183", h4: "1357", h5: "7305", h6: "8416", h0: "6294",
-    e1: "9527", e2: "2638", e3: "3749", e4: "4851", e5: "5962", e6: "6073",
-    r1: "7184", r2: "8295", r3: "9306", r4: "1428", r5: "2539", r6: "3640",
-  });
 
   // Serviços concluídos da Lia neste mês, com clientes fictícios (para "quanto ganhei").
   const HISTORICO_LIA = Object.freeze([
@@ -48,7 +43,7 @@
     mariana: Object.freeze({
       id: "mariana", tipo: "cliente", nomePerfil: "Mariana Alves", numero: "0002", genero: "f", descricao: "Cliente com conta e histórico",
       conta: Object.freeze({
-        nome: "Mariana Alves", regiao: "centro", preferencias: Object.freeze({ periodo: "tarde" }), lembrarPreferencias: true, pin: "2580",
+        nome: "Mariana Alves", regiao: "centro", preferencias: Object.freeze({ periodo: "tarde" }), lembrarPreferencias: true, email: "mariana.alves@exemplo.test",
         historico: Object.freeze([
           Object.freeze({ problemaId: "torneira", detalhes: ["lugar:cozinha"], profissionalId: "h2", diasAtras: 16, hora: "14:00", valorFinal: 175, avaliacao: 5 }),
           Object.freeze({ problemaId: "prateleira", detalhes: ["lugar:sala"], profissionalId: "r1", diasAtras: 39, hora: "10:00", valorFinal: 160, avaliacao: null }),
@@ -71,7 +66,7 @@
       id, tipo: "profissional", nomePerfil: item.nome, numero: item.id === "h4" ? "0004" : String(numero).padStart(4, "0"), genero: item.genero,
       descricao: `${area.nome} · conta aprovada`, categoria: item.categoria, catalogo: true,
       conta: Object.freeze({
-        nome: item.nome, regiao: item.regioes[0] || null, pin: PINS[item.id], profissionalId: item.id, categoria: item.categoria,
+        nome: item.nome, regiao: item.regioes[0] || null, email: `${id}.${item.id}@exemplo.test`, profissionalId: item.id, categoria: item.categoria,
         historico: item.id === "h4" ? HISTORICO_LIA : Object.freeze([]),
       }),
     });
@@ -113,7 +108,7 @@
   }
 
   const contasDemo = Object.freeze({
-    perfis, ordem, clientes, profissionais: profissionaisDemo, PINS, contaIdDe, perfilDaConta, whatsappFicticio, profissionalIdDe, perfilDoProfissional,
+    perfis, ordem, clientes, profissionais: profissionaisDemo, contaIdDe, perfilDaConta, whatsappFicticio, profissionalIdDe, perfilDoProfissional,
   });
   SeuZe.contasDemo = contasDemo;
   if (typeof module === "object" && module.exports) module.exports = contasDemo;

@@ -19,6 +19,13 @@ const nlu = require("../public/js/nlu.js");
 const QUARTA = "2026-12-02T10:00";
 const REFERENCIA = cenarios.REFERENCIA;
 const HORA = 3600 * 1000;
+/*
+ * V5 (D5): credenciais de teste com verificador conhecido. A derivação PBKDF2
+ * real é testada em negocio.test.js e no navegador; aqui o diálogo só compara
+ * verificadores, sem ver senha. Iterações 1 só nestes testes.
+ */
+const CRED_TESTE = Object.freeze({ versao: 1, iteracoes: 1, sal: "c2FsLWRlLXRlc3Rl", verificador: "dmVyaWZpY2Fkb3ItdGVzdGU=" });
+const REC_TESTE = Object.freeze({ versao: 1, iteracoes: 1, sal: "c2FsLXJlY3VwZXJh", verificador: "cmVjdXBlcmFjYW8tdGVzdGU=" });
 
 class Conversa {
   constructor(inicio = QUARTA, perfil = "bruno") {
@@ -69,7 +76,27 @@ class Conversa {
 
   cadastrar(extra = {}) {
     const flow = this.ultimoFlow();
-    return this.flow({ nome: flow.flow.dadosIniciais.nome, regiao: flow.flow.dadosIniciais.regiao || "centro", termos: true, lembrar: false, pin: flow.flow.dadosIniciais.pin, ...extra });
+    const perfil = this.sessao.aparelho.perspectiva === "profissional" ? this.sessao.aparelho.perfilProfissional : this.sessao.aparelho.perfilCliente;
+    return this.flow({
+      nome: flow.flow.dadosIniciais.nome, email: `${perfil}.teste@exemplo.test`, credencial: CRED_TESTE, recuperacao: REC_TESTE,
+      regiao: flow.flow.dadosIniciais.regiao || "centro", termos: true, lembrar: false, ...extra,
+    });
+  }
+
+  contaAtiva() {
+    const aparelho = this.sessao.aparelho;
+    return this.sessao.contas[contasDemo.contaIdDe(aparelho.perspectiva === "profissional" ? aparelho.perfilProfissional : aparelho.perfilCliente)];
+  }
+
+  // Preparação local (D5): a conta de fábrica ganha senha de teste e a sessão vence.
+  expirar() {
+    const conta = this.contaAtiva();
+    this.sessao.contas = { ...this.sessao.contas, [conta.id]: { ...conta, credencial: CRED_TESTE } };
+    return this.demo("expirar_sessao");
+  }
+
+  entrar(extra = {}, mensagem = this.ultimoFlow()) {
+    return this.flow({ acao: "entrar", email: this.contaAtiva().email, verificador: CRED_TESTE.verificador, ...extra }, mensagem);
   }
 
   demo(acao) {
@@ -92,7 +119,7 @@ class Conversa {
 
   // Recarrega: só o que foi gravado volta; mensagens somem.
   recarregar() {
-    const guardado = armazenamento.limpar({ ...store.projecao(this.sessao, null), versao: 1, revisao: 1 });
+    const guardado = armazenamento.limpar({ ...store.projecao(this.sessao, null), versao: armazenamento.VERSAO, revisao: 1 });
     this.sessao = store.sessaoDeDados(guardado);
     this.executar({ tipo: "sistema", acao: "iniciar" });
     return this;
@@ -160,17 +187,18 @@ test("recorrente com sessão válida: 3 ações e até 4 mensagens, saudação n
 
 test("recorrente com sessão expirada: o acesso aparece antes do envio e a conversa volta ao ponto", () => {
   const c = new Conversa(QUARTA, "mariana");
-  c.demo("expirar_sessao");
+  c.expirar();
   c.texto(REFERENCIA);
   c.tocar("Pedir à Lia");
   assert.equal(c.pedido().estado, "selected", "nada é enviado sem acesso");
   assert.equal(c.ultimoFlow().texto, "Pra eu mandar o pedido para a Lia, confirme que é você. Leva poucos segundos.");
-  c.flow({ pin: "0000" });
-  assert.deepEqual(c.fluxo, { ok: false, erro: "PIN incorreto. Restam 2.", campo: "pin" });
-  c.flow({ pin: "2580" });
+  c.entrar({ verificador: "b3V0cmEtc2VuaGE=" });
+  // V5: erro genérico, sem dizer quantas tentativas restam nem se o e-mail existe.
+  assert.deepEqual(c.fluxo, { ok: false, erro: "E-mail ou senha incorretos", campo: "senha" });
+  c.entrar();
   assert.equal(c.fluxo.ok, true);
   assert.equal(c.pedido().estado, "pending", "comando pendente executado ao concluir");
-  assert.ok(c.ultimas.some((item) => item.tipo === "resposta_flow" && item.texto === "Acesso confirmado ✓" && !/2580/.test(JSON.stringify(item))));
+  assert.ok(c.ultimas.some((item) => item.tipo === "resposta_flow" && item.texto === "Acesso confirmado ✓" && !/dmVyaWZpY2Fkb3I/.test(JSON.stringify(item))));
   c.demo("simular_resposta");
   c.tocar("Confirmar");
   assert.ok(c.ze().length <= 5);
@@ -214,18 +242,18 @@ test("7.7: pia entupida, chuveiro que desarma, Joana de novo, quinta não dá, f
 
 test("comando pendente: descartado depois do prazo e substituído pela última ação", () => {
   const c = new Conversa(QUARTA, "mariana");
-  c.demo("expirar_sessao");
+  c.expirar();
   c.texto(REFERENCIA);
   c.tocar("Pedir à Joana");
   c.texto("quero a Lia");
-  c.flow({ pin: "2580" });
+  c.entrar();
   assert.equal(c.pedido().profissionalId, "h4", "vale só a última ação");
   const d = new Conversa(QUARTA, "mariana");
-  d.demo("expirar_sessao");
+  d.expirar();
   d.texto(REFERENCIA);
   d.tocar("Pedir à Lia");
   d.agora += 31 * 60 * 1000;
-  d.flow({ pin: "2580" });
+  d.entrar();
   assert.equal(d.pedido().estado, "selected", "comando vencido não é executado");
   assert.match(d.textos().join(" "), /acesso confirmado/i);
 });
@@ -242,13 +270,13 @@ test("revalidação: horário ocupado durante o Flow oferece o próximo horário
   assert.equal(c.ultimas.find((item) => item.tipo === "botoes").acoes[1].titulo, "Ver outras opções");
   assert.notEqual(c.pedido().estado, "pending");
   const d = new Conversa(QUARTA, "mariana");
-  d.demo("expirar_sessao");
+  d.expirar();
   d.texto(REFERENCIA);
   d.tocar("Pedir à Lia");
   const velho = d.ultimoFlow();
   d.texto("quero a Lia");
   assert.notEqual(d.ultimoFlow().flow.token, velho.flow.token);
-  d.flow({ pin: "2580" }, velho);
+  d.entrar({}, velho);
   assert.equal(d.textos()[0], dialog.FLOW_ANTIGO);
   assert.equal(d.pedido().estado, "selected");
   assert.ok(antigo);
@@ -258,11 +286,11 @@ test("profissional com sessão expirada aceita depois do acesso", () => {
   const c = new Conversa(QUARTA, "mariana");
   aoAceite(c);
   c.perfil("lia");
-  c.demo("expirar_sessao");
+  c.expirar();
   c.tocar("Aceitar", "profissional");
   assert.equal(c.pedido.call({ sessao: c.sessao }) && c.sessao.pedidos.find((item) => item.profissionalId === "h4" && item.estado === "pending").estado, "pending");
   assert.equal(c.ultimoFlow().conversa, "profissional");
-  c.flow({ pin: "1357" });
+  c.entrar();
   assert.ok(c.sessao.pedidos.some((item) => item.profissionalId === "h4" && item.estado === "accepted"));
 });
 
@@ -311,7 +339,7 @@ test("agenda: horário com reserva não sai; pedido pendente em horário removid
 
 test("retomada depois de recarregar, para cada estado, com sessão ativa e expirada", () => {
   const casos = [
-    ["selected", (c) => { c.demo("expirar_sessao"); c.texto(REFERENCIA); c.tocar("Pedir à Lia"); c.flow({ pin: "2580" }, c.ultimoFlow()); }, /Você estava pedindo para a Lia, amanhã às 15:00\./],
+    ["selected", (c) => { c.expirar(); c.texto(REFERENCIA); c.tocar("Pedir à Lia"); c.entrar({}, c.ultimoFlow()); }, /Você estava pedindo para a Lia, amanhã às 15:00\./],
     ["pending", (c) => aoAceite(c), /está esperando a resposta dela/],
     ["countered", (c) => {
       aoAceite(c);
@@ -337,10 +365,10 @@ test("retomada depois de recarregar, para cada estado, com sessão ativa e expir
     const expirada = new Conversa(QUARTA, "mariana");
     preparar(expirada);
     expirada.recarregar();
-    expirada.demo("expirar_sessao");
+    expirada.expirar();
     expirada.executar({ tipo: "retomar", conversa: "cliente" });
     assert.match(expirada.ultimoFlow().texto, /Você tem 1 pedido em andamento\. Confirme que é você para ver\./, estado);
-    expirada.flow({ pin: "2580" });
+    expirada.entrar();
     assert.match(expirada.textos().join(" "), padrao, `${estado} depois do acesso`);
   }
   const pro = new Conversa(QUARTA, "mariana");
@@ -494,7 +522,7 @@ test("profissional novo: cadastro em análise, aprovação simulada e pedido par
   const c = new Conversa(QUARTA, "carlos");
   c.texto("quero trabalhar com vocês", "profissional");
   assert.equal(c.ultimoFlow().texto, "Que bom! São 4 telas rápidas: seus dados, o que você faz, onde e quando, e valor.");
-  c.flow({ nome: "Carlos Mendes", areas: ["eletricidade"], especialidades: ["tomadas"], regioes: ["centro"], dias: ["1", "2", "3", "4", "5", "6"], periodos: ["manha", "tarde"], valorBase: 150, termos: true, pin: "4721" });
+  c.flow({ nome: "Carlos Mendes", areas: ["eletricidade"], especialidades: ["tomadas"], regioes: ["centro"], dias: ["1", "2", "3", "4", "5", "6"], periodos: ["manha", "tarde"], valorBase: 150, termos: true, email: "carlos.teste@exemplo.test", credencial: CRED_TESTE, recuperacao: REC_TESTE });
   assert.match(c.textos("profissional")[0], /Cadastro recebido, Carlos\. Antes de liberar pedidos, a equipe da ZeTech confere seus documentos/);
   c.perfil("bruno");
   c.texto("Minha tomada da sala está sem energia, só nesse ponto, sexta de manhã, no Centro");

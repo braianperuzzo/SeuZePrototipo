@@ -119,7 +119,14 @@
         entrada.placeholder = " ";
         entrada.setAttribute("enterkeyhint", "next");
         const numerico = componente.entrada === "passcode" || componente.entrada === "number";
-        if (componente.entrada === "passcode") {
+        if (componente.entrada === "senha") {
+          // Senha da demonstração: oculta por padrão; colar e gerenciador de senhas funcionam.
+          entrada.type = "password";
+          entrada.maxLength = 64;
+          entrada.autocomplete = componente.nova || componente.confirma ? "new-password" : "current-password";
+          entrada.setAttribute("autocapitalize", "off");
+          entrada.spellcheck = false;
+        } else if (componente.entrada === "passcode") {
           entrada.type = "password";
           entrada.inputMode = "numeric";
           entrada.maxLength = componente.comprimento || 4;
@@ -165,10 +172,25 @@
           evento.preventDefault();
           avancarCampo(entrada);
         });
+        if (componente.entrada === "email") entrada.autocomplete = "username";
         const rotulo = el("label", "flow-rotulo", componente.rotulo);
         rotulo.htmlFor = entrada.id;
         caixa.appendChild(entrada);
         caixa.appendChild(rotulo);
+        if (componente.entrada === "senha") {
+          const mostrar = el("button", "flow-mostrar-senha", "Mostrar");
+          mostrar.type = "button";
+          mostrar.setAttribute("aria-pressed", "false");
+          mostrar.setAttribute("aria-label", `Mostrar ${componente.rotulo.toLowerCase()}`);
+          mostrar.addEventListener("click", () => {
+            const visivel = entrada.type === "password";
+            entrada.type = visivel ? "text" : "password";
+            mostrar.textContent = visivel ? "Ocultar" : "Mostrar";
+            mostrar.setAttribute("aria-pressed", String(visivel));
+          });
+          caixa.classList.add("flow-campo-senha");
+          caixa.appendChild(mostrar);
+        }
         if (componente.ajuda) {
           const ajuda = el("span", "flow-ajuda", componente.ajuda);
           ajuda.id = `${entrada.id}-ajuda`;
@@ -358,11 +380,35 @@
       return;
     }
     const resposta = motor.montarResposta(acao, atual.valores, dados);
-    const resultado = atual.aoConcluir(resposta) || { ok: false, erro: "Tente de novo" };
+    const concluido = atual.aoConcluir(resposta);
+    // V5: a conclusão pode esperar (senha virando verificador); o botão fica ocupado até lá.
+    if (concluido && typeof concluido.then === "function") {
+      const esta = atual;
+      const botao = dialogo().querySelector(".flow-botao-principal");
+      if (botao) {
+        botao.disabled = true;
+        botao.setAttribute("aria-busy", "true");
+      }
+      anunciar("Conferindo…");
+      concluido.then((resultado) => {
+        if (atual !== esta) return;
+        depoisDeConcluir(resultado);
+      }, () => {
+        if (atual !== esta) return;
+        depoisDeConcluir({ ok: false, erro: "Tente de novo" });
+      });
+      return;
+    }
+    depoisDeConcluir(concluido);
+  }
+
+  function depoisDeConcluir(resultadoBruto) {
+    const resultado = resultadoBruto || { ok: false, erro: "Tente de novo" };
     if (!resultado.ok) {
       if (resultado.bloqueadoAte) atual.extra = { ...atual.extra, bloqueadaAte: resultado.bloqueadoAte };
       if (resultado.campo && !resultado.bloqueadoAte) atual.erros = { [resultado.campo]: resultado.erro };
-      if (resultado.campo === "pin") atual.valores.pin = "";
+      // Senha errada: limpa os campos de senha, nunca os outros.
+      for (const campo of ["pin", "senha", "confirmacao", "novaSenha", "novaConfirmacao", "codigo"]) if (resultado.campo === campo || ["senha", "codigo"].includes(resultado.campo)) delete atual.valores[campo];
       renderizar(false);
       anunciar(resultado.erro || "Confira os campos.");
       return;

@@ -68,6 +68,8 @@
     return {
       agora: () => new Date(ms()),
       agoraMs: ms,
+      // Relógio real (D7): sessões de acesso e prazos de segurança nunca seguem o relógio da demonstração.
+      realMs: () => lerReal(),
       modo: () => modo,
       deslocamento: () => deslocamento,
       simulado: () => modo !== "real" || deslocamento !== 0,

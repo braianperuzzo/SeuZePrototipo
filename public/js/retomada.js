@@ -51,7 +51,8 @@
       }
     }
     if (!conta) return { modo: "sem_conta", itens: dados.tipo === "cliente" ? itens.filter((item) => item.tipo === "rascunho") : [] };
-    const ativa = contas.sessaoAtiva(conta, agora, config);
+    // Sessão no relógio real (D7); sem ele (testes antigos), o da demonstração.
+    const ativa = contas.sessaoAtiva(conta, opcoes.agoraReal ?? agora, config, opcoes.abaId || null);
     return { modo: ativa ? "sessao_ativa" : "precisa_acesso", itens };
   }
 
