@@ -53,9 +53,8 @@
       rascunho: "Oi Zé, minha torneira da cozinha voltou a pingar. Queria chamar o mesmo encanador da última vez, se ele puder amanhã depois das quatro.",
     },
     {
-      id: "sessao_encerrada", titulo: "Sessão encerrada e volta ao ponto", descricao: "Mariana encerrou a sessão com um pedido esperando a Lia. Pergunte como está o pedido.", relogio: QUARTA_10,
+      id: "sessao_encerrada", titulo: "Sessão encerrada e volta ao ponto", descricao: "Mariana encerrou a sessão com um pedido esperando a Lia. Recarregue a página: o Seu Zé pede o PIN e retoma o pedido.", relogio: QUARTA_10,
       passos: [perfil("mariana"), texto("Minha torneira da cozinha está pingando, amanhã à tarde, no Centro"), toque("Pedir à Lia"), encerrar("mariana")],
-      rascunho: "e aí, a Lia respondeu?",
     },
     { id: "duas_necessidades", titulo: "Duas necessidades, uma delas o chuveiro", descricao: "Bruno, qua 10:00. Chuveiro e prateleira na mesma mensagem.", relogio: QUARTA_10, passos: [perfil("bruno")], rascunho: "preciso consertar o chuveiro e instalar uma prateleira, centro, sexta" },
     {
