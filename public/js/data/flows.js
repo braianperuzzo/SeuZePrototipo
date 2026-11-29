@@ -5,8 +5,10 @@
  * inspirado no Flow JSON: { id, titulo, exigeSessao, telas: [{ id, titulo,
  * componentes, rodape: { rotulo, acao } }] }.
  *
- * Nenhum campo aceita texto livre (D8): nomes vêm de listas fictícias,
- * regiões da lista de demonstração e o endereço é só para leitura.
+ * Na v4, nome, e-mail e ponto de referência são campos digitáveis (seção 9,
+ * N1 com o ajuste do responsável): ficam só na memória da aba e nunca são
+ * guardados no navegador. Região, dias, períodos e preferências vêm de
+ * listas; o endereço é o de demonstração, só para leitura; o PIN é atribuído.
  * Textos com {{chave}} são preenchidos com os dados iniciais da mensagem
  * ou com os dados da conta (data_exchange simulado).
  */
@@ -16,7 +18,6 @@
     return SeuZe[nome] || (typeof require === "function" ? require(caminho) : undefined);
   }
   const catalogo = dep("catalogo", "./data/catalogo.js");
-  const contasDemo = dep("contasDemo", "./data/contas-demo.js");
 
   const regioes = catalogo.ordemRegioes.map((id) => ({ id, titulo: catalogo.regioes[id].nome }));
   const areas = catalogo.ordemCategorias.map((id) => ({ id, titulo: catalogo.categorias[id].nome }));
@@ -30,10 +31,11 @@
   const TERMOS = {
     id: "termos", titulo: "Termos",
     componentes: [
-      { tipo: "TextHeading", texto: "Termos da demonstração" },
-      { tipo: "TextBody", texto: "Este é um protótipo acadêmico. Nomes, profissionais, valores, contas e PINs são fictícios." },
-      { tipo: "TextBody", texto: "Os dados fictícios ficam guardados só neste navegador. Você pode apagá-los quando quiser em Minha conta, em Excluir meus dados, ou em Restaurar demonstração no painel Demo." },
-      { tipo: "TextBody", texto: "No produto, cadastro e acesso teriam um servidor próprio, com o PIN protegido e limite de tentativas." },
+      { tipo: "TextHeading", texto: "Termos e privacidade da demonstração" },
+      { tipo: "TextBody", texto: "Este é um protótipo acadêmico. Profissionais, valores, avaliações, contas e PINs são fictícios, e nenhum serviço é contratado de verdade." },
+      { tipo: "TextBody", texto: "Use dados fictícios. O nome, o e-mail e o ponto de referência que você digitar ficam só nesta aba: somem ao recarregar a página e nunca saem do seu navegador." },
+      { tipo: "TextBody", texto: "Ficam guardados neste navegador só os dados da demonstração escolhidos em listas (região e preferências), o PIN atribuído e os pedidos. Mensagens, fotos e localização nunca são guardadas." },
+      { tipo: "TextBody", texto: "Você pode apagar tudo em Minha conta, em Excluir meus dados. No produto, cadastro e acesso teriam um servidor próprio, com o PIN protegido e limite de tentativas." },
     ],
     rodape: voltar,
   };
@@ -45,15 +47,17 @@
         id: "conta", titulo: "Sua conta",
         componentes: [
           { tipo: "TextBody", texto: "WhatsApp: {{whatsapp}}" },
-          { tipo: "Dropdown", nome: "nome", rotulo: "Nome", obrigatorio: true, opcoes: contasDemo.nomesClientes.map((nome) => ({ id: nome, titulo: nome })), inicial: "nome" },
+          { tipo: "TextInput", entrada: "text", formato: "nome", nome: "nome", rotulo: "Nome", obrigatorio: true, inicial: "nome" },
+          { tipo: "TextInput", entrada: "email", formato: "email", nome: "email", rotulo: "E-mail (opcional)", ajuda: "Use um e-mail fictício nesta demonstração" },
           { tipo: "Dropdown", nome: "regiao", rotulo: "Região", obrigatorio: true, opcoes: regioes, inicial: "regiao" },
+          { tipo: "TextInput", entrada: "text", formato: "livre", maximo: 60, nome: "referencia", rotulo: "Ponto de referência", ajuda: "Opcional. Ex.: portão verde, casa 2. Use dados fictícios" },
           { tipo: "TextBody", texto: "Endereço de demonstração: {{endereco}}" },
-          { tipo: "TextBody", texto: "Seu PIN de demonstração: {{pinEspacado}}. Use para entrar de novo depois de 24 h. No produto, você criaria o seu." },
+          { tipo: "TextCaption", texto: "Seu PIN de demonstração: {{pinEspacado}}" },
           { tipo: "OptIn", nome: "termos", rotulo: "Li e aceito os termos e a privacidade da demonstração", obrigatorio: true },
           { tipo: "EmbeddedLink", rotulo: "Ler termos", destino: "termos" },
           { tipo: "OptIn", nome: "lembrar", rotulo: "Lembrar minhas preferências nos próximos pedidos" },
         ],
-        rodape: { rotulo: "Criar conta e enviar pedido", acao: { tipo: "complete", campos: ["nome", "regiao", "termos", "lembrar"], dados: ["pin"] } },
+        rodape: { rotulo: "Criar conta e enviar pedido", acao: { tipo: "complete", campos: ["nome", "email", "regiao", "referencia", "termos", "lembrar"], dados: ["pin"] } },
       },
       TERMOS,
     ],
@@ -144,11 +148,15 @@
       {
         id: "dados", titulo: "Meus dados",
         componentes: [
-          { tipo: "Dropdown", nome: "nome", rotulo: "Nome", obrigatorio: true, opcoes: contasDemo.nomesClientes.map((nome) => ({ id: nome, titulo: nome })), inicial: "dados.nome" },
+          { tipo: "TextBody", texto: "WhatsApp: {{dados.whatsapp}}" },
+          { tipo: "TextInput", entrada: "text", formato: "nome", nome: "nome", rotulo: "Nome", obrigatorio: true, inicial: "dados.nome" },
+          { tipo: "TextInput", entrada: "email", formato: "email", nome: "email", rotulo: "E-mail (opcional)", ajuda: "Use um e-mail fictício nesta demonstração", inicial: "dados.email" },
           { tipo: "Dropdown", nome: "regiao", rotulo: "Região", obrigatorio: true, opcoes: regioes, inicial: "dados.regiao" },
+          { tipo: "TextInput", entrada: "text", formato: "livre", maximo: 60, nome: "referencia", rotulo: "Ponto de referência", ajuda: "Opcional. Use dados fictícios", inicial: "dados.referencia" },
           { tipo: "TextBody", texto: "Endereço de demonstração: {{dados.endereco}} (só para leitura)" },
+          { tipo: "TextCaption", texto: "{{dados.aviso}}" },
         ],
-        rodape: { rotulo: "Salvar", acao: { tipo: "complete", resposta: { acao: "dados" }, campos: ["nome", "regiao"] } },
+        rodape: { rotulo: "Salvar", acao: { tipo: "complete", resposta: { acao: "dados" }, campos: ["nome", "email", "regiao", "referencia"] } },
       },
       {
         id: "preferencias", titulo: "Preferências",
@@ -167,23 +175,26 @@
     id: "cadastro_profissional", titulo: "Cadastro", exigeSessao: false,
     telas: [
       {
-        id: "servicos", titulo: "Seus serviços",
+        id: "dados", titulo: "Seus dados",
         componentes: [
           { tipo: "TextBody", texto: "WhatsApp: {{whatsapp}}" },
-          { tipo: "Dropdown", nome: "nome", rotulo: "Nome", obrigatorio: true, opcoes: contasDemo.nomesProfissionais.map((nome) => ({ id: nome, titulo: nome })), inicial: "nome" },
-          { tipo: "CheckboxGroup", nome: "areas", rotulo: "O que você faz", obrigatorio: true, opcoes: areas },
+          { tipo: "TextInput", entrada: "text", formato: "nome", nome: "nome", rotulo: "Nome", obrigatorio: true, inicial: "nome" },
+          { tipo: "TextInput", entrada: "email", formato: "email", nome: "email", rotulo: "E-mail (opcional)", ajuda: "Use um e-mail fictício nesta demonstração" },
+        ],
+        rodape: { rotulo: "Continuar", acao: { tipo: "navigate", tela: "servicos" } },
+      },
+      {
+        id: "servicos", titulo: "O que você faz",
+        componentes: [
+          { tipo: "CheckboxGroup", nome: "areas", rotulo: "Áreas", obrigatorio: true, opcoes: areas },
           { tipo: "ChipsSelector", nome: "especialidades", rotulo: "Especialidades", fonte: "especialidadesDasAreas" },
         ],
-        rodape: { rotulo: "Continuar", acao: { tipo: "navigate", tela: "regioes" } },
+        rodape: { rotulo: "Continuar", acao: { tipo: "navigate", tela: "onde" } },
       },
       {
-        id: "regioes", titulo: "Onde você atende",
-        componentes: [{ tipo: "CheckboxGroup", nome: "regioes", rotulo: "Regiões", obrigatorio: true, opcoes: regioes }],
-        rodape: { rotulo: "Continuar", acao: { tipo: "navigate", tela: "horarios" } },
-      },
-      {
-        id: "horarios", titulo: "Quando você atende",
+        id: "onde", titulo: "Onde e quando",
         componentes: [
+          { tipo: "CheckboxGroup", nome: "regioes", rotulo: "Regiões", obrigatorio: true, opcoes: regioes },
           { tipo: "CheckboxGroup", nome: "dias", rotulo: "Dias", obrigatorio: true, opcoes: DIAS },
           { tipo: "CheckboxGroup", nome: "periodos", rotulo: "Períodos", obrigatorio: true, opcoes: PERIODOS },
         ],
@@ -192,12 +203,13 @@
       {
         id: "valor", titulo: "Valor e termos",
         componentes: [
-          { tipo: "TextInput", entrada: "number", nome: "valorBase", rotulo: "Valor base (R$)", obrigatorio: true, minimo: 80, maximo: 400, ajuda: "Estimativa de mão de obra mostrada aos clientes" },
-          { tipo: "TextBody", texto: "Seu PIN de demonstração: {{pinEspacado}}. Use para entrar de novo depois de 24 h. No produto, você criaria o seu." },
+          { tipo: "TextInput", entrada: "number", nome: "valorBase", rotulo: "Valor base (R$)", obrigatorio: true, minimo: 80, maximo: 400, ajuda: "Mão de obra, de 80 a 400. Aparece aos clientes como estimativa" },
+          { tipo: "TextCaption", texto: "Seu PIN de demonstração: {{pinEspacado}}" },
+          { tipo: "TextBody", texto: "Depois do envio, a equipe confere seus documentos antes de liberar pedidos." },
           { tipo: "OptIn", nome: "termos", rotulo: "Aceito a comissão de 15% sobre serviços concluídos e os termos da demonstração", obrigatorio: true },
           { tipo: "EmbeddedLink", rotulo: "Ler termos", destino: "termos" },
         ],
-        rodape: { rotulo: "Enviar cadastro", acao: { tipo: "complete", campos: ["nome", "areas", "especialidades", "regioes", "dias", "periodos", "valorBase", "termos"], dados: ["pin"] } },
+        rodape: { rotulo: "Enviar cadastro", acao: { tipo: "complete", campos: ["nome", "email", "areas", "especialidades", "regioes", "dias", "periodos", "valorBase", "termos"], dados: ["pin"] } },
       },
       TERMOS,
     ],
@@ -249,7 +261,7 @@
         componentes: [
           { tipo: "TextBody", fonte: "ganhos.linhas", vazio: "Nenhum serviço concluído neste mês." },
           { tipo: "TextBody", texto: "{{ganhos.total}}" },
-          { tipo: "TextCaption", texto: "Valores simulados. Comissão calculada sobre o valor final informado." },
+          { tipo: "TextCaption", texto: "Comissão calculada sobre o valor final informado." },
         ],
         rodape: voltar,
       },
@@ -258,7 +270,7 @@
         componentes: [
           { tipo: "TextBody", texto: "{{perfil.verificadoTexto}}" },
           { tipo: "CheckboxGroup", nome: "regioes", rotulo: "Regiões", obrigatorio: true, opcoes: regioes, inicial: "perfil.regioes", visivelSe: "perfil.editavel" },
-          { tipo: "TextInput", entrada: "number", nome: "valorBase", rotulo: "Valor base (R$)", obrigatorio: true, minimo: 80, maximo: 400, ajuda: "Estimativa de mão de obra mostrada aos clientes", inicial: "perfil.valorBase", visivelSe: "perfil.editavel" },
+          { tipo: "TextInput", entrada: "number", nome: "valorBase", rotulo: "Valor base (R$)", obrigatorio: true, minimo: 80, maximo: 400, ajuda: "Mão de obra, de 80 a 400. Aparece aos clientes como estimativa", inicial: "perfil.valorBase", visivelSe: "perfil.editavel" },
           { tipo: "TextBody", texto: "Nesta demonstração, o perfil dos profissionais de exemplo é fixo.", ocultoSe: "perfil.editavel" },
         ],
         rodape: { rotulo: "Salvar", acao: { tipo: "complete", resposta: { acao: "perfil" }, campos: ["regioes", "valorBase"] }, desabilitadoSe: "perfil.naoEditavel" },

@@ -1,9 +1,14 @@
 "use strict";
 
 /*
- * Perfis de demonstração (seção 6.4). Cada perfil representa um número de
- * WhatsApp fictício com um nome de perfil fictício; o identificador da conta
- * vem desse número, o que impede contas duplicadas para o mesmo perfil.
+ * Perfis de demonstração (seções 5.2 e 6.4 da v4). Cada perfil representa um
+ * número de WhatsApp fictício com um nome de perfil fictício; o identificador
+ * da conta vem desse número, o que impede contas duplicadas para o mesmo perfil.
+ *
+ * Clientes: Bruno (novo, sem conta) e Mariana (com conta e histórico).
+ * Profissionais: Carlos (novo, sem cadastro) e todos os profissionais do
+ * catálogo, cada um com uma conta de demonstração aprovada (N3), criada com
+ * sessão ativa na primeira vez em que o perfil é aberto.
  *
  * Tudo aqui é inventado: nomes, números, PINs e históricos. Os PINs são
  * públicos de propósito (aparecem no painel Demo); no produto, cada pessoa
@@ -11,14 +16,37 @@
  */
 (function (root) {
   const SeuZe = root.SeuZe || (root.SeuZe = {});
+  function dep(nome, caminho) {
+    return SeuZe[nome] || (typeof require === "function" ? require(caminho) : undefined);
+  }
+  const catalogo = dep("catalogo", "./catalogo.js");
+  const profissionais = dep("profissionais", "./profissionais.js");
 
-  const perfis = Object.freeze({
-    ana: Object.freeze({
-      id: "ana", tipo: "cliente", nomePerfil: "Ana Souza", numero: "0001", descricao: "Cliente novo, sem conta",
+  // PIN público de cada profissional do catálogo (nenhum trivial, nenhum repetido).
+  const PINS = Object.freeze({
+    h1: "3816", h2: "4927", h3: "5183", h4: "1357", h5: "7305", h6: "8416", h0: "6294",
+    e1: "9527", e2: "2638", e3: "3749", e4: "4851", e5: "5962", e6: "6073",
+    r1: "7184", r2: "8295", r3: "9306", r4: "1428", r5: "2539", r6: "3640",
+  });
+
+  // Serviços concluídos da Lia neste mês, com clientes fictícios (para "quanto ganhei").
+  const HISTORICO_LIA = Object.freeze([
+    Object.freeze({ problemaId: "torneira", detalhes: ["lugar:cozinha"], valorFinal: 190, fracaoMes: 0.2, regiao: "centro" }),
+    Object.freeze({ problemaId: "descarga", detalhes: ["lugar:banheiro"], valorFinal: 220, fracaoMes: 0.5, regiao: "norte" }),
+    Object.freeze({ problemaId: "registro", detalhes: [], valorFinal: 175, fracaoMes: 0.8, regiao: "centro" }),
+  ]);
+
+  function slug(nome) {
+    return nome.split(" ")[0].normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+  }
+
+  const base = {
+    bruno: Object.freeze({
+      id: "bruno", tipo: "cliente", nomePerfil: "Bruno Lima", numero: "0001", genero: "m", descricao: "Cliente novo, sem conta",
       conta: null,
     }),
     mariana: Object.freeze({
-      id: "mariana", tipo: "cliente", nomePerfil: "Mariana Alves", numero: "0002", descricao: "Cliente com conta e histórico",
+      id: "mariana", tipo: "cliente", nomePerfil: "Mariana Alves", numero: "0002", genero: "f", descricao: "Cliente com conta e histórico",
       conta: Object.freeze({
         nome: "Mariana Alves", regiao: "centro", preferencias: Object.freeze({ periodo: "tarde" }), lembrarPreferencias: true, pin: "2580",
         historico: Object.freeze([
@@ -28,26 +56,34 @@
       }),
     }),
     carlos: Object.freeze({
-      id: "carlos", tipo: "profissional", nomePerfil: "Carlos Mendes", numero: "0003", descricao: "Profissional sem cadastro",
+      id: "carlos", tipo: "profissional", nomePerfil: "Carlos Mendes", numero: "0003", genero: "m", descricao: "Profissional novo, sem cadastro",
       conta: null,
     }),
-    lia: Object.freeze({
-      id: "lia", tipo: "profissional", nomePerfil: "Lia Nunes", numero: "0004", descricao: "Profissional aprovada",
-      conta: Object.freeze({
-        nome: "Lia Nunes", regiao: "centro", pin: "1357", profissionalId: "h4",
-        // Serviços concluídos neste mês, com clientes fictícios de demonstração (valores simulados).
-        historico: Object.freeze([
-          Object.freeze({ problemaId: "torneira", detalhes: ["lugar:cozinha"], valorFinal: 190, fracaoMes: 0.2, regiao: "centro" }),
-          Object.freeze({ problemaId: "descarga", detalhes: ["lugar:banheiro"], valorFinal: 220, fracaoMes: 0.5, regiao: "norte" }),
-          Object.freeze({ problemaId: "registro", detalhes: [], valorFinal: 175, fracaoMes: 0.8, regiao: "centro" }),
-        ]),
-      }),
-    }),
-  });
+  };
 
-  const ordem = Object.freeze(["ana", "mariana", "carlos", "lia"]);
-  const nomesClientes = Object.freeze(["Ana Souza", "Bruno Lima", "Clara Ribeiro", "Diego Martins", "Elisa Rocha", "Fábio Teixeira"]);
-  const nomesProfissionais = Object.freeze(["Carlos Mendes", "Paula Freitas", "Renato Dias", "Sílvia Moura"]);
+  // Um perfil por profissional do catálogo; a Lia mantém o número 0004 da v3.
+  let numero = 10;
+  const doCatalogo = [];
+  for (const item of profissionais.lista) {
+    const id = slug(item.nome);
+    const area = catalogo.categorias[item.categoria];
+    const perfil = Object.freeze({
+      id, tipo: "profissional", nomePerfil: item.nome, numero: item.id === "h4" ? "0004" : String(numero).padStart(4, "0"), genero: item.genero,
+      descricao: `${area.nome} · conta aprovada`, categoria: item.categoria, catalogo: true,
+      conta: Object.freeze({
+        nome: item.nome, regiao: item.regioes[0] || null, pin: PINS[item.id], profissionalId: item.id, categoria: item.categoria,
+        historico: item.id === "h4" ? HISTORICO_LIA : Object.freeze([]),
+      }),
+    });
+    if (item.id !== "h4") numero += 1;
+    base[id] = perfil;
+    doCatalogo.push(id);
+  }
+
+  const perfis = Object.freeze(base);
+  const ordem = Object.freeze(["bruno", "mariana", "carlos", ...doCatalogo]);
+  const clientes = Object.freeze(ordem.filter((id) => perfis[id].tipo === "cliente"));
+  const profissionaisDemo = Object.freeze(ordem.filter((id) => perfis[id].tipo === "profissional"));
 
   function contaIdDe(perfilId) {
     const perfil = perfis[perfilId];
@@ -58,10 +94,10 @@
     return ordem.find((id) => contaIdDe(id) === contaId) || null;
   }
 
-  // "(11) 9 0000-0001 (fictício)"
+  // "(11) 9 0000-0001": número fictício, mostrado só para leitura.
   function whatsappFicticio(perfilId) {
     const perfil = perfis[perfilId];
-    return perfil ? `(11) 9 0000-${perfil.numero} (fictício)` : "";
+    return perfil ? `(11) 9 0000-${perfil.numero}` : "";
   }
 
   // Identificador do profissional de um perfil (o do catálogo, ou um novo para quem se cadastra).
@@ -71,8 +107,13 @@
     return perfil.conta && perfil.conta.profissionalId ? perfil.conta.profissionalId : `p${perfil.numero}`;
   }
 
+  // Perfil de demonstração de um profissional (do catálogo ou cadastrado pelo Carlos).
+  function perfilDoProfissional(profissionalId) {
+    return profissionaisDemo.find((id) => profissionalIdDe(id) === profissionalId) || null;
+  }
+
   const contasDemo = Object.freeze({
-    perfis, ordem, nomesClientes, nomesProfissionais, contaIdDe, perfilDaConta, whatsappFicticio, profissionalIdDe,
+    perfis, ordem, clientes, profissionais: profissionaisDemo, PINS, contaIdDe, perfilDaConta, whatsappFicticio, profissionalIdDe, perfilDoProfissional,
   });
   SeuZe.contasDemo = contasDemo;
   if (typeof module === "object" && module.exports) module.exports = contasDemo;

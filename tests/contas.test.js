@@ -12,20 +12,24 @@ const contasDemo = require("../public/js/data/contas-demo.js");
 
 const agora = clock.interpretarRelogio("2026-12-02T10:00");
 const HORA = 3600 * 1000;
-const ANA = contasDemo.contaIdDe("ana");
+// v4: o cliente novo passou a ser o Bruno; o nome digitado não entra na conta (N1 com o ajuste do responsável).
+const ANA = contasDemo.contaIdDe("bruno");
 const LIA = contasDemo.contaIdDe("lia");
 
 function cliente(criadaEm = agora) {
-  return contas.cadastrarCliente({}, "ana", { nome: "Ana Souza", regiao: "centro", lembrar: false }, criadaEm, "4721");
+  return contas.cadastrarCliente({}, "bruno", { regiao: "centro", lembrar: false, digitou: true }, criadaEm, "4721");
 }
 
-test("cadastro cria conta e sessão; repetido atualiza a mesma conta, sem duplicar", () => {
+test("cadastro cria conta e sessão; repetido atualiza a mesma conta, sem duplicar; o nome guardado é o do perfil", () => {
   const um = cliente();
   assert.deepEqual(Object.keys(um), [ANA]);
   assert.equal(contas.estadoSessao(um[ANA], agora, config), "ativa");
-  const dois = contas.cadastrarCliente(um, "ana", { nome: "Bruno Lima", regiao: "sul" }, agora + HORA, "9999");
+  assert.equal(um[ANA].nome, "Bruno Lima");
+  assert.equal(um[ANA].dadosDigitados, true);
+  const dois = contas.cadastrarCliente(um, "bruno", { nome: "Nome Digitado", regiao: "sul" }, agora + HORA, "9999");
   assert.deepEqual(Object.keys(dois), [ANA]);
-  assert.equal(dois[ANA].nome, "Bruno Lima");
+  assert.equal(dois[ANA].nome, "Bruno Lima", "o nome digitado nunca vai para a conta");
+  assert.equal(dois[ANA].regiao, "sul");
   assert.equal(dois[ANA].pinDemonstracao, "4721", "PIN atribuído no primeiro cadastro continua");
 });
 
@@ -88,7 +92,7 @@ test("profissional cadastrado fica em análise; só a aprovação marca identida
 
 // Matriz operação x estado (13.1).
 function estados(tipo) {
-  const perfil = tipo === "cliente" ? "ana" : "lia";
+  const perfil = tipo === "cliente" ? "bruno" : "lia";
   const id = contasDemo.contaIdDe(perfil);
   const ativa = tipo === "cliente" ? cliente() : { [id]: contas.contaDeFabrica("lia", agora) };
   return {
