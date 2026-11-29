@@ -28,17 +28,23 @@ test("um Flow inválido de teste falha no validador", () => {
     }],
   };
   const erros = flows.errosDaDefinicao(invalido).join("\n");
-  for (const trecho of ["TextInput text", "TextArea", "rótulo de TextInput", "OptIn com mais de 120", "marcado por padrão", "EmbeddedLink com mais de 25", "tela inexistente", "Footer com mais de 35", "mais de 10 opções"]) {
+  // v4: TextInput de texto é permitido, mas só com formato de validação (nome, e-mail ou texto curto).
+  for (const trecho of ["TextInput de texto sem formato", "TextArea", "rótulo de TextInput", "OptIn com mais de 120", "marcado por padrão", "EmbeddedLink com mais de 25", "tela inexistente", "Footer com mais de 35", "mais de 10 opções"]) {
     assert.match(erros, new RegExp(trecho), trecho);
   }
 });
 
-test("nenhum Flow aceita texto livre e todo OptIn começa desmarcado", () => {
+// v4 (seção 9): nome, e-mail e ponto de referência são digitáveis; todo campo de texto tem formato e limite.
+test("campos de texto só com formato de validação; nenhum TextArea; todo OptIn começa desmarcado", () => {
+  const digitaveis = new Set();
   for (const definicao of definicoes.lista) {
     for (const tela of definicao.telas) {
       for (const componente of tela.componentes) {
         assert.notEqual(componente.tipo, "TextArea");
-        if (componente.tipo === "TextInput") assert.ok(["number", "passcode"].includes(componente.entrada), `${definicao.id}: ${componente.nome}`);
+        if (componente.tipo === "TextInput" && ["text", "email"].includes(componente.entrada)) {
+          assert.ok(["nome", "email", "livre"].includes(componente.formato), `${definicao.id}: ${componente.nome}`);
+          digitaveis.add(componente.nome);
+        }
         if (componente.tipo === "OptIn") {
           assert.ok(!componente.inicial && !componente.marcado, `${definicao.id}: ${componente.nome}`);
           assert.equal(flows.valorInicial(componente, {}), false);
@@ -46,15 +52,33 @@ test("nenhum Flow aceita texto livre e todo OptIn começa desmarcado", () => {
       }
     }
   }
+  assert.deepEqual([...digitaveis].sort(), ["email", "nome", "referencia"]);
+});
+
+test("validação dos campos digitáveis: nome, e-mail e ponto de referência", () => {
+  const nome = { entrada: "text", formato: "nome", obrigatorio: true };
+  assert.equal(flows.erroDoCampo(nome, ""), "Digite seu nome");
+  assert.equal(flows.erroDoCampo(nome, "B"), "Digite seu nome");
+  assert.equal(flows.erroDoCampo(nome, "Bruno 2"), "Digite seu nome");
+  assert.equal(flows.erroDoCampo(nome, "x".repeat(61)), "Digite seu nome");
+  assert.equal(flows.erroDoCampo(nome, "Ana-Lúcia D'Ávila"), "");
+  const email = { entrada: "email", formato: "email" };
+  assert.equal(flows.erroDoCampo(email, ""), "", "e-mail é opcional");
+  assert.equal(flows.erroDoCampo(email, "bruno@"), "E-mail inválido");
+  assert.equal(flows.erroDoCampo(email, "bruno lima@exemplo.com"), "E-mail inválido");
+  assert.equal(flows.erroDoCampo(email, "bruno.ficticio@exemplo.com"), "");
+  const referencia = { entrada: "text", formato: "livre", maximo: 60 };
+  assert.equal(flows.erroDoCampo(referencia, "portão verde"), "");
+  assert.equal(flows.erroDoCampo(referencia, "x".repeat(61)), "Até 60 caracteres");
 });
 
 test("pré-preenchimento: nome do perfil, região do pedido e PIN atribuído", () => {
   const definicao = definicoes.porId("cadastro_cliente");
-  const dados = flows.dadosCompletos({ nome: "Ana Souza", regiao: "centro", pin: "4721", whatsapp: "(11) 9 0000-0001 (fictício)" });
+  const dados = flows.dadosCompletos({ nome: "Bruno Lima", regiao: "centro", pin: "4721", whatsapp: "(11) 9 0000-0001" });
   const tela = definicao.telas[0];
   const nome = tela.componentes.find((item) => item.nome === "nome");
   const regiao = tela.componentes.find((item) => item.nome === "regiao");
-  assert.equal(flows.valorInicial(nome, dados), "Ana Souza");
+  assert.equal(flows.valorInicial(nome, dados), "Bruno Lima");
   assert.equal(flows.valorInicial(regiao, dados), "centro");
   const pin = tela.componentes.find((item) => /PIN/.test(item.texto || ""));
   assert.match(flows.preencher(pin.texto, dados), /4 7 2 1/);
@@ -80,7 +104,8 @@ test("navegação: as telas do cadastro do profissional seguem na ordem e termin
     const acao = tela.rodape.acao;
     tela = acao.tipo === "navigate" ? flows.telaPorId(definicao, acao.tela) : null;
   }
-  assert.deepEqual(ordem, ["servicos", "regioes", "horarios", "valor"]);
+  // v4 (9.3): Seus dados, O que você faz, Onde e quando, Valor e termos.
+  assert.deepEqual(ordem, ["dados", "servicos", "onde", "valor"]);
   assert.equal(definicao.telas.find((item) => item.id === "valor").rodape.acao.tipo, "complete");
 });
 
@@ -92,10 +117,14 @@ test("especialidades dependem das áreas marcadas", () => {
   assert.ok(!eletrica.includes("torneiras"));
 });
 
-test("revalidação da resposta recusa nome fora da lista e região inventada", () => {
+// v4: o nome é digitado; a revalidação confere o formato em vez de uma lista fixa.
+test("revalidação da resposta recusa nome inválido, e-mail inválido e região inventada", () => {
   const definicao = definicoes.porId("cadastro_cliente");
-  assert.equal(flows.validarResposta(definicao, { nome: "Ana Souza", regiao: "centro", termos: true }).ok, true);
-  assert.equal(flows.validarResposta(definicao, { nome: "Fulano Real", regiao: "centro", termos: true }).ok, false);
-  assert.equal(flows.validarResposta(definicao, { nome: "Ana Souza", regiao: "zona oeste", termos: true }).ok, false);
-  assert.equal(flows.validarResposta(definicao, { nome: "Ana Souza", regiao: "centro", termos: false }).ok, false);
+  assert.equal(flows.validarResposta(definicao, { nome: "Bruno Lima", regiao: "centro", termos: true }).ok, true);
+  assert.equal(flows.validarResposta(definicao, { nome: "Bruno Lima", email: "bruno.ficticio@exemplo.com", referencia: "casa 2", regiao: "centro", termos: true }).ok, true);
+  assert.equal(flows.validarResposta(definicao, { nome: "B", regiao: "centro", termos: true }).campo, "nome");
+  assert.equal(flows.validarResposta(definicao, { nome: "Bruno Lima", email: "bruno@", regiao: "centro", termos: true }).campo, "email");
+  assert.equal(flows.validarResposta(definicao, { nome: "Bruno Lima", referencia: "x".repeat(70), regiao: "centro", termos: true }).campo, "referencia");
+  assert.equal(flows.validarResposta(definicao, { nome: "Bruno Lima", regiao: "zona oeste", termos: true }).ok, false);
+  assert.equal(flows.validarResposta(definicao, { nome: "Bruno Lima", regiao: "centro", termos: false }).ok, false);
 });

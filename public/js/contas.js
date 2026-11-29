@@ -110,20 +110,24 @@
   }
 
   function pinsEmUso(contas) {
-    return Object.values(contas).map((conta) => conta.pinDemonstracao).concat(["2580", "1357"]);
+    return Object.values(contas).map((conta) => conta.pinDemonstracao).concat(["2580", ...Object.values(contasDemo.PINS)]);
   }
 
   function novaSessao(agora) {
     return { criadaEm: agora, encerrada: false };
   }
 
-  // Cadastro do cliente: cria a conta ou atualiza a do mesmo perfil, sem duplicar.
+  /*
+   * Cadastro do cliente: cria a conta ou atualiza a do mesmo perfil, sem duplicar.
+   * O nome guardado é sempre o do perfil de demonstração; o nome digitado fica
+   * só na memória da aba (N1). dadosDigitados marca que houve dados digitados.
+   */
   function cadastrarCliente(contas, perfilId, dados, agora, pin) {
     const id = contasDemo.contaIdDe(perfilId);
     const existente = contas[id];
     const conta = {
       id, tipo: "cliente", perfilDemo: perfilId,
-      nome: dados.nome, regiao: dados.regiao || null,
+      nome: contasDemo.perfis[perfilId].nomePerfil, regiao: dados.regiao || null, dadosDigitados: Boolean(dados.digitou),
       preferencias: existente ? existente.preferencias : { periodo: null },
       lembrarPreferencias: Boolean(dados.lembrar),
       pinDemonstracao: existente ? existente.pinDemonstracao : pin,
@@ -138,7 +142,8 @@
     const existente = contas[id];
     const conta = {
       id, tipo: "profissional", perfilDemo: perfilId,
-      nome: dados.nome, regiao: (dados.regioes || [])[0] || null, preferencias: { periodo: null }, lembrarPreferencias: false,
+      nome: contasDemo.perfis[perfilId].nomePerfil, regiao: (dados.regioes || [])[0] || null, dadosDigitados: Boolean(dados.digitou),
+      preferencias: { periodo: null }, lembrarPreferencias: false,
       pinDemonstracao: existente ? existente.pinDemonstracao : pin,
       sessao: novaSessao(agora), tentativasPin: 0, bloqueadaAte: null,
       profissional: {
@@ -224,7 +229,7 @@
     if (perfil.tipo === "profissional") {
       base.profissional = {
         id: perfil.conta.profissionalId, situacao: "aprovado", identidadeVerificada: true, catalogo: true,
-        areas: ["hidraulica"], especialidades: [], regioes: [], dias: [], periodos: [], valorBase: null,
+        areas: [perfil.conta.categoria || "hidraulica"], especialidades: [], regioes: [], dias: [], periodos: [], valorBase: null,
       };
     }
     return base;

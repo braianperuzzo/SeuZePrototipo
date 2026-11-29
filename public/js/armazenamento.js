@@ -5,9 +5,14 @@
  * usa localStorage. Guarda só dados estruturados e fictícios: contas, pedidos,
  * ajustes de agenda, o estado do aparelho e avisos.
  *
- * Nunca guarda: coordenadas, imagens ou endereços blob, texto digitado,
- * mensagens da conversa ou dados reais. Na leitura, tudo passa por uma lista
- * de campos permitidos; o que não estiver nela é descartado.
+ * Nunca guarda: coordenadas, imagens ou endereços blob, texto digitado
+ * (mensagens, nome, e-mail e ponto de referência dos Flows), mensagens da
+ * conversa ou dados reais. Na leitura e na gravação, tudo passa por uma lista
+ * de campos permitidos; o que não estiver nela é descartado. O nome de uma
+ * conta só pode ser o nome do perfil de demonstração.
+ *
+ * A preferência de tema (claro, escuro ou automático) fica no mesmo objeto,
+ * em aparelho.tema (seção 8.1).
  *
  * Sem localStorage (modo privado, file:// restrito, cota), o protótipo
  * funciona só em memória.
@@ -20,8 +25,11 @@
   const catalogo = dep("catalogo", "./data/catalogo.js");
   const contasDemo = dep("contasDemo", "./data/contas-demo.js");
 
-  const CHAVE = "seuze.v3";
+  const CHAVE = "seuze.v4";
+  // Chave da v3: apagada na primeira carga da v4 (os perfis mudaram de nome).
+  const CHAVES_ANTIGAS = Object.freeze(["seuze.v3"]);
   const VERSAO = 1;
+  const TEMAS = Object.freeze(["claro", "escuro", "auto"]);
   const CHAVES_RAIZ = Object.freeze(["versao", "revisao", "aparelho", "contas", "pedidos", "agenda", "avisos"]);
   const ESTADOS = Object.freeze(["draft", "selected", "pending", "countered", "accepted", "declined", "reserved", "completed", "cancelled"]);
   const MOTIVOS = Object.freeze(["Sem agenda", "Fora da minha região", "Não faço esse serviço", "Outro"]);
@@ -33,8 +41,7 @@
   const ehNumero = (valor) => typeof valor === "number" && Number.isFinite(valor);
   const ehCodigo = (valor) => typeof valor === "string" && CODIGO.test(valor);
   const ouNulo = (valor, teste) => (valor === null || valor === undefined ? null : teste(valor) ? valor : undefined);
-  const nomesPermitidos = () => new Set([...contasDemo.nomesClientes, ...contasDemo.nomesProfissionais,
-    ...Object.values(contasDemo.perfis).map((perfil) => perfil.nomePerfil)]);
+  const nomesPermitidos = () => new Set(Object.values(contasDemo.perfis).map((perfil) => perfil.nomePerfil));
 
   function codigos(lista, teste = ehCodigo, limite = 20) {
     return Array.isArray(lista) ? lista.filter(teste).slice(0, limite) : [];
@@ -59,7 +66,7 @@
     if (typeof codigo !== "string") return false;
     if (codigo.startsWith("lugar:")) return Boolean(catalogo.lugares[codigo.slice(6)]);
     if (codigo.startsWith("mais:")) return Boolean(catalogo.problema(codigo.slice(5)));
-    return ["sem_parar", "pingando", "casa_toda", "um_ponto", "recorrente", "material_comprado"].includes(codigo);
+    return ["sem_parar", "pingando", "casa_toda", "um_ponto", "recorrente", "material_comprado", "umidade", "aquecendo", "mancha_molhada", "mancha_seca"].includes(codigo);
   }
 
   function limparPedido(pedido) {
@@ -107,10 +114,10 @@
   function limparConta(conta) {
     if (!conta || typeof conta !== "object" || !ehCodigo(conta.id) || !["cliente", "profissional"].includes(conta.tipo)) return null;
     if (!contasDemo.perfis[conta.perfilDemo] || contasDemo.contaIdDe(conta.perfilDemo) !== conta.id) return null;
-    if (!nomesPermitidos().has(conta.nome)) return null;
+    if (!nomesPermitidos().has(conta.nome) || conta.nome !== contasDemo.perfis[conta.perfilDemo].nomePerfil) return null;
     if (!/^\d{4}$/.test(conta.pinDemonstracao || "")) return null;
     const resultado = {
-      id: conta.id, tipo: conta.tipo, perfilDemo: conta.perfilDemo, nome: conta.nome,
+      id: conta.id, tipo: conta.tipo, perfilDemo: conta.perfilDemo, nome: conta.nome, dadosDigitados: conta.dadosDigitados === true,
       regiao: conta.regiao && catalogo.regioes[conta.regiao] ? conta.regiao : null,
       preferencias: { periodo: ["manha", "tarde"].includes(conta.preferencias && conta.preferencias.periodo) ? conta.preferencias.periodo : null },
       lembrarPreferencias: conta.lembrarPreferencias === true,
@@ -169,7 +176,8 @@
 
   function limparAparelho(aparelho) {
     const resultado = {
-      perfilCliente: "ana", perfilProfissional: "lia", perspectiva: "cliente", relogio: null, pendentes: {}, materializados: [], seq: { pedido: 0 },
+      perfilCliente: "bruno", perfilProfissional: "lia", perspectiva: "cliente", relogio: null, pendentes: {}, materializados: [], seq: { pedido: 0 },
+      tema: "auto", atendimentoId: null,
     };
     if (!aparelho || typeof aparelho !== "object") return resultado;
     if (contasDemo.perfis[aparelho.perfilCliente] && contasDemo.perfis[aparelho.perfilCliente].tipo === "cliente") resultado.perfilCliente = aparelho.perfilCliente;
@@ -185,7 +193,9 @@
         if (limpo) resultado.pendentes[contaId] = limpo;
       }
     }
-    resultado.materializados = codigos(aparelho.materializados, (valor) => Boolean(contasDemo.perfis[valor]));
+    resultado.materializados = codigos(aparelho.materializados, (valor) => Boolean(contasDemo.perfis[valor]), contasDemo.ordem.length);
+    if (TEMAS.includes(aparelho.tema)) resultado.tema = aparelho.tema;
+    if (ehCodigo(aparelho.atendimentoId)) resultado.atendimentoId = aparelho.atendimentoId;
     if (aparelho.seq && Number.isInteger(aparelho.seq.pedido) && aparelho.seq.pedido >= 0) resultado.seq.pedido = aparelho.seq.pedido;
     return resultado;
   }
@@ -255,6 +265,15 @@
       }
     } catch {
       armazem = null;
+    }
+    if (armazem) {
+      for (const antiga of CHAVES_ANTIGAS) {
+        try {
+          armazem.removeItem(antiga);
+        } catch {
+          // Sem permissão para apagar: a chave antiga é só ignorada.
+        }
+      }
     }
     let revisao = 0;
     let bloqueado = false;
@@ -332,7 +351,7 @@
     };
   }
 
-  const armazenamento = { CHAVE, VERSAO, CHAVES_RAIZ, limpar, limparPedido, limparConta, criarArmazenamento };
+  const armazenamento = { CHAVE, CHAVES_ANTIGAS, VERSAO, CHAVES_RAIZ, TEMAS, limpar, limparPedido, limparConta, criarArmazenamento };
   SeuZe.armazenamento = armazenamento;
   if (typeof module === "object" && module.exports) module.exports = armazenamento;
 })(globalThis);

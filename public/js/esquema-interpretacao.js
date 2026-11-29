@@ -17,12 +17,14 @@
     "pedido", "saudacao", "agradecimento", "despedida", "como_funciona", "pergunta_valor", "pergunta_servico", "comissao",
     "plano_pro", "nao_atendido", "cancelar", "trocar_profissional", "alterar", "status", "reordenar", "novo_pedido", "humano",
     "seguro", "sim", "nao", "nao_sei", "pular_foto", "escolha", "detalhes", "historico", "minha_conta", "avaliar",
-    "precisa_acesso", "ganhos", "agenda", "cadastro_profissional", "valor", "desconhecido",
+    "precisa_acesso", "ganhos", "agenda", "cadastro_profissional", "valor", "pergunta", "desconhecido",
   ]);
   const CAMPOS_CORRECAO = Object.freeze(["regiao", "dia", "periodo", "horario", "depoisDe", "antesDe", "categoria", "problemaId", "urgencia"]);
   const CAMPOS_AMBIGUIDADE = Object.freeze(["problema", "profissional", "dia"]);
   const FALTANDO = Object.freeze(["problema", "regiao", "quando"]);
   const PERIODOS = Object.freeze(["manha", "tarde", "noite"]);
+  const ASSUNTOS = Object.freeze(["confianca", "tempo", "pagamento", "cobertura", "recomendacao"]);
+  const FORA_DA_AREA = Object.freeze(["cidade", "regiao"]);
   const DIA = /^\d{4}-\d{2}-\d{2}$/;
   const HORA = /^([01]\d|2[0-3]):[0-5]\d$/;
   const ID = /^[a-z0-9_]{1,40}$/i;
@@ -42,6 +44,8 @@
       valor: null,
       nota: null,
       servicoNaoAtendido: null,
+      assunto: null,
+      foraDaArea: null,
       sinal: false,
       pergunta: false,
       normalizado: typeof normalizado === "string" ? normalizado.slice(0, 1000) : "",
@@ -55,7 +59,7 @@
     if (typeof codigo !== "string") return true;
     if (codigo.startsWith("lugar:")) return !catalogo.lugares[codigo.slice(6)];
     if (codigo.startsWith("mais:")) return !catalogo.problema(codigo.slice(5));
-    return !["sem_parar", "pingando", "casa_toda", "um_ponto", "recorrente", "material_comprado"].includes(codigo);
+    return !["sem_parar", "pingando", "casa_toda", "um_ponto", "recorrente", "material_comprado", "umidade", "aquecendo", "mancha_molhada", "mancha_seca"].includes(codigo);
   }
 
   function errosPedido(pedido, indice) {
@@ -75,6 +79,12 @@
       if (!nuloOu(quando.dia, (valor) => DIA.test(valor))) em("quando.dia inválido");
       if (!nuloOu(quando.periodo, (valor) => PERIODOS.includes(valor))) em("quando.periodo inválido");
       for (const campo of ["depoisDe", "antesDe", "horario"]) if (!nuloOu(quando[campo], (valor) => HORA.test(valor))) em(`quando.${campo} inválido`);
+      if (quando.alternativas !== undefined) {
+        const lista = quando.alternativas;
+        if (!Array.isArray(lista) || lista.length < 2 || lista.length > 3 || lista.some((item) => !item || typeof item !== "object"
+          || !nuloOu(item.dia, (valor) => DIA.test(valor)) || !nuloOu(item.periodo, (valor) => PERIODOS.includes(valor))
+          || ["depoisDe", "antesDe", "horario"].some((campo) => !nuloOu(item[campo], (valor) => HORA.test(valor))))) em("quando.alternativas inválidas");
+      }
     }
     return erros;
   }
@@ -104,6 +114,9 @@
     if (!nuloOu(saida.nota, (valor) => Number.isInteger(valor) && valor >= 1 && valor <= 5)) lista.push("nota inválida");
     if (!nuloOu(saida.escolha, (valor) => typeof valor === "object")) lista.push("escolha inválida");
     if (typeof saida.normalizado !== "string" || saida.normalizado.length > 2000) lista.push("normalizado inválido");
+    if (!nuloOu(saida.assunto, (valor) => ASSUNTOS.includes(valor))) lista.push("assunto inválido");
+    if (!nuloOu(saida.foraDaArea, (valor) => typeof valor === "object" && FORA_DA_AREA.includes(valor.tipo)
+      && nuloOu(valor.nome, (nome) => typeof nome === "string" && nome.length <= 40))) lista.push("foraDaArea inválido");
     return lista;
   }
 

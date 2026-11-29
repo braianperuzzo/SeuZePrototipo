@@ -21,12 +21,12 @@ const REFERENCIA = cenarios.REFERENCIA;
 const HORA = 3600 * 1000;
 
 class Conversa {
-  constructor(inicio = QUARTA, perfil = "ana") {
+  constructor(inicio = QUARTA, perfil = "bruno") {
     this.agora = clock.interpretarRelogio(inicio);
     this.sessao = dialog.criarSessao();
     this.todas = [];
     this.executar({ tipo: "sistema", acao: "iniciar" });
-    if (perfil !== "ana") this.perfil(perfil);
+    if (perfil !== "bruno") this.perfil(perfil);
   }
 
   executar(entrada) {
@@ -111,21 +111,34 @@ test("cliente novo: mensagem de referência até a confirmação em 6 ações e 
   c.texto(REFERENCIA);
   assert.equal(c.textos()[0], "Oi! Eu sou o Seu Zé 👋");
   const opcoes = c.ultimas.find((item) => item.opcoes);
-  assert.match(opcoes.texto, /^Achei 3 encanadores para a torneira, no Centro, amanhã à tarde\. Todos com identidade verificada \(simulado\):/);
+  // v4 (7.2 e 10.6): sem "(simulado)" no texto; o rodapé cobre; mensagem mais curta, no formato da especificação.
+  assert.equal(opcoes.texto, [
+    "Achei 3 encanadores para a torneira, no Centro, amanhã à tarde. Todos com identidade verificada:",
+    "",
+    "*Joana Prado* ⭐ 4,7 (64) · 11 anos",
+    "14:00 · R$ 175",
+    "",
+    "*Rui Avelar* ⭐ 4,6 (38) · 7 anos",
+    "14:30 · R$ 205",
+    "",
+    "*Lia Nunes* ⭐ 4,9 (87) · 13 anos",
+    "15:00 · R$ 190",
+    "",
+    "Valores: estimativa de mão de obra, sem materiais. Tocar no nome envia o pedido; nada fica reservado até a pessoa aceitar e você confirmar.",
+  ].join("\n"));
   assert.deepEqual(opcoes.acoes.map((item) => item.titulo), ["Pedir à Joana", "Pedir ao Rui", "Pedir à Lia"]);
-  assert.equal(opcoes.rodape, "Avaliações e valores simulados");
-  assert.match(opcoes.texto, /Tocar em um nome envia o pedido; nada fica reservado até a pessoa aceitar e você confirmar\./);
+  assert.equal(opcoes.rodape, "Valores e avaliações simulados");
   assert.doesNotMatch(opcoes.texto, /a partir de/i);
   c.tocar("Pedir à Lia");
   const flow = c.ultimoFlow();
   assert.equal(flow.texto, "Para pedir para a Lia, preciso criar sua conta. É uma tela só e já vem preenchida.");
   assert.equal(flow.acoes[0].titulo, "Fazer cadastro");
   c.cadastrar();
-  assert.match(c.textos()[0], /^Pronto, Ana\. Pedi para a Lia: amanhã às 15:00\. Nada fica reservado até ela aceitar e você confirmar\./);
+  assert.match(c.textos()[0], /^Pronto, Bruno\. Pedi para a Lia: amanhã às 15:00\. Nada fica reservado até ela aceitar e você confirmar\./);
   assert.equal(c.pedido().estado, "pending");
   c.demo("simular_resposta");
   assert.match(c.textos()[0], /aceitou|pode ir/);
-  assert.match(c.textos()[0], /Estimativa de mão de obra: R\$ 190 \(ilustrativa\); o valor final você combina com ela, e materiais ficam à parte\. Posso confirmar\?$/);
+  assert.match(c.textos()[0], /Estimativa de mão de obra: R\$ 190; o valor final você combina com ela, e materiais ficam à parte\. Posso confirmar\?$/);
   c.tocar("Confirmar");
   assert.match(c.textos()[0], /✅ Lia Nunes, amanhã às 15:00/);
   assert.equal(c.pedido().estado, "reserved");
@@ -224,7 +237,7 @@ test("revalidação: horário ocupado durante o Flow oferece o próximo horário
   const antigo = c.ultimoFlow();
   c.demo("ocupar_horario");
   c.cadastrar();
-  assert.ok(c.sessao.contas[contasDemo.contaIdDe("ana")], "cadastro válido continua criado");
+  assert.ok(c.sessao.contas[contasDemo.contaIdDe("bruno")], "cadastro válido continua criado");
   assert.match(c.textos()[0], /Enquanto você entrava, o horário das 15:00 da Lia foi ocupado\. Ela tem \d{2}:\d{2}/);
   assert.equal(c.ultimas.find((item) => item.tipo === "botoes").acoes[1].titulo, "Ver outras opções");
   assert.notEqual(c.pedido().estado, "pending");
@@ -345,13 +358,13 @@ test("isolamento entre dois clientes e dois profissionais; mesmo registro nas du
   const c = new Conversa(QUARTA, "mariana");
   aoAceite(c, "Lia");
   const deMariana = c.pedido();
-  c.perfil("ana");
+  c.perfil("bruno");
   c.texto("Minha tomada da sala está sem energia, só nesse ponto, sexta de manhã, no Centro");
   assert.doesNotMatch(c.textos().join(" "), /Lia|torneira/);
   c.texto("como está meu pedido?");
   assert.doesNotMatch(c.textos().join(" "), /Lia/);
   const retomada = require("../public/js/retomada.js");
-  const contaAna = { id: contasDemo.contaIdDe("ana"), tipo: "cliente" };
+  const contaAna = { id: contasDemo.contaIdDe("bruno"), tipo: "cliente" };
   assert.equal(require("../public/js/pedidos.js").daConta(c.sessao.pedidos, contaAna).some((item) => item.id === deMariana.id), false);
   c.perfil("carlos");
   c.executar({ tipo: "sistema", acao: "perspectiva", perspectiva: "profissional" });
@@ -482,13 +495,14 @@ test("profissional novo: cadastro em análise, aprovação simulada e pedido par
   c.texto("quero trabalhar com vocês", "profissional");
   assert.equal(c.ultimoFlow().texto, "Que bom! São 4 telas rápidas: serviços, regiões, horários e valor.");
   c.flow({ nome: "Carlos Mendes", areas: ["eletricidade"], especialidades: ["tomadas"], regioes: ["centro"], dias: ["1", "2", "3", "4", "5", "6"], periodos: ["manha", "tarde"], valorBase: 150, termos: true, pin: "4721" });
-  assert.match(c.textos("profissional")[0], /Cadastro recebido, Carlos\. Antes de liberar pedidos, a equipe confere seus documentos/);
-  c.perfil("ana");
+  assert.match(c.textos("profissional")[0], /Cadastro recebido, Carlos\. Antes de liberar pedidos, a equipe da ZeTech confere seus documentos/);
+  c.perfil("bruno");
   c.texto("Minha tomada da sala está sem energia, só nesse ponto, sexta de manhã, no Centro");
   assert.doesNotMatch(JSON.stringify(c.ultimas), /Carlos/, "em análise não aparece");
   c.perfil("carlos");
   c.demo("aprovar_cadastro");
-  assert.match(c.textos("profissional")[0], /Seu cadastro foi aprovado/);
+  // v4 (N4 com o ajuste do responsável): a aprovação vem assinada pela equipe da ZeTech.
+  assert.match(c.textos("profissional")[0], /^\*Equipe ZeTech\*\nOi, Carlos! Conferimos seus dados e seu cadastro foi aprovado/);
   c.perfil("mariana");
   c.texto("Minha tomada da cozinha não funciona, só nesse ponto, sexta de manhã, no Centro");
   const opcoes = c.ultimas.find((item) => item.opcoes);
