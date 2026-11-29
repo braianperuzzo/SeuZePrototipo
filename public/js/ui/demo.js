@@ -68,12 +68,12 @@
     return caixa;
   }
 
-  // Ações que trocam a tela fecham o painel no celular, para a pessoa ver o resultado.
-  const MUDAM_A_TELA = new Set(["alternar", "perfil", "cliente", "profissional", "cenario", "atendimento", "simular", "avancar", "reiniciar", "restaurar", "encerrar_teste"]);
+  // No celular, toda ação (menos o tema) fecha a folha, para a pessoa ver o resultado na conversa.
+  const MANTEM_ABERTO = new Set(["tema"]);
 
   function executar(acao, valor, origem) {
     if (!acoes || !acoes[acao]) return;
-    if (!desktop() && MUDAM_A_TELA.has(acao) && painel().open) {
+    if (!desktop() && !MANTEM_ABERTO.has(acao) && painel().open) {
       fechar();
     }
     acoes[acao](valor, origem);

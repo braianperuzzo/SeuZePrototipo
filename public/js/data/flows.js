@@ -47,7 +47,7 @@
         id: "conta", titulo: "Sua conta",
         componentes: [
           { tipo: "TextBody", texto: "WhatsApp: {{whatsapp}}" },
-          { tipo: "TextInput", entrada: "text", formato: "nome", nome: "nome", rotulo: "Nome", obrigatorio: true, inicial: "nome" },
+          { tipo: "TextInput", entrada: "text", formato: "nome", nome: "nome", rotulo: "Nome", obrigatorio: true, inicial: "nome", ajuda: "Como o profissional vai te chamar" },
           { tipo: "TextInput", entrada: "email", formato: "email", nome: "email", rotulo: "E-mail (opcional)", ajuda: "Use um e-mail fictício nesta demonstração" },
           { tipo: "Dropdown", nome: "regiao", rotulo: "Região", obrigatorio: true, opcoes: regioes, inicial: "regiao" },
           { tipo: "TextInput", entrada: "text", formato: "livre", maximo: 60, nome: "referencia", rotulo: "Ponto de referência", ajuda: "Opcional. Ex.: portão verde, casa 2. Use dados fictícios" },
@@ -149,7 +149,7 @@
         id: "dados", titulo: "Meus dados",
         componentes: [
           { tipo: "TextBody", texto: "WhatsApp: {{dados.whatsapp}}" },
-          { tipo: "TextInput", entrada: "text", formato: "nome", nome: "nome", rotulo: "Nome", obrigatorio: true, inicial: "dados.nome" },
+          { tipo: "TextInput", entrada: "text", formato: "nome", nome: "nome", rotulo: "Nome", obrigatorio: true, inicial: "dados.nome", ajuda: "Como o profissional vai te chamar" },
           { tipo: "TextInput", entrada: "email", formato: "email", nome: "email", rotulo: "E-mail (opcional)", ajuda: "Use um e-mail fictício nesta demonstração", inicial: "dados.email" },
           { tipo: "Dropdown", nome: "regiao", rotulo: "Região", obrigatorio: true, opcoes: regioes, inicial: "dados.regiao" },
           { tipo: "TextInput", entrada: "text", formato: "livre", maximo: 60, nome: "referencia", rotulo: "Ponto de referência", ajuda: "Opcional. Use dados fictícios", inicial: "dados.referencia" },
@@ -178,7 +178,7 @@
         id: "dados", titulo: "Seus dados",
         componentes: [
           { tipo: "TextBody", texto: "WhatsApp: {{whatsapp}}" },
-          { tipo: "TextInput", entrada: "text", formato: "nome", nome: "nome", rotulo: "Nome", obrigatorio: true, inicial: "nome" },
+          { tipo: "TextInput", entrada: "text", formato: "nome", nome: "nome", rotulo: "Nome", obrigatorio: true, inicial: "nome", ajuda: "Como os clientes vão te chamar" },
           { tipo: "TextInput", entrada: "email", formato: "email", nome: "email", rotulo: "E-mail (opcional)", ajuda: "Use um e-mail fictício nesta demonstração" },
         ],
         rodape: { rotulo: "Continuar", acao: { tipo: "navigate", tela: "servicos" } },
