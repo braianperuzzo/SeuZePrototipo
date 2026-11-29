@@ -24,7 +24,31 @@
   });
   const COMPONENTES = Object.freeze(["TextHeading", "TextBody", "TextCaption", "TextInput", "Dropdown", "RadioButtonsGroup",
     "CheckboxGroup", "ChipsSelector", "OptIn", "EmbeddedLink", "NavigationList"]);
-  const ENTRADAS = Object.freeze(["number", "passcode"]);
+  const ENTRADAS = Object.freeze(["text", "email", "number", "passcode"]);
+  const FORMATOS = Object.freeze(["nome", "email", "livre"]);
+  // Nome: 2 a 60 caracteres, só letras, espaços, apóstrofo e hífen (9.2).
+  const NOME = /^(?=.{2,60}$)\p{L}[\p{L}' -]*$/u;
+  const EMAIL = /^[^\s@]{1,64}@[^\s@.]+(\.[^\s@.]+)+$/;
+
+  /*
+   * Erro de um campo digitável, ou "" quando está certo. Usado na tela (ao
+   * sair do campo e no Footer) e de novo na conclusão, no diálogo.
+   */
+  function erroDoCampo(componente, valor) {
+    const texto = typeof valor === "string" ? valor.trim() : valor;
+    const vazio = texto === undefined || texto === null || texto === "";
+    if (vazio) return componente.obrigatorio ? (componente.formato === "nome" ? "Digite seu nome" : "Campo obrigatório") : "";
+    if (componente.entrada === "passcode" && !new RegExp(`^\\d{${componente.comprimento || 4}}$`).test(String(texto))) return "Digite os 4 dígitos";
+    if (componente.entrada === "number") {
+      const numero = Number(texto);
+      if (!Number.isInteger(numero)) return "Digite só números";
+      if (numero < componente.minimo || numero > componente.maximo) return `Entre ${componente.minimo} e ${componente.maximo}`;
+    }
+    if (componente.formato === "nome" && !NOME.test(String(texto))) return "Digite seu nome";
+    if (componente.formato === "email" && (String(texto).length > 120 || !EMAIL.test(String(texto)))) return "E-mail inválido";
+    if (componente.formato === "livre" && String(texto).length > (componente.maximo || 60)) return `Até ${componente.maximo || 60} caracteres`;
+    return "";
+  }
 
   function errosDaDefinicao(definicao) {
     const erros = [];
@@ -40,7 +64,8 @@
       for (const componente of tela.componentes) {
         if (!COMPONENTES.includes(componente.tipo)) erros.push(`${onde}: componente ${componente.tipo} não suportado`);
         if (componente.tipo === "TextInput") {
-          if (!ENTRADAS.includes(componente.entrada)) erros.push(`${onde}: TextInput ${componente.entrada || "text"} não permitido (D8)`);
+          if (!ENTRADAS.includes(componente.entrada)) erros.push(`${onde}: TextInput ${componente.entrada || "sem tipo"} não permitido`);
+          if (["text", "email"].includes(componente.entrada) && !FORMATOS.includes(componente.formato)) erros.push(`${onde}: TextInput de texto sem formato de validação`);
           if ((componente.rotulo || "").length > LIMITES.INPUT_ROTULO) erros.push(`${onde}: rótulo de TextInput longo`);
           if ((componente.ajuda || "").length > LIMITES.INPUT_AJUDA) erros.push(`${onde}: ajuda de TextInput longa`);
         }
@@ -80,7 +105,7 @@
     if (dados.perfil) {
       dados.perfil = {
         ...dados.perfil, naoEditavel: !dados.perfil.editavel,
-        verificadoTexto: dados.perfil.verificado ? "Identidade verificada pela equipe (simulado)." : "Identidade ainda não verificada.",
+        verificadoTexto: dados.perfil.verificado ? "Identidade verificada pela equipe." : "Identidade ainda não verificada.",
       };
     }
     if (dados.historico) dados.historicoLinhas = dados.historico.map((item) => `${item.titulo} · ${item.descricao}`);
@@ -148,17 +173,13 @@
       if (!componente.nome || componente.tipo === "NavigationList") continue;
       const valor = valores[componente.nome];
       const vazio = valor === undefined || valor === null || valor === "" || valor === false || (Array.isArray(valor) && !valor.length);
-      if (componente.obrigatorio && vazio) {
-        erros[componente.nome] = componente.tipo === "OptIn" ? "Marque para continuar" : componente.tipo === "CheckboxGroup" ? "Escolha pelo menos um" : "Campo obrigatório";
+      if (componente.tipo === "TextInput") {
+        const erro = erroDoCampo(componente, valor);
+        if (erro) erros[componente.nome] = erro;
         continue;
       }
-      if (componente.tipo === "TextInput" && !vazio) {
-        if (componente.entrada === "passcode" && !new RegExp(`^\\d{${componente.comprimento || 4}}$`).test(String(valor))) erros[componente.nome] = "Digite os 4 dígitos";
-        if (componente.entrada === "number") {
-          const numero = Number(valor);
-          if (!Number.isInteger(numero)) erros[componente.nome] = "Digite só números";
-          else if (numero < componente.minimo || numero > componente.maximo) erros[componente.nome] = `Entre ${componente.minimo} e ${componente.maximo}`;
-        }
+      if (componente.obrigatorio && vazio) {
+        erros[componente.nome] = componente.tipo === "OptIn" ? "Marque para continuar" : componente.tipo === "CheckboxGroup" ? "Escolha pelo menos um" : "Campo obrigatório";
       }
     }
     for (const chave of Object.keys(erros)) erros[chave] = erros[chave].slice(0, LIMITES.INPUT_ERRO);
@@ -169,6 +190,7 @@
     if (nome === "lembrar") return valor === true || valor === "sim";
     if (nome === "valorBase") return Number(valor);
     if (nome === "periodo") return valor || null;
+    if (["nome", "email", "referencia"].includes(nome)) return String(valor || "").trim().replace(/\s+/g, " ");
     return valor;
   }
 
@@ -182,20 +204,38 @@
   const ehLista = (valor) => Array.isArray(valor);
   const dentro = (lista, permitidos) => ehLista(lista) && lista.every((item) => permitidos.includes(item));
 
-  // Revalidação dos campos na conclusão (nenhum texto livre é aceito).
+  const CAMPO_NOME = Object.freeze({ entrada: "text", formato: "nome", obrigatorio: true });
+  const CAMPO_EMAIL = Object.freeze({ entrada: "email", formato: "email" });
+  const CAMPO_REFERENCIA = Object.freeze({ entrada: "text", formato: "livre", maximo: 60 });
+
+  // Nome obrigatório, e-mail e referência opcionais: o primeiro erro, ou null.
+  function falhaDosDigitados(resposta, comReferencia) {
+    const nome = erroDoCampo(CAMPO_NOME, resposta.nome);
+    if (nome) return { ok: false, erro: nome, campo: "nome" };
+    const email = erroDoCampo(CAMPO_EMAIL, resposta.email);
+    if (email) return { ok: false, erro: email, campo: "email" };
+    const referencia = comReferencia ? erroDoCampo(CAMPO_REFERENCIA, resposta.referencia) : "";
+    if (referencia) return { ok: false, erro: referencia, campo: "referencia" };
+    return null;
+  }
+
+  // Revalidação dos campos na conclusão (o diálogo não confia na tela).
   function validarResposta(definicao, resposta) {
     const falha = (erro, campo) => ({ ok: false, erro, campo });
     const regioes = catalogo.ordemRegioes;
     switch (definicao.id) {
-      case "cadastro_cliente":
-        if (!contasDemo.nomesClientes.includes(resposta.nome)) return falha("Escolha um nome da lista", "nome");
+      case "cadastro_cliente": {
+        const digitados = falhaDosDigitados(resposta, true);
+        if (digitados) return digitados;
         if (!regioes.includes(resposta.regiao)) return falha("Escolha uma região", "regiao");
         if (resposta.termos !== true) return falha("Marque para continuar", "termos");
         return { ok: true };
+      }
       case "acesso":
         return /^\d{4}$/.test(String(resposta.pin || "")) ? { ok: true } : falha("Digite os 4 dígitos", "pin");
       case "cadastro_profissional": {
-        if (!contasDemo.nomesProfissionais.includes(resposta.nome)) return falha("Escolha um nome da lista", "nome");
+        const digitados = falhaDosDigitados(resposta, false);
+        if (digitados) return digitados;
         if (!dentro(resposta.areas, catalogo.ordemCategorias) || !resposta.areas.length) return falha("Escolha pelo menos um", "areas");
         if (resposta.especialidades && !dentro(resposta.especialidades, Object.keys(catalogo.especialidades))) return falha("Especialidade inválida", "especialidades");
         if (!dentro(resposta.regioes, regioes) || !resposta.regioes.length) return falha("Escolha pelo menos um", "regioes");
@@ -206,7 +246,11 @@
         return { ok: true };
       }
       case "conta_cliente":
-        if (resposta.acao === "dados" && (!contasDemo.nomesClientes.includes(resposta.nome) || !regioes.includes(resposta.regiao))) return falha("Dados inválidos", "nome");
+        if (resposta.acao === "dados") {
+          const digitados = falhaDosDigitados(resposta, true);
+          if (digitados) return digitados;
+          if (!regioes.includes(resposta.regiao)) return falha("Escolha uma região", "regiao");
+        }
         if (resposta.acao === "preferencias" && ![null, "manha", "tarde"].includes(resposta.periodo ?? null)) return falha("Período inválido", "periodo");
         if (resposta.acao === "excluir" && resposta.entendi !== true) return falha("Marque para continuar", "entendi");
         if (resposta.acao === "texto" && (typeof resposta.texto !== "string" || resposta.texto.length > 120)) return falha("Escolha uma ação", "texto");
@@ -222,7 +266,7 @@
   }
 
   const flows = {
-    LIMITES, COMPONENTES, errosDaDefinicao, errosDeTodas, dadosCompletos, preencher, componentesVisiveis, opcoesDe, linhasDe,
+    LIMITES, COMPONENTES, erroDoCampo, errosDaDefinicao, errosDeTodas, dadosCompletos, preencher, componentesVisiveis, opcoesDe, linhasDe,
     valorInicial, telaPorId, validarTela, montarResposta, validarResposta, caminho,
   };
   SeuZe.flows = flows;

@@ -150,19 +150,35 @@
     if (linha && mensagem) ui.mensagens.atualizar(linha, mensagem);
   }
 
+  // Aviso de demonstração no topo da conversa, como os avisos de sistema do WhatsApp (7.1).
+  function avisoDemonstracao() {
+    const linha = document.createElement("div");
+    linha.className = "linha-aviso-demo";
+    const botao = document.createElement("button");
+    botao.type = "button";
+    botao.className = "aviso-demo";
+    botao.textContent = "Esta é uma demonstração acadêmica. Profissionais, valores e avaliações são fictícios. Toque para saber mais.";
+    botao.addEventListener("click", () => abrirPerfil(botao));
+    linha.appendChild(botao);
+    return linha;
+  }
+
   function renderizarTudo() {
     const chave = chaveVisivel();
     chaveRenderizada = chave;
-    areaMensagens.replaceChildren();
+    areaMensagens.replaceChildren(avisoDemonstracao());
     elementos.clear();
     ultimoAutor = null;
     ultimoDia = null;
+    // Ao abrir uma conversa, as mensagens já existentes aparecem sem a animação de chegada.
+    areaMensagens.classList.add("sem-animacao");
     const lista = store.sessao().mensagens
       .filter((mensagem) => mensagem.exibida && chaveDe(mensagem) === chave)
       .sort((a, b) => a.ordem - b.ordem);
     for (const mensagem of lista) anexar(mensagem);
     rolarFim();
     atualizarDigitando();
+    root.requestAnimationFrame(() => areaMensagens.classList.remove("sem-animacao"));
   }
 
   function atualizarSeparadores() {
@@ -503,7 +519,8 @@
       rolarFim();
       campo.focus();
     },
-    "demo-abrir": (origem) => ui.demo.abrirFolha(origem),
+    "demo-abrir": (origem) => ui.demo.alternarPainel(origem),
+    "demo-alternar": () => alternarAtendimento(),
   };
 
   document.addEventListener("click", (evento) => {
@@ -569,13 +586,43 @@
 
   // ---------- Demonstração ----------
 
+  // Tema (8.1): claro, escuro ou automático (sem atributo, segue o sistema).
+  function aplicarTema(tema) {
+    const html = document.documentElement;
+    if (tema === "claro" || tema === "escuro") html.setAttribute("data-tema", tema);
+    else html.removeAttribute("data-tema");
+  }
+
   function atualizarDemo() {
     const estado = store.estadoDemo();
+    aplicarTema(estado.tema);
     ui.demo.atualizar({
       ...estado,
       relogio: relogio.simulado() ? clock.rotuloRelogio(relogio.agoraMs()) : null,
       versao: typeof root.SEUZE_VERSAO === "string" && root.SEUZE_VERSAO && !root.SEUZE_VERSAO.startsWith("$Format") ? root.SEUZE_VERSAO : "local",
     });
+  }
+
+  // Rola até a última mensagem do atendimento atual (5.2: entrar pelo atalho mostra o pedido).
+  function rolarParaAtendimento() {
+    const atual = store.estadoDemo().atendimento;
+    if (!atual) return;
+    const mensagens = store.sessao().mensagens.filter((mensagem) => mensagem.exibida && chaveDe(mensagem) === chaveVisivel() && mensagem.vinculo && mensagem.vinculo.pedidoId === atual.id);
+    const ultima = mensagens[mensagens.length - 1];
+    const elemento = ultima && elementos.get(ultima.id);
+    if (elemento && !pertoDoFim()) elemento.scrollIntoView({ block: "nearest" });
+  }
+
+  // Atalho ⇄: vai para a outra parte do atendimento atual sem mexer em sessão ou pedido.
+  function alternarAtendimento() {
+    const estado = store.estadoDemo();
+    if (!estado.atendimento) {
+      ui.demo.alternarPainel(document.getElementById("barra-demo-abrir"));
+      return;
+    }
+    store.entrada({ tipo: "sistema", acao: "alternar" });
+    mostrarConversa();
+    rolarParaAtendimento();
   }
 
   function mostrarConversa() {
@@ -636,10 +683,26 @@
     }, campo);
   }
 
+  // Encerrar teste: apaga tudo (inclusive o tema) e recarrega, para o próximo participante começar do zero.
+  function encerrarTeste() {
+    ui.folhas.confirmar({
+      titulo: "Encerrar o teste?",
+      texto: "Isso apaga todos os dados desta demonstração neste navegador, inclusive o tema escolhido, e recarrega a página para o próximo participante.",
+      confirmar: "Encerrar teste",
+      aoConfirmar: () => {
+        zerar();
+        store.encerrarTeste();
+        root.location.reload();
+      },
+    }, campo);
+  }
+
   function carregarCenario(id) {
     zerar();
     const sessao = store.sessao();
+    const tema = sessao.aparelho.tema;
     const montado = cenarios.montar(id, { config, agoraReal: clock.agoraMs(), perfis: { ...sessao.aparelho } });
+    montado.sessao.aparelho.tema = tema;
     if (montado.relogio === null) relogio.reiniciar();
     else relogio.definirCenario(montado.relogio);
     store.carregar(montado.sessao);
@@ -655,16 +718,29 @@
   ui.demo.iniciar({
     cliente: () => trocarPerspectiva("cliente"),
     profissional: () => trocarPerspectiva("profissional"),
-    perfil: (_, valor) => trocarPerfil(valor),
-    cenarios: (origem) => ui.demo.abrirCenarios(origem),
+    perfil: (valor) => trocarPerfil(valor),
+    tema: (valor) => {
+      store.entrada({ tipo: "sistema", acao: "tema", tema: valor });
+      atualizarDemo();
+    },
+    cenario: (valor) => carregarCenario(valor),
+    atendimento: (valor) => {
+      store.entrada({ tipo: "sistema", acao: "atendimento", pedidoId: valor });
+      mostrarConversa();
+      rolarParaAtendimento();
+    },
+    alternar: () => alternarAtendimento(),
     reiniciar: reiniciarInterface,
     restaurar: restaurarDemonstracao,
-    simular: () => processar(store.entrada({ tipo: "demo", acao: "simular_resposta" })),
-    avancar: () => {
+    encerrar_teste: encerrarTeste,
+    simular: (pedidoId) => processar(store.entrada({ tipo: "demo", acao: "simular_resposta", pedidoId: pedidoId || null })),
+    avancar: (pedidoId) => {
       const estado = store.estadoDemo();
-      if (!estado.reservado) return;
-      relogio.avancarPara(estado.reservado.inicio + 2 * 60 * clock.MINUTO);
-      processar(store.entrada({ tipo: "demo", acao: "avancar_servico" }));
+      const alvo = (estado.atendimentos || []).find((item) => item.id === pedidoId && item.inicio) || (estado.reservado ? { id: estado.reservado.id, inicio: estado.reservado.inicio } : null);
+      if (!alvo) return;
+      // Avança o relógio até depois do serviço; nunca volta no tempo.
+      relogio.avancarPara(Math.max(relogio.agoraMs(), alvo.inicio + 2 * 60 * clock.MINUTO));
+      processar(store.entrada({ tipo: "demo", acao: "avancar_servico", pedidoId: alvo.id }));
       atualizarSeparadores();
     },
     expirar: () => {
@@ -726,6 +802,7 @@
   ui.folhas.iniciar(campo);
   ui.flow.iniciar();
   ui.telas.configurarAvatar(config);
+  aplicarTema(store.sessao().aparelho.tema);
   atualizarBotaoEnviar();
   mostrarConversa();
   avisarArmazenamento();

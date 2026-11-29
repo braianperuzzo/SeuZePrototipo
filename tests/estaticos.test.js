@@ -72,7 +72,18 @@ test("interface sem menção a inteligência artificial e valores sem 'a partir 
   }
   const css = ler(join(publico, "css", "styles.css"));
   assert.doesNotMatch(css + html, /demo-flutuante/, "botão Demo flutuante da v2 removido (B12)");
-  assert.match(html, /class="faixa-demo"/);
+  // v4 (6.2 e 6.3): a faixa "Demonstração · dados fictícios" e a barra de três linhas saíram; fica a faixa de identificação.
+  assert.match(html, /class="barra-demo"/);
+  assert.doesNotMatch(html, /faixa-demo|demo-barra|Demonstração · dados fictícios/);
+});
+
+// v4 (7.2): avisos de simulação só onde a seção 7.1 manda; nunca dentro das mensagens.
+test("mensagens sem '(simulado)', '(ilustrativa)' ou '(fictício)'", () => {
+  for (const arquivo of ["dialog.js", "retomada.js", "flows.js", join("data", "flows.js"), join("data", "contas-demo.js")]) {
+    const strings = [...semComentarios(ler(join(publico, "js", arquivo))).matchAll(/(["'`])((?:\\.|(?!\1)[^\\])*)\1/g)].map((item) => item[2]).join("\n");
+    assert.doesNotMatch(strings, /\((simulad[oa]s?|ilustrativ[oa]|fict[ií]ci[oa])\)/i, arquivo);
+    assert.doesNotMatch(strings, /Valores simulados\./, arquivo);
+  }
 });
 
 test("data e hora só pelo relógio: nada de new Date() vazio ou Date.now() fora de clock.js", () => {

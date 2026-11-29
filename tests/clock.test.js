@@ -107,3 +107,22 @@ test("virada de dia muda o separador da mensagem anterior para Ontem", () => {
   assert.equal(clock.separador(mensagem, relogio.agoraMs()), "Ontem");
   assert.equal(clock.somarDias("2026-12-31", 1), "2027-01-01");
 });
+
+// v4: com ?relogio= na URL e um cenário carregado, recarregar continua no instante do cenário (nunca volta no tempo).
+test("relógio de cenário continua depois de recarregar, mesmo com ?relogio= na URL", () => {
+  let real = 1000;
+  const primeiro = clock.criarRelogio(() => real);
+  primeiro.configurarUrl("?relogio=2026-12-02T10:00");
+  primeiro.definirCenario(em("2026-12-02T16:00"));
+  real += 5 * 60 * 1000;
+  const guardado = primeiro.estado();
+  const segundo = clock.criarRelogio(() => real);
+  segundo.configurarUrl("?relogio=2026-12-02T10:00");
+  segundo.restaurar(guardado);
+  assert.equal(segundo.modo(), "cenario");
+  assert.equal(segundo.agoraMs(), em("2026-12-02T16:05"));
+  const outro = clock.criarRelogio(() => real);
+  outro.configurarUrl("?relogio=2026-12-03T09:00");
+  outro.restaurar({ modo: "url", origem: String(em("2026-12-02T10:00")), agoraMs: em("2026-12-02T11:00"), deslocamentoMs: 0 });
+  assert.equal(outro.agoraMs(), em("2026-12-03T09:00"), "outra origem na URL começa do ponto novo");
+});

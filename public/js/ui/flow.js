@@ -114,23 +114,56 @@
         const caixa = el("div", "flow-campo flow-campo-texto");
         const entrada = el("input");
         entrada.id = idCampo(componente.nome);
+        entrada.name = componente.nome;
         entrada.autocomplete = "off";
         entrada.placeholder = " ";
+        entrada.setAttribute("enterkeyhint", "next");
+        const numerico = componente.entrada === "passcode" || componente.entrada === "number";
         if (componente.entrada === "passcode") {
           entrada.type = "password";
           entrada.inputMode = "numeric";
           entrada.maxLength = componente.comprimento || 4;
           entrada.pattern = "[0-9]*";
-        } else {
+        } else if (componente.entrada === "number") {
           entrada.type = "text";
           entrada.inputMode = "numeric";
           entrada.maxLength = 4;
+        } else if (componente.entrada === "email") {
+          // Teclado de e-mail (9.2); a validação é a do motor, não a do navegador.
+          entrada.type = "email";
+          entrada.inputMode = "email";
+          entrada.maxLength = 120;
+          entrada.setAttribute("autocapitalize", "off");
+          entrada.spellcheck = false;
+        } else {
+          entrada.type = "text";
+          entrada.inputMode = "text";
+          entrada.maxLength = componente.formato === "nome" ? 60 : (componente.maximo || 60);
+          entrada.setAttribute("autocapitalize", componente.formato === "nome" ? "words" : "sentences");
+          if (componente.formato === "nome") entrada.spellcheck = false;
         }
+        if (componente.obrigatorio) entrada.setAttribute("aria-required", "true");
         entrada.value = atual.valores[componente.nome] || "";
         entrada.addEventListener("input", () => {
-          entrada.value = entrada.value.replace(/\D/g, "");
+          if (numerico) entrada.value = entrada.value.replace(/\D/g, "");
           atual.valores[componente.nome] = entrada.value;
           marcarAlterado();
+          // Editar depois do erro limpa o erro (9.2).
+          if (atual.erros[componente.nome]) definirErro(componente.nome, "");
+        });
+        // Erro aparece ao sair do campo, só se algo foi digitado ou se o campo já tinha erro.
+        entrada.addEventListener("blur", () => {
+          if (!atual || !dialogo().contains(entrada)) return;
+          const valor = atual.valores[componente.nome];
+          if (!String(valor || "").trim() && !atual.tocados.has(componente.nome)) return;
+          definirErro(componente.nome, motor.erroDoCampo(componente, valor));
+        });
+        entrada.addEventListener("focus", () => atual && atual.tocados.add(componente.nome));
+        // Enter avança para o próximo campo; no último, aciona o Footer.
+        entrada.addEventListener("keydown", (evento) => {
+          if (evento.key !== "Enter" || evento.isComposing) return;
+          evento.preventDefault();
+          avancarCampo(entrada);
         });
         const rotulo = el("label", "flow-rotulo", componente.rotulo);
         rotulo.htmlFor = entrada.id;
@@ -139,6 +172,8 @@
         if (componente.ajuda) {
           const ajuda = el("span", "flow-ajuda", componente.ajuda);
           ajuda.id = `${entrada.id}-ajuda`;
+          // O erro ocupa o lugar da ajuda, para a tela não pular quando ele aparece.
+          ajuda.hidden = Boolean(erroDoCampo(componente.nome));
           caixa.appendChild(ajuda);
         }
         descrito(entrada, componente.nome, componente.ajuda);
@@ -229,6 +264,37 @@
     }
   }
 
+  // Mostra ou limpa o erro de um campo sem redesenhar a tela (o teclado continua aberto).
+  function definirErro(nome, texto) {
+    if (!atual) return;
+    if (texto) atual.erros[nome] = texto;
+    else delete atual.erros[nome];
+    const caixa = document.getElementById(`${idCampo(nome)}-erro`);
+    const controle = document.getElementById(idCampo(nome));
+    if (caixa) {
+      caixa.textContent = texto || "";
+      caixa.hidden = !texto;
+    }
+    const ajuda = document.getElementById(`${idCampo(nome)}-ajuda`);
+    if (ajuda) ajuda.hidden = Boolean(texto);
+    if (controle) {
+      if (texto) controle.setAttribute("aria-invalid", "true");
+      else controle.removeAttribute("aria-invalid");
+    }
+  }
+
+  function avancarCampo(entrada) {
+    const campos = [...dialogo().querySelectorAll(".flow-corpo input:not([type=checkbox]):not([type=radio]), .flow-corpo select")];
+    const posicao = campos.indexOf(entrada);
+    const proximo = campos[posicao + 1];
+    if (proximo) {
+      proximo.focus();
+      return;
+    }
+    const principal = dialogo().querySelector(".flow-botao-principal");
+    if (principal && !principal.disabled) principal.click();
+  }
+
   function irPara(telaId) {
     if (telaId === "__voltar__") {
       voltar();
@@ -269,8 +335,12 @@
     if (Object.keys(atual.erros).length) {
       renderizar(false);
       anunciar(`Confira: ${Object.values(atual.erros)[0]}`);
+      // Foco no primeiro campo inválido, na ordem da tela.
       const primeiro = dialogo().querySelector("[aria-invalid='true']");
-      if (primeiro) primeiro.focus();
+      if (primeiro) {
+        primeiro.focus();
+        primeiro.scrollIntoView({ block: "center" });
+      }
       return;
     }
     if (acao.tipo === "navigate") {
@@ -458,7 +528,7 @@
       dadosConta = resposta;
     }
     atual = {
-      id: contador, definicao: opcoes.definicao, dadosIniciais: opcoes.flow.dadosIniciais || {}, dadosConta, extra: {},
+      id: contador, definicao: opcoes.definicao, dadosIniciais: opcoes.flow.dadosIniciais || {}, dadosConta, extra: {}, tocados: new Set(),
       telaId: opcoes.flow.telaInicial || opcoes.definicao.telas[0].id, pilha: opcoes.flow.telaInicial ? [opcoes.definicao.telas[0].id] : [],
       valores: {}, erros: {}, alterado: false, origem: opcoes.origem,
       aoDados: opcoes.aoDados, aoConcluir: opcoes.aoConcluir, aoFechar: opcoes.aoFechar, aoTexto: opcoes.aoTexto,
@@ -472,8 +542,34 @@
     return true;
   }
 
+  /*
+   * Rodapé fixo acima do teclado virtual (9.2): com o teclado aberto, a altura
+   * do Flow acompanha a área visível (visualViewport).
+   */
+  function ajustarAoTeclado() {
+    const janela = dialogo();
+    const viewport = root.visualViewport;
+    if (!janela.open || !viewport) return;
+    const teclado = root.innerHeight - viewport.height > 80 && viewport.scale === 1;
+    if (teclado) {
+      janela.style.height = `${Math.round(viewport.height)}px`;
+      janela.style.top = `${Math.round(viewport.offsetTop)}px`;
+    } else {
+      janela.style.removeProperty("height");
+      janela.style.removeProperty("top");
+    }
+  }
+
   function iniciar() {
     const janela = dialogo();
+    if (root.visualViewport) {
+      root.visualViewport.addEventListener("resize", ajustarAoTeclado);
+      root.visualViewport.addEventListener("scroll", ajustarAoTeclado);
+    }
+    janela.addEventListener("close", () => {
+      janela.style.removeProperty("height");
+      janela.style.removeProperty("top");
+    });
     janela.addEventListener("cancel", (evento) => {
       evento.preventDefault();
       if (atual) voltar();

@@ -8,30 +8,47 @@
   const ui = SeuZe.ui;
   const { el } = ui.mensagens;
 
+  /*
+   * Avatar (seção 8.3 da v4): o personagem fornecido pelo responsável é o
+   * padrão; o monograma fica só como alternativa técnica, se a imagem não
+   * carregar. pequeno: cabeçalho, lista e Flows; medio: foto do perfil;
+   * grande: foto ampliada.
+   */
   const AVATAR = {
-    monograma: { pequeno: "assets/avatar/monograma.svg", grande: "assets/avatar/monograma.svg", icone: "assets/avatar/avatar-192.png" },
-    personagem: { pequeno: "assets/avatar/personagem.webp", grande: "assets/avatar/personagem-1024.webp", icone: "assets/avatar/personagem.webp" },
+    monograma: {
+      pequeno: "assets/avatar/monograma.svg", medio: "assets/avatar/monograma.svg", grande: "assets/avatar/monograma.svg",
+      icones: ["assets/avatar/avatar-192.png", "assets/avatar/avatar-192.png"], descricao: "Foto do perfil de Seu Zé: monograma Z",
+    },
+    personagem: {
+      pequeno: "assets/avatar/seu-ze-192.webp", medio: "assets/avatar/seu-ze-512.webp", grande: "assets/avatar/seu-ze-1024.webp",
+      icones: ["assets/avatar/favicon-32.png", "assets/avatar/favicon-192.png"],
+      descricao: "Seu Zé, personagem da ZeTech: senhor sorridente de barba grisalha e camisa polo verde",
+    },
   };
-  let avatarAtual = AVATAR.monograma;
+  let avatarAtual = AVATAR.personagem;
+
+  function fonteDe(imagem, origem) {
+    if (imagem.classList.contains("avatar-grande")) return origem.grande;
+    if (imagem.classList.contains("avatar-perfil")) return origem.medio;
+    return origem.pequeno;
+  }
 
   function aplicarAvatar(origem = avatarAtual) {
     avatarAtual = origem;
-    for (const imagem of document.querySelectorAll("img.avatar-ze")) {
-      imagem.src = imagem.classList.contains("avatar-grande") ? origem.grande : origem.pequeno;
-    }
-    const icone = document.querySelector('link[rel="icon"]');
-    if (icone) icone.href = origem.icone;
+    for (const imagem of document.querySelectorAll("img.avatar-ze")) imagem.src = fonteDe(imagem, origem);
+    const icones = document.querySelectorAll('link[rel="icon"]');
+    icones.forEach((link, indice) => { link.href = origem.icones[Math.min(indice, origem.icones.length - 1)]; });
   }
 
-  // Ponto de troca: AVATAR = "personagem" usa os arquivos do personagem, se existirem; senão, o monograma.
+  // Ponto de troca: AVATAR = "personagem" usa as imagens do personagem; se não carregarem, o monograma.
   function configurarAvatar(config) {
     if (config.AVATAR !== "personagem") {
       aplicarAvatar(AVATAR.monograma);
       return;
     }
     const sonda = new Image();
-    sonda.onload = () => aplicarAvatar(AVATAR.personagem);
-    sonda.onerror = () => aplicarAvatar(AVATAR.monograma);
+    sonda.addEventListener("load", () => aplicarAvatar(AVATAR.personagem));
+    sonda.addEventListener("error", () => aplicarAvatar(AVATAR.monograma));
     sonda.src = AVATAR.personagem.pequeno;
   }
 
@@ -40,7 +57,8 @@
     imagem.alt = "";
     imagem.width = tamanho;
     imagem.height = tamanho;
-    imagem.src = classe.includes("avatar-grande") ? avatarAtual.grande : avatarAtual.pequeno;
+    imagem.decoding = "async";
+    imagem.src = fonteDe(imagem, avatarAtual);
     return imagem;
   }
 
@@ -108,7 +126,7 @@
     ampliar.type = "button";
     ampliar.setAttribute("aria-label", "Ampliar foto do perfil");
     ampliar.appendChild(imagemAvatar("avatar-perfil", 132));
-    ampliar.addEventListener("click", () => ui.folhas.visualizar(avatarAtual.grande, "Foto do perfil de Seu Zé: monograma Z", ampliar));
+    ampliar.addEventListener("click", () => ui.folhas.visualizar(avatarAtual.grande, avatarAtual.descricao, ampliar));
     identidade.appendChild(ampliar);
     const titulo = el("h2", "perfil-nome", "Seu Zé");
     titulo.id = "perfil-titulo";
@@ -134,7 +152,8 @@
     const sobre = bloco("perfil-sobre");
     sobre.appendChild(el("h3", "perfil-subtitulo", "Sobre esta conta"));
     sobre.appendChild(el("p", null, "Conta de demonstração do projeto acadêmico ZeTech (MBA FIAP). Profissionais, valores, avaliações e respostas são fictícios. Nenhuma contratação real."));
-    sobre.appendChild(el("p", null, "Nesta demonstração, seus dados fictícios ficam guardados só neste navegador e podem ser apagados a qualquer momento em Minha conta."));
+    sobre.appendChild(el("p", null, "O entendimento das mensagens é simulado por regras locais. Quando precisar, a equipe da ZeTech entra na conversa; nesta demonstração, as mensagens da equipe também são simuladas."));
+    sobre.appendChild(el("p", null, "Ficam guardados só neste navegador os dados da demonstração escolhidos em listas, o PIN e os pedidos. Nome, e-mail e ponto de referência digitados somem ao recarregar. Para apagar tudo, use Excluir meus dados em Minha conta."));
     caixa.appendChild(sobre);
 
     const midia = bloco("perfil-midia");

@@ -46,8 +46,8 @@
     COMISSAO: 0.15,
     PLANO_PRO_MENSAL: 39.90,
     TICKET_REFERENCIA: 190,
-    // "monograma" (padrão) ou "personagem" (usa assets/avatar/personagem.webp, se existir).
-    AVATAR: "monograma",
+    // "personagem" (padrão, imagens em assets/avatar/seu-ze-*.webp) ou "monograma" (alternativa técnica).
+    AVATAR: "personagem",
     ENDERECO_DEMONSTRACAO: "Rua das Demonstrações, 100",
   });
 

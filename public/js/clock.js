@@ -97,11 +97,17 @@
       },
       /*
        * Retoma o relógio guardado sem voltar no tempo: mesma origem continua de
-       * onde parou; cenário continua no instante do cenário. Origem diferente
-       * (outro ?relogio= na URL) começa do ponto novo.
+       * onde parou; cenário continua no instante do cenário, mesmo com
+       * ?relogio= na URL (v4: antes, recarregar voltava ao ponto da URL e
+       * sessões criadas depois dele passavam a contar como expiradas). Origem
+       * diferente (outro ?relogio= na URL) começa do ponto novo.
        */
       restaurar(guardado) {
         if (!guardado || typeof guardado.agoraMs !== "number") return;
+        if (guardado.modo === "cenario") {
+          fixar("cenario", guardado.agoraMs);
+          return;
+        }
         if (pontoUrl !== null) {
           if (guardado.modo === "url" && guardado.origem === String(pontoUrl)) this.avancarPara(guardado.agoraMs);
           return;

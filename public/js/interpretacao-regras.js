@@ -33,6 +33,13 @@
   function quandoDe(preferencia) {
     const quando = quandoVazio();
     for (const chave of Object.keys(quando)) if (preferencia[chave]) quando[chave] = preferencia[chave];
+    if (Array.isArray(preferencia.alternativas) && preferencia.alternativas.length > 1) {
+      quando.alternativas = preferencia.alternativas.map((item) => {
+        const alternativa = quandoVazio();
+        for (const chave of Object.keys(alternativa)) if (item[chave]) alternativa[chave] = item[chave];
+        return alternativa;
+      });
+    }
     return quando;
   }
 
@@ -58,6 +65,23 @@
     return { id: null };
   }
 
+  function copiarQuando(quando) {
+    const copia = { ...quando };
+    if (quando.alternativas) copia.alternativas = quando.alternativas.map((item) => ({ ...item }));
+    return copia;
+  }
+
+  // Assunto de uma pergunta geral (10.2). Responder antes de seguir o fluxo.
+  function assuntoDaPergunta(limpo, pergunta, foraDaArea, nomes) {
+    const P = nlu.PADROES;
+    if (P.perguntaConfianca.test(limpo)) return "confianca";
+    if (P.perguntaTempo.test(limpo)) return "tempo";
+    if (P.perguntaPagamento.test(limpo)) return "pagamento";
+    if (P.perguntaCobertura.test(limpo) || (foraDaArea && (pergunta || /\b(moro|fico|sou|estou|atend\w*)\b/.test(limpo)))) return "cobertura";
+    if (P.recomendacao.test(limpo) && (pergunta || nomes.length)) return "recomendacao";
+    return null;
+  }
+
   function interpretar(texto, contexto = {}) {
     const agora = contexto.agora;
     const config = contexto.config;
@@ -65,11 +89,18 @@
     const comPausas = nlu.corrigir(nlu.normalizarComPausas(texto));
     const corrigido = nlu.semPausas(comPausas);
     // A negação não atravessa pausa: um "não" seguido de vírgula responde à pergunta e não nega o que vem depois.
-    const limpoPausas = nlu.removerNegacoes(comPausas);
+    const lugar = nlu.lerLugar(nlu.removerNegacoes(comPausas));
+    const limpoPausas = lugar.texto;
     const limpo = nlu.semPausas(limpoPausas);
     const itens = nlu.extrairProblemas(limpoPausas);
     const preferencia = nlu.extrairPreferencia(limpo, agora, config);
-    const regiao = nlu.extrairRegiao(limpo);
+    let regiao = lugar.regiao || null;
+    // "zona norte, quer dizer, no centro": com duas regiões e uma correção, vale a última.
+    if (!regiao && !lugar.foraDaArea) {
+      const partes = limpo.split(/\b(?:quer dizer|alias|ou melhor|melhor|na verdade|digo|mas)\b/);
+      for (let i = partes.length - 1; i > 0 && !regiao; i -= 1) regiao = nlu.extrairRegiao(partes[i].trim());
+    }
+    const foraDaArea = lugar.foraDaArea && !regiao ? lugar.foraDaArea : null;
     const nomes = nlu.nomesCitados(limpo, lista);
     const escolha = nlu.extrairEscolha(limpo, lista);
     const detalhes = nlu.extrairDetalhes(limpo);
@@ -79,6 +110,8 @@
     // B1: dia ou período explícito vence uma expressão de pressa; "não é urgente" vale como não urgente.
     const urgenciaTexto = nlu.extrairUrgencia(corrigido);
     let urgencia = urgenciaTexto === "urgente" ? true : urgenciaTexto === "normal" ? false : null;
+    const sinalGrave = detalhes.includes("aquecendo") || /\bestour\w*\b/.test(limpo);
+    if (urgencia === null && sinalGrave && !preferencia.dia && !preferencia.periodo && !preferencia.horario) urgencia = true;
     if (urgencia === true && ((preferencia.dia && preferencia.dia !== hoje) || preferencia.periodo)) urgencia = false;
 
     const quando = quandoDe(preferencia);
@@ -101,13 +134,13 @@
         tipo: itens.length > 1 ? nlu.extrairTipo(item.trecho, item.problemaId) : tipoBase,
         urgencia,
         regiao,
-        quando: { ...quando },
+        quando: copiarQuando(quando),
         opcoes: item.opcoes,
         confianca: item.confianca,
       });
     }
     if (!pedidos.length && (regiao || Object.keys(preferencia).length || urgencia !== null)) {
-      pedidos.push({ categoria: null, problemaId: null, detalhes, tipo: null, urgencia, regiao, quando: { ...quando }, opcoes: null, confianca: 0 });
+      pedidos.push({ categoria: null, problemaId: null, detalhes, tipo: null, urgencia, regiao, quando: copiarQuando(quando), opcoes: null, confianca: 0 });
     }
     const servicoTermo = itens.some((item) => item.servicoTermo) || nlu.acharObjetos(limpo).objetos.length > 0;
 
@@ -123,6 +156,8 @@
     const conta = contexto.conta || null;
     const P = nlu.PADROES;
 
+    // Pergunta geral sem problema ("como vocês escolhem quem vem aqui em casa?") não pede acesso à conta.
+    const assuntoPrevio = assuntoDaPergunta(limpo, pergunta, foraDaArea, nomes);
     const refPessoa = REF_PESSOA.test(limpo) || (nomes.length && REF_COM_NOME.test(limpo) && conta
       && (conta.historico || []).some((item) => nomes.includes(item.profissionalId)));
     const refEndereco = REF_ENDERECO.test(limpo);
@@ -142,7 +177,7 @@
         const achado = (conta.historico || []).find((item) => problemas.includes(item.problemaId));
         referencias.pedidoAnterior = achado ? achado.pedidoId : (refPedido ? true : null);
       }
-    } else if (refPessoa || refEndereco || refPedido || historico) {
+    } else if ((refPessoa || refEndereco || refPedido || historico) && !(assuntoPrevio && !itens.length)) {
       if (refPessoa) referencias.profissionalAnterior = true;
       if (refEndereco) referencias.enderecoSalvo = true;
       if (refPedido || historico) referencias.pedidoAnterior = true;
@@ -162,9 +197,12 @@
     const troca = MARCA_TROCA.test(corrigido);
     let novoPedido = false;
     if (atual && (atual.problemaId || atual.categoria) && novo) {
-      const diferente = (novo.problemaId && novo.problemaId !== atual.problemaId)
+      // Pedido só com a área ("preciso de eletricista") e resposta da mesma área ("tomada"): é a resposta, não troca.
+      const completaArea = !atual.problemaId && atual.categoria && (novo.categoria === atual.categoria
+        || (!novo.categoria && novo.opcoes && novo.opcoes.some((id) => catalogo.problema(id)?.categoria === atual.categoria)));
+      const diferente = !completaArea && ((novo.problemaId && novo.problemaId !== atual.problemaId)
         || (novo.categoria && atual.categoria && novo.categoria !== atual.categoria)
-        || (!novo.problemaId && novo.opcoes && !novo.opcoes.includes(atual.problemaId));
+        || (!novo.problemaId && novo.opcoes && !novo.opcoes.includes(atual.problemaId)));
       if (diferente) {
         if (MARCA_NOVO.test(corrigido) && !troca) novoPedido = true;
         else if (troca) mudancaDeAssunto = true;
@@ -204,6 +242,11 @@
       if (!(global.nome === "cancelar" && mudancaDeAssunto)) empurrar(nomeGlobal, 0.85);
     }
     if (correcoes.length && !intencoes.some((item) => item.tipo === "alterar")) empurrar("alterar", 0.8);
+    const assunto = assuntoPrevio;
+    // Pergunta geral sem problema citado vem antes de preço ou de outra intenção genérica.
+    if (assunto && !itens.length) intencoes.unshift({ tipo: "pergunta", confianca: 0.9 });
+    else if (assunto) empurrar("pergunta", 0.85);
+    if (!limpo && /[\u{1F44D}\u{1F64F}\u{2764}\u{1F44C}\u{1F60A}\u{1F642}]/u.test(String(texto))) empurrar("agradecimento", 0.8);
     if (P.agenda.test(limpo) && !itens.length) empurrar("agenda", 0.8);
     if (P.perguntaServico.test(limpo) && servicoTermo && pergunta && !regiao && !Object.keys(preferencia).length) empurrar("pergunta_servico", 0.7);
     if (P.seguro.test(limpo)) empurrar("seguro");
@@ -242,6 +285,8 @@
       valor,
       nota: nlu.lerNota(limpo),
       servicoNaoAtendido: naoAtendido,
+      assunto,
+      foraDaArea,
       sinal: catalogo.sinaisUrgencia.test(limpo),
       pergunta,
       normalizado: corrigido,
