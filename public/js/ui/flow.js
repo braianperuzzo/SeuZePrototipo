@@ -291,7 +291,7 @@
     const resultado = atual.aoConcluir(resposta) || { ok: false, erro: "Tente de novo" };
     if (!resultado.ok) {
       if (resultado.bloqueadoAte) atual.extra = { ...atual.extra, bloqueadaAte: resultado.bloqueadoAte };
-      if (resultado.campo) atual.erros = { [resultado.campo]: resultado.erro };
+      if (resultado.campo && !resultado.bloqueadoAte) atual.erros = { [resultado.campo]: resultado.erro };
       if (resultado.campo === "pin") atual.valores.pin = "";
       renderizar(false);
       anunciar(resultado.erro || "Confira os campos.");

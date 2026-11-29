@@ -1203,7 +1203,7 @@
     if (aceito === pedido) return;
     const salvo = salvar(ctx, aceito, "profissional");
     const item = pessoa(ctx, salvo.profissionalId);
-    proMsg(ctx, item.id, `Combinado. Avisei ${nomeClienteDoPedido(ctx, salvo) === "cliente removido" ? "o cliente" : nomeClienteDoPedido(ctx, salvo)}; o serviço fica garantido quando o cliente confirmar.`);
+    proMsg(ctx, item.id, `Combinado, avisei ${nomeClienteDoPedido(ctx, salvo) === "cliente removido" ? "o cliente" : nomeClienteDoPedido(ctx, salvo)}. O serviço fica garantido quando chegar a confirmação.`);
     naConversaDe(ctx, salvo, () => {
       ctx.s.atualId = salvo.id;
       mensagemAceite(ctx, salvo);
@@ -1309,7 +1309,7 @@
     fluxo(ctx, reservado).etapa = "reservado";
     ze(ctx, textoConfirmado(ctx, reservado));
     const regiao = regiaoDe(ctx, reservado.regiao);
-    proMsg(ctx, item.id, `Confirmado ✅ ${nomeClienteDoPedido(ctx, reservado)}, ${agenda.descreverVaga(reservado.vaga, ctx.agora)}, ${regiao.em}. O endereço aparece aqui quando você pedir, com a sessão ativa.`);
+    proMsg(ctx, item.id, `Confirmado ✅ ${nomeClienteDoPedido(ctx, reservado)}, ${agenda.descreverVaga(reservado.vaga, ctx.agora)}, ${regiao.em}. Para ver o endereço, é só me perguntar aqui.`);
   }
 
   function confirmar(ctx, pedido) {

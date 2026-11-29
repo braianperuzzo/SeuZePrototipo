@@ -273,6 +273,7 @@ h1, h2, h3, p { margin: 0; }
   letter-spacing: 0.02em;
 }
 .cartao-corpo { min-width: 0; }
+.balao-cartao > .acoes-balao { grid-column: 1 / -1; }
 
 .miniatura {
   display: block;
