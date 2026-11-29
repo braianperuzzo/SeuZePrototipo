@@ -134,6 +134,7 @@
     const sobre = bloco("perfil-sobre");
     sobre.appendChild(el("h3", "perfil-subtitulo", "Sobre esta conta"));
     sobre.appendChild(el("p", null, "Conta de demonstração do projeto acadêmico ZeTech (MBA FIAP). Profissionais, valores, avaliações e respostas são fictícios. Nenhuma contratação real."));
+    sobre.appendChild(el("p", null, "Nesta demonstração, seus dados fictícios ficam guardados só neste navegador e podem ser apagados a qualquer momento em Minha conta."));
     caixa.appendChild(sobre);
 
     const midia = bloco("perfil-midia");

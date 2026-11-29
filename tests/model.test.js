@@ -84,7 +84,9 @@ test("avaliação e problema relatado só depois da conclusão", () => {
   assert.equal(model.avaliar(concluido, 5).avaliacao, 5);
   const avaliado = model.avaliar(concluido, 4);
   assert.equal(model.avaliar(avaliado, 1), avaliado);
-  assert.equal(model.relatarProblema(concluido, "Ficou pingando").problemaRelatado, "Ficou pingando");
+  // v3: o relato vai para a equipe; o pedido guarda só que houve relato (sem texto livre).
+  assert.equal(model.relatarProblema(concluido).problemaRelatado, true);
+  assert.equal(model.relatarProblema(noEstado("reserved")).problemaRelatado, false);
 });
 
 const materiais = {
@@ -126,12 +128,13 @@ for (const [campo, patch] of Object.entries(materiais)) {
 test("alteração não material não invalida nem muda a versão", () => {
   for (const estado of ["draft", "selected", "pending", "accepted", "reserved"]) {
     const pedido = noEstado(estado);
-    const foto = model.alterar(pedido, { fotos: ["img:torneira"] });
+    // v3: fotos é a quantidade; o problema é descrito por códigos em detalhes.
+    const foto = model.alterar(pedido, { fotos: 1 });
     assert.equal(foto.efeito, "nao_material");
     assert.equal(foto.pedido.estado, estado);
     assert.equal(foto.pedido.versao, pedido.versao);
-    assert.deepEqual(foto.pedido.fotos, ["img:torneira"]);
-    const detalhe = model.alterar(pedido, { problema: "Torneira pingando na cozinha" });
+    assert.equal(foto.pedido.fotos, 1);
+    const detalhe = model.alterar(pedido, { detalhes: ["lugar:cozinha"] });
     assert.equal(detalhe.efeito, "nao_material");
     assert.equal(detalhe.pedido.versao, pedido.versao);
   }

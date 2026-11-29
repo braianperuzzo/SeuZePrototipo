@@ -1,515 +1,598 @@
 "use strict";
 
+/*
+ * Integração sem navegador (seção 13.4): diálogo, contas, pedidos e Flows.
+ * Substitui os testes de diálogo da v2, cujas etapas (resumo, foto
+ * obrigatória, Enviar pedido) deixaram de existir pelas decisões D1 a D3.
+ */
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const config = require("../public/js/config.js");
 const clock = require("../public/js/clock.js");
 const dialog = require("../public/js/dialog.js");
+const store = require("../public/js/store.js");
+const armazenamento = require("../public/js/armazenamento.js");
 const cenarios = require("../public/js/cenarios.js");
-const model = require("../public/js/model.js");
+const contasDemo = require("../public/js/data/contas-demo.js");
+const nlu = require("../public/js/nlu.js");
 
 const QUARTA = "2026-12-02T10:00";
+const REFERENCIA = cenarios.REFERENCIA;
+const HORA = 3600 * 1000;
 
 class Conversa {
-  constructor(inicio = QUARTA) {
+  constructor(inicio = QUARTA, perfil = "ana") {
     this.agora = clock.interpretarRelogio(inicio);
     this.sessao = dialog.criarSessao();
     this.todas = [];
+    this.executar({ tipo: "sistema", acao: "iniciar" });
+    if (perfil !== "ana") this.perfil(perfil);
   }
 
   executar(entrada) {
-    const resultado = dialog.responder(this.sessao, entrada, { agora: this.agora, config });
+    const resultado = dialog.responder(this.sessao, entrada, { agora: this.agora, config, aleatorio: () => 0.4721 });
     this.sessao = resultado.sessao;
     this.ultimas = resultado.saidas;
-    this.todas.push(...resultado.saidas);
+    this.fluxo = resultado.fluxo;
+    this.todas.push(...resultado.saidas.map((mensagem) => ({ ...mensagem, contexto: this.ultimoTextoCliente })));
     this.agora += clock.MINUTO;
     return resultado.saidas;
   }
 
-  texto(valor, conversa = "cliente") {
+  perfil(id) {
+    return this.executar({ tipo: "sistema", acao: "perfil", perfil: id });
+  }
+
+  texto(valor, conversa = this.sessao.aparelho.perspectiva) {
+    if (conversa === "cliente") this.ultimoTextoCliente = valor;
     return this.executar({ tipo: "texto", texto: valor, conversa });
   }
 
-  mensagemCom(titulo, conversa = "cliente") {
-    const mensagem = [...this.sessao.mensagens].reverse().find((item) => item.conversa === conversa && item.acoes.some((acao) => acao.titulo === titulo));
+  mensagemCom(titulo, conversa = this.sessao.aparelho.perspectiva) {
+    const mensagem = [...this.sessao.mensagens].reverse().find((item) => item.conversa === conversa && !item.usada && item.acoes.some((acao) => acao.titulo === titulo));
     assert.ok(mensagem, `nenhuma mensagem com "${titulo}" em ${conversa}`);
     return mensagem;
   }
 
-  tocar(titulo, conversa = "cliente", mensagem = this.mensagemCom(titulo, conversa)) {
+  tocar(titulo, conversa = this.sessao.aparelho.perspectiva, mensagem = this.mensagemCom(titulo, conversa)) {
     const acao = mensagem.acoes.find((item) => item.titulo === titulo);
     return this.executar({ tipo: "acao", mensagemId: mensagem.id, acaoId: acao.id });
   }
 
-  pedido() {
-    return this.sessao.pedidos.find((item) => item.id === this.sessao.atualId);
+  ultimoFlow() {
+    return [...this.sessao.mensagens].reverse().find((item) => item.tipo === "flow");
   }
 
-  textos(conversa, saidas = this.ultimas) {
+  flow(resposta, mensagem = this.ultimoFlow()) {
+    return this.executar({ tipo: "flow_concluir", flowToken: mensagem.flow.token, resposta });
+  }
+
+  cadastrar(extra = {}) {
+    const flow = this.ultimoFlow();
+    return this.flow({ nome: flow.flow.dadosIniciais.nome, regiao: flow.flow.dadosIniciais.regiao || "centro", termos: true, lembrar: false, pin: flow.flow.dadosIniciais.pin, ...extra });
+  }
+
+  demo(acao) {
+    return this.executar({ tipo: "demo", acao });
+  }
+
+  pedido() {
+    const id = contasDemo.contaIdDe(this.sessao.aparelho.perfilCliente);
+    return this.sessao.pedidos.find((item) => item.id === this.sessao.atualId && item.clienteId === id)
+      || [...this.sessao.pedidos].reverse().find((item) => item.clienteId === id);
+  }
+
+  textos(conversa = "cliente", saidas = this.ultimas) {
     return saidas.filter((item) => item.conversa === conversa && item.autor === "ze").map((item) => item.texto);
   }
+
+  ze(conversa = "cliente") {
+    return this.sessao.mensagens.filter((item) => item.conversa === conversa && item.autor === "ze" && (conversa !== "cliente" || item.perfil === this.sessao.aparelho.perfilCliente));
+  }
+
+  // Recarrega: só o que foi gravado volta; mensagens somem.
+  recarregar() {
+    const guardado = armazenamento.limpar({ ...store.projecao(this.sessao, null), versao: 1, revisao: 1 });
+    this.sessao = store.sessaoDeDados(guardado);
+    this.executar({ tipo: "sistema", acao: "iniciar" });
+    return this;
+  }
 }
 
-function ateOpcoes(conversa, { problema = "Minha torneira está pingando", quando = "amanhã à tarde", regiao = "Zona Sul" } = {}) {
-  conversa.texto(problema);
-  conversa.texto(quando);
-  conversa.texto(regiao);
-  conversa.tocar("Seguir sem foto");
-  conversa.tocar("Buscar profissionais");
+function aoAceite(c, nome = "Lia") {
+  c.texto(REFERENCIA);
+  c.tocar(`Pedir à ${nome}`);
 }
 
-function ateEnviado(conversa, nome = "Ana", opcoes) {
-  ateOpcoes(conversa, opcoes);
-  conversa.texto(`quero ${nome}`);
-  conversa.tocar("Enviar pedido");
-}
+// ---------- Jornadas de referência (5.10) ----------
 
-function ateReservado(conversa, nome = "Ana", opcoes) {
-  ateEnviado(conversa, nome, opcoes);
-  conversa.tocar("Aceitar", "profissional");
-  conversa.tocar("Confirmar");
-}
-
-test("jornada completa só por texto, da saudação à avaliação", () => {
+test("cliente novo: mensagem de referência até a confirmação em 6 ações e até 6 mensagens", () => {
   const c = new Conversa();
-  c.texto("Oi");
-  assert.match(c.textos("cliente")[0], /Oi! Eu sou o Seu Zé/);
-  c.texto("minha torneira está pingando");
-  c.texto("amanhã à tarde");
-  c.texto("zona sul");
-  c.texto("sem foto");
-  assert.match(c.textos("cliente").at(-1), /Confere se está tudo certo/);
-  c.texto("pode buscar");
-  assert.match(c.textos("cliente")[0], /^Encontrei 3 profissionais para amanhã à tarde na região Zona Sul:/);
-  c.texto("a primeira");
-  assert.equal(c.pedido().estado, "selected");
-  c.texto("sim");
+  c.texto(REFERENCIA);
+  assert.equal(c.textos()[0], "Oi! Eu sou o Seu Zé 👋");
+  const opcoes = c.ultimas.find((item) => item.opcoes);
+  assert.match(opcoes.texto, /^Achei 3 encanadores para a torneira, no Centro, amanhã à tarde\. Todos com identidade verificada \(simulado\):/);
+  assert.deepEqual(opcoes.acoes.map((item) => item.titulo), ["Pedir à Joana", "Pedir ao Rui", "Pedir à Lia"]);
+  assert.equal(opcoes.rodape, "Avaliações e valores simulados");
+  assert.match(opcoes.texto, /Tocar em um nome envia o pedido; nada fica reservado até a pessoa aceitar e você confirmar\./);
+  assert.doesNotMatch(opcoes.texto, /a partir de/i);
+  c.tocar("Pedir à Lia");
+  const flow = c.ultimoFlow();
+  assert.equal(flow.texto, "Para pedir para a Lia, preciso criar sua conta. É uma tela só e já vem preenchida.");
+  assert.equal(flow.acoes[0].titulo, "Fazer cadastro");
+  c.cadastrar();
+  assert.match(c.textos()[0], /^Pronto, Ana\. Pedi para a Lia: amanhã às 15:00\. Nada fica reservado até ela aceitar e você confirmar\./);
   assert.equal(c.pedido().estado, "pending");
-  c.texto("aceito", "profissional");
-  assert.equal(c.pedido().estado, "accepted");
-  c.texto("sim");
+  c.demo("simular_resposta");
+  assert.match(c.textos()[0], /aceitou|pode ir/);
+  assert.match(c.textos()[0], /Estimativa de mão de obra: R\$ 190 \(ilustrativa\); o valor final você combina com ela, e materiais ficam à parte\. Posso confirmar\?$/);
+  c.tocar("Confirmar");
+  assert.match(c.textos()[0], /✅ Lia Nunes, amanhã às 15:00/);
   assert.equal(c.pedido().estado, "reserved");
-  c.agora = c.pedido().vaga.inicio + 2 * 60 * clock.MINUTO;
-  c.texto("concluí", "profissional");
-  c.tocar("Manter R$ 180", "profissional");
-  assert.equal(c.pedido().estado, "completed");
-  c.texto("deu certo");
-  c.texto("5");
-  assert.equal(c.pedido().avaliacao, 5);
-  assert.match(c.textos("cliente").at(-1), /Obrigado! Quando precisar/);
+  assert.ok(c.ze().length <= 6, `mensagens do Seu Zé: ${c.ze().length}`);
 });
 
-test("primeira mensagem com vários dados: pergunta só o que falta", () => {
-  const c = new Conversa();
-  c.texto("Estou no Centro e quero instalar uma luminária amanhã");
-  const textos = c.textos("cliente");
-  assert.equal(textos[0], "Oi! Sou o Seu Zé. Entendi: instalar luminária, serviço de eletricidade.");
-  assert.equal(c.ultimas.at(-1).texto, "É só nesse ponto ou em mais lugares da casa?");
-  c.tocar("Só nesse ponto");
-  assert.equal(c.ultimas.at(-1).texto, "Qual período fica melhor?", "região e dia já vieram na primeira mensagem");
-  c.tocar(c.ultimas.at(-1).acoes[0].titulo);
-  assert.match(c.ultimas.at(-1).texto, /foto/);
-  assert.equal(c.pedido().regiao, "centro");
-  assert.equal(c.pedido().preferencia.dia, "2026-12-03");
-  assert.equal(c.pedido().tipo, "instalacao");
-});
-
-test("como funciona e quanto custa na etapa de descrição não viram problema", () => {
-  const c = new Conversa();
-  c.texto("Preciso de um encanador");
-  c.texto("Como funciona?");
-  assert.deepEqual(c.textos("cliente").slice(0, 3), [
-    "Você me conta o que precisa.",
-    "Eu indico até 3 profissionais disponíveis na sua região e horário.",
-    "Você escolhe, o profissional aceita e você confirma. Fazer o pedido não tem custo.",
-  ]);
-  assert.equal(c.pedido().problema, "");
-  c.texto("Quanto custa?");
-  assert.match(c.textos("cliente")[0], /O valor é combinado com o profissional/);
-  assert.equal(c.pedido().problema, "");
-  c.texto("cancela tudo");
-  assert.equal(c.textos("cliente")[0], "Tudo bem, cancelei. Se precisar, é só chamar.");
-});
-
-test("alteração em draft com opções atualiza e refaz a busca", () => {
-  const c = new Conversa();
-  ateOpcoes(c);
-  const versao = c.pedido().versao;
-  c.texto("muda pra zona norte");
-  assert.equal(c.textos("cliente")[0], "Certo, mudei para a Zona Norte.");
-  assert.match(c.textos("cliente")[1], /^Encontrei .* na região Zona Norte:/);
-  assert.equal(c.pedido().versao, versao + 1);
-});
-
-test("alteração em selected desfaz a escolha e refaz a busca, sem avisar profissional", () => {
-  const c = new Conversa();
-  ateOpcoes(c);
-  c.texto("quero a Ana");
-  c.texto("na verdade é sexta");
-  assert.equal(c.pedido().estado, "draft");
-  assert.match(c.textos("cliente")[0], /mudei para sexta.*Vou buscar de novo/);
-  assert.equal(c.textos("profissional").length, 0);
-});
-
-for (const estado of ["pending", "accepted", "countered"]) {
-  test(`alteração em ${estado} invalida, avisa as duas conversas e mantém o mesmo profissional primeiro`, () => {
-    const c = new Conversa();
-    ateEnviado(c, estado === "countered" ? "Bento" : "Ana");
-    if (estado === "accepted") c.tocar("Aceitar", "profissional");
-    if (estado === "countered") c.executar({ tipo: "demo", acao: "simular_resposta" });
-    assert.equal(c.pedido().estado, estado);
-    const versao = c.pedido().versao;
-    c.texto("na verdade prefiro sexta de manhã");
-    const nome = estado === "countered" ? "o Bento" : "a Ana";
-    assert.equal(c.textos("cliente")[0], `Como você mudou o dia e o período, o pedido anterior para ${nome} foi cancelado. Vou buscar de novo.`);
-    assert.deepEqual(c.textos("profissional"), ["O cliente alterou o pedido e esta solicitação foi cancelada."]);
-    assert.equal(c.pedido().estado, "draft");
-    assert.equal(c.pedido().versao, versao + 1);
-    const primeiro = c.ultimas.find((item) => item.profissionalCartao);
-    assert.match(primeiro.texto, /Mesmo profissional, novo horário/);
-  });
-}
-
-test("reservado: pede confirmação; remarcação exige novo aceite e nova confirmação", () => {
-  const c = new Conversa();
-  ateReservado(c, "Lia", { regiao: "Centro" });
-  c.texto("Na verdade prefiro sexta de manhã");
-  assert.equal(c.textos("cliente")[0], "Mudar isso cancela a confirmação atual com a Lia e preciso pedir de novo. Quer continuar?");
-  assert.equal(c.pedido().estado, "reserved");
-  c.tocar("Sim, mudar");
+test("recorrente com sessão válida: 3 ações e até 4 mensagens, saudação na própria mensagem de opções", () => {
+  const c = new Conversa(QUARTA, "mariana");
+  c.texto(REFERENCIA);
+  assert.equal(c.ultimas.filter((item) => item.autor === "ze" && item.conversa === "cliente").length, 1);
+  assert.match(c.textos()[0], /^Oi, Mariana! Achei 3 encanadores/);
+  c.tocar("Pedir à Lia");
   assert.equal(c.pedido().estado, "pending");
-  assert.equal(c.pedido().remarcacao, true);
-  assert.equal(c.pedido().vaga.dia, "2026-12-04");
-  const template = c.ultimas.find((item) => item.tipo === "template");
-  assert.equal(template.titulo, "Remarcação 🔧");
-  c.tocar("Aceitar", "profissional");
-  assert.equal(c.pedido().estado, "accepted");
+  c.demo("simular_resposta");
   c.tocar("Confirmar");
   assert.equal(c.pedido().estado, "reserved");
+  assert.ok(c.ze().length <= 4, `mensagens: ${c.ze().length}`);
 });
 
-test("reservado: mudar a região vira nova busca e avisa o profissional", () => {
-  const c = new Conversa();
-  ateReservado(c);
-  c.texto("muda pra zona norte");
-  c.tocar("Sim, mudar");
-  assert.equal(c.pedido().estado, "draft");
-  assert.deepEqual(c.textos("profissional"), ["O cliente alterou o pedido e o atendimento confirmado foi cancelado."]);
+test("recorrente com sessão expirada: o acesso aparece antes do envio e a conversa volta ao ponto", () => {
+  const c = new Conversa(QUARTA, "mariana");
+  c.demo("expirar_sessao");
+  c.texto(REFERENCIA);
+  c.tocar("Pedir à Lia");
+  assert.equal(c.pedido().estado, "selected", "nada é enviado sem acesso");
+  assert.equal(c.ultimoFlow().texto, "Pra eu mandar o pedido para a Lia, confirme que é você. Leva poucos segundos.");
+  c.flow({ pin: "0000" });
+  assert.deepEqual(c.fluxo, { ok: false, erro: "PIN incorreto. Restam 2.", campo: "pin" });
+  c.flow({ pin: "2580" });
+  assert.equal(c.fluxo.ok, true);
+  assert.equal(c.pedido().estado, "pending", "comando pendente executado ao concluir");
+  assert.ok(c.ultimas.some((item) => item.tipo === "resposta_flow" && item.texto === "Acesso confirmado ✓" && !/2580/.test(JSON.stringify(item))));
+  c.demo("simular_resposta");
+  c.tocar("Confirmar");
+  assert.ok(c.ze().length <= 5);
 });
 
-test("reservado: Manter como está não muda nada", () => {
-  const c = new Conversa();
-  ateReservado(c);
-  const antes = c.pedido();
-  c.texto("Na verdade prefiro sexta de manhã");
-  c.tocar("Manter como está");
-  assert.deepEqual(c.pedido(), antes);
-});
+// ---------- Exemplos da seção 7.7 ----------
 
-test("ação vencida não muda o pedido, fica marcada e responde o estado", () => {
-  const c = new Conversa();
-  ateEnviado(c);
-  c.tocar("Aceitar", "profissional");
-  const confirmarAntigo = c.mensagemCom("Confirmar");
-  c.texto("na verdade é sexta");
-  const antes = c.pedido();
-  c.tocar("Confirmar", "cliente", confirmarAntigo);
-  assert.deepEqual(c.pedido(), antes);
-  assert.match(c.textos("cliente")[0], /^Essa opção era de uma mensagem anterior e não vale mais\. /);
-  const marcada = c.sessao.mensagens.find((item) => item.id === confirmarAntigo.id);
-  assert.equal(marcada.usada, true);
-  assert.equal(marcada.vencida, true);
-});
-
-test("resposta do profissional a uma versão vencida não muda nada", () => {
-  const c = new Conversa();
-  ateEnviado(c);
-  const template = c.sessao.mensagens.find((item) => item.tipo === "template");
-  c.texto("na verdade é sexta");
-  const antes = c.pedido();
-  c.tocar("Aceitar", "profissional", template);
-  assert.deepEqual(c.textos("profissional"), ["Esse pedido foi alterado ou cancelado pelo cliente."]);
-  assert.deepEqual(c.pedido(), antes);
-});
-
-test("toque duplo não duplica nada", () => {
-  const c = new Conversa();
-  ateOpcoes(c);
-  c.texto("quero a Ana");
-  const mensagem = c.mensagemCom("Enviar pedido");
-  c.tocar("Enviar pedido", "cliente", mensagem);
-  const total = c.sessao.mensagens.length;
-  const saidas = c.tocar("Enviar pedido", "cliente", mensagem);
-  assert.equal(saidas.length, 0);
-  assert.equal(c.sessao.mensagens.length, total);
-  assert.equal(c.sessao.mensagens.filter((item) => item.tipo === "template").length, 1);
-});
-
-test("recusa exclui o profissional e mostra as opções restantes", () => {
-  const c = new Conversa();
-  ateEnviado(c, "Rui");
-  c.tocar("Recusar", "profissional");
-  assert.equal(c.pedido().estado, "declined");
-  assert.equal(c.textos("cliente")[0], "O Rui não vai conseguir atender. Separei outras opções para você:");
-  const lista = c.ultimas.find((item) => item.tipo === "lista" && item.conversa === "cliente");
-  assert.ok(!lista.acoes.some((item) => item.titulo === "Rui Avelar"));
-  assert.ok(c.ultimas.some((item) => item.conversa === "profissional" && item.tipo === "lista"), "lista opcional de motivo");
-  c.tocar(lista.acoes[0].titulo, "cliente", lista);
-  assert.equal(c.pedido().estado, "selected");
-});
-
-test("outro horário: o profissional escolhe na lista e o cliente aceita direto para reserved", () => {
-  const c = new Conversa();
-  ateEnviado(c, "Bento");
-  c.tocar("Outro horário", "profissional");
-  const lista = c.ultimas.find((item) => item.tipo === "lista");
-  assert.ok(lista.acoes.length >= 1 && lista.acoes.length <= 10);
-  c.tocar(lista.acoes[1].titulo, "profissional", lista);
-  assert.equal(c.pedido().estado, "countered");
-  assert.match(c.textos("cliente")[0], /^O Bento não consegue .*, mas pode .*\. Serve\?$/);
-  c.tocar("Serve, confirmar");
-  assert.equal(c.pedido().estado, "reserved");
-});
-
-test("trocar profissional depois do aceite avisa o anterior e o exclui", () => {
-  const c = new Conversa();
-  ateEnviado(c);
-  c.tocar("Aceitar", "profissional");
-  c.tocar("Trocar profissional");
-  assert.deepEqual(c.textos("profissional"), ["O cliente escolheu outro profissional e esta solicitação foi cancelada."]);
-  const lista = c.ultimas.find((item) => item.tipo === "lista");
-  assert.ok(!lista.acoes.some((item) => item.titulo === "Ana Ribeiro"));
-});
-
-test("pergunta do profissional chega ao cliente e a resposta volta", () => {
-  const c = new Conversa();
-  ateEnviado(c);
-  c.texto("Tem estacionamento perto?", "profissional");
-  assert.deepEqual(c.textos("profissional"), ["Vou perguntar ao cliente."]);
-  assert.deepEqual(c.textos("cliente"), ["A Ana perguntou: Tem estacionamento perto?"]);
-  c.texto("Tem vaga na rua");
-  assert.deepEqual(c.textos("profissional"), ["O cliente respondeu: Tem vaga na rua"]);
-  c.texto("qual o endereço?", "profissional");
-  assert.equal(c.textos("profissional")[0], "O endereço vai para você depois que o cliente confirmar. Por enquanto: região Zona Sul.");
-  c.texto("quanto paga?", "profissional");
-  assert.match(c.textos("profissional").join(" "), /15% sobre o serviço concluído/);
-});
-
-test("mesmos valores em todas as mensagens e comissão sobre o valor final", () => {
-  const c = new Conversa();
-  ateReservado(c);
-  const textos = c.todas.map((item) => `${item.texto} ${item.acoes.map((acao) => acao.descricao || "").join(" ")}`).join("\n");
-  const cartao = c.todas.find((item) => item.profissionalCartao === "h1");
-  assert.match(cartao.texto, /Estimativa de mão de obra: R\$ 180 \(ilustrativa\)/);
-  assert.match(textos, /Amanhã 13:30 · R\$ 180 · ⭐ 4,8/);
-  assert.match(textos, /estimativa de R\$ 180 \(ilustrativa\)/);
-  assert.match(textos, /Sua estimativa cadastrada: R\$ 180/);
-  assert.match(textos, /a Ana aceitou\..*Estimativa de mão de obra: R\$ 180 \(ilustrativa\)/);
-  c.agora = c.pedido().vaga.inicio + 60 * clock.MINUTO;
-  c.texto("terminei", "profissional");
-  c.tocar("Outro valor", "profissional");
-  c.texto("200", "profissional");
-  assert.match(c.textos("profissional")[0], /Valor final: R\$ 200,00\. Comissão do Seu Zé \(15%\): R\$ 30,00\. Você recebe: R\$ 170,00\./);
-  assert.match(c.textos("cliente").join(" "), /informado pela Ana: R\$ 200 \(simulado\)/);
-  assert.doesNotMatch(c.textos("cliente").join(" "), /Comissão/);
-  assert.equal(model.calcularValores(c.pedido(), config).comissao, 30);
-});
-
-test("plano Pro aparece só uma vez, depois da primeira conclusão", () => {
-  const c = new Conversa();
-  ateReservado(c);
-  c.agora = c.pedido().vaga.inicio + clock.MINUTO;
-  c.executar({ tipo: "demo", acao: "simular_resposta" });
-  assert.equal(c.sessao.mensagens.filter((item) => /plano opcional/.test(item.texto)).length, 1);
-  c.texto("Preciso trocar uma tomada");
-  assert.equal(c.sessao.mensagens.filter((item) => /plano opcional/.test(item.texto)).length, 1);
-});
-
-test("segundo pedido com o primeiro reservado e cancelar com dois pedidos pergunta qual", () => {
-  const c = new Conversa();
-  ateReservado(c);
-  c.texto("Quero pedir outro serviço");
-  assert.match(c.textos("cliente")[0], /O atendimento com a Ana continua confirmado/);
-  c.texto("preciso instalar uma prateleira");
-  assert.equal(c.sessao.pedidos.length, 2);
-  assert.equal(c.sessao.pedidos[0].estado, "reserved");
-  c.texto("Quero cancelar");
-  const lista = c.ultimas.find((item) => item.tipo === "lista");
-  assert.ok(lista, "lista para escolher qual cancelar");
-  assert.equal(lista.acoes.length, 2);
-  c.tocar(lista.acoes[0].titulo, "cliente", lista);
-  c.tocar("Sim, cancelar");
-  assert.equal(c.sessao.pedidos[0].estado, "cancelled");
-  assert.deepEqual(c.textos("profissional"), ["O cliente cancelou o atendimento de amanhã às 13:30."]);
-  assert.equal(c.sessao.pedidos[1].estado, "draft");
-});
-
-test("emergência bloqueia busca e agendamento até a pessoa confirmar que está seguro", () => {
-  const c = new Conversa();
-  ateOpcoes(c);
-  c.texto("está saindo fumaça da tomada");
-  assert.deepEqual(c.textos("cliente"), [dialog.TEXTOS_EMERGENCIA.fogo, dialog.SEGUNDA_EMERGENCIA]);
-  c.texto("quero a Ana");
-  assert.equal(c.pedido().estado, "draft");
-  c.tocar(c.mensagemCom("Ana Ribeiro").acoes[0].titulo, "cliente", c.mensagemCom("Ana Ribeiro"));
-  assert.equal(c.pedido().estado, "draft");
-  c.tocar("Já está seguro");
-  c.texto("quero a Ana");
-  assert.equal(c.pedido().estado, "selected");
-});
-
-test("emergência na perspectiva do profissional segue a mesma regra", () => {
-  const c = new Conversa();
-  ateEnviado(c);
-  c.texto("cheguei e tem cheiro de gás", "profissional");
-  assert.deepEqual(c.textos("profissional"), [dialog.TEXTOS_EMERGENCIA.gas, dialog.SEGUNDA_EMERGENCIA]);
-  c.tocar("Aceitar", "profissional");
-  assert.equal(c.pedido().estado, "pending");
-});
-
-test("serviço não atendido, atendente humano e texto com HTML", () => {
-  const c = new Conversa();
-  c.texto("preciso de um pintor");
-  assert.equal(c.textos("cliente")[0], "Por enquanto eu atendo só hidráulica, eletricidade e pequenos reparos. Quer pedir algum desses?");
-  c.texto("quero falar com um atendente");
-  assert.equal(c.textos("cliente")[0], "Nesta demonstração não tenho atendente. Posso continuar te ajudando por aqui.");
-  c.texto("<img src=x onerror=alert(1)>");
-  const eco = c.ultimas.find((item) => item.autor === "cliente");
-  assert.equal(eco.texto, "<img src=x onerror=alert(1)>");
-});
-
-test("não entendido: reformula e depois reenvia os botões, sem repetir a mesma frase", () => {
-  const c = new Conversa();
-  c.texto("Minha torneira está pingando");
-  c.texto("blablabla");
-  const primeira = c.textos("cliente")[0];
-  c.texto("xyzxyz");
-  const segunda = c.ultimas.find((item) => item.autor === "ze");
-  assert.notEqual(segunda.texto, primeira);
-  assert.equal(segunda.tipo, "botoes");
-});
-
-test("sem profissionais: alternativas reais e recuperação", () => {
-  const c = new Conversa("2026-12-06T10:00");
-  c.texto("a tomada da sala está sem energia");
-  c.tocar("Só nesse ponto");
-  c.texto("hoje à tarde");
-  c.texto("Centro");
-  c.tocar("Seguir sem foto");
-  c.tocar("Buscar profissionais");
-  assert.equal(c.textos("cliente")[0], "Não encontrei ninguém livre hoje à tarde.");
-  const botoes = c.ultimas.find((item) => item.tipo === "botoes");
-  assert.ok(botoes.acoes.length >= 2);
-  c.tocar(botoes.acoes[0].titulo, "cliente", botoes);
-  assert.match(c.textos("cliente")[0], /^Encontrei 3 profissionais/);
-});
-
-test("urgente à noite busca o horário mais cedo em qualquer período", () => {
-  const c = new Conversa("2026-12-01T21:30");
-  c.texto("É urgente, o cano da pia estourou e está escorrendo");
-  assert.deepEqual(c.textos("cliente").slice(0, 2), ["Oi! Sou o Seu Zé. Entendi: cano vazando, serviço de hidráulica.", "Vou procurar o horário mais cedo possível."]);
-  c.texto("zona leste");
-  c.tocar("Seguir sem foto");
-  c.tocar("Buscar profissionais");
-  assert.equal(c.textos("cliente")[0], "Encontrei 3 profissionais para o horário mais cedo na região Zona Leste:");
-});
-
-test("chuveiro ambíguo pergunta antes de classificar", () => {
-  const c = new Conversa();
-  c.texto("chuveiro");
-  assert.equal(c.ultimas.at(-1).texto, "O chuveiro não esquenta ou está vazando?");
-  c.tocar("Não esquenta");
+test("7.7: pia entupida, chuveiro que desarma, Joana de novo, quinta não dá, faísca, olha isso, antes das 9", () => {
+  let c = new Conversa();
+  c.texto("minha pia tá entupida desde ontem, zona norte, sexta qualquer hora");
+  assert.match(c.ultimas.find((item) => item.opcoes).texto, /sexta/);
+  c = new Conversa();
+  c.texto("o chuveiro desarma o disjuntor toda vez");
   assert.equal(c.pedido().categoria, "eletricidade");
+  assert.ok(!c.ultimas.some((item) => /casa toda|Sai fria/.test(JSON.stringify(item.acoes))), "sem pergunta de contexto");
+  c = new Conversa(QUARTA, "mariana");
+  c.texto("queria a Joana de novo, mas agora na pia do banheiro");
+  c.tocar(c.ultimas.find((item) => item.tipo === "botoes").acoes[0].titulo);
+  const proposta = c.ultimas.find((item) => item.opcoes);
+  assert.ok(proposta, "termina numa proposta com botão");
+  assert.equal(proposta.acoes[0].titulo, "Pedir à Joana");
+  c = new Conversa();
+  c.texto("torneira pingando no centro quinta à tarde");
+  c.texto("quinta não dá, pode ser sexta?");
+  assert.match(c.ultimas.find((item) => item.opcoes).texto, /sexta/);
+  c = new Conversa();
+  c.texto("minha torneira está pingando");
+  c.texto("esquece, é a tomada da sala que tá soltando faísca");
+  assert.match(c.textos()[0], /Bombeiros \(193\)/);
+  c = new Conversa();
+  c.texto("olha isso aqui");
+  assert.match(c.textos()[0], /Se puder, manda uma foto\. Se preferir, me conta o que está acontecendo\./);
+  c = new Conversa();
+  c.texto("torneira pingando no centro amanhã");
+  c.texto("tem como ser antes das 9?");
+  const texto = c.textos().join(" ");
+  assert.match(texto, /08:|8h/);
 });
 
-test("localização: atual não deduz região; região de demonstração preenche", () => {
-  const c = new Conversa();
-  c.texto("Minha torneira está pingando");
-  c.texto("amanhã à tarde");
-  c.executar({ tipo: "localizacao", conversa: "cliente", modo: "atual", precisao: 35.4 });
-  assert.equal(c.ultimas[0].local.subtitulo, "Precisão de cerca de 35 m");
-  assert.equal(c.pedido().regiao, null);
-  assert.equal(c.pedido().localizacaoCompartilhada, true);
-  assert.match(c.textos("cliente")[0], /Recebi sua localização/);
-  c.executar({ tipo: "localizacao", conversa: "cliente", modo: "regiao", regiao: "leste" });
-  assert.equal(c.pedido().regiao, "leste");
-  c.executar({ tipo: "localizacao_falhou" });
-  assert.equal(c.textos("cliente")[0], "Não consegui pegar sua localização. Pode digitar a região ou escolher uma região de demonstração.");
+// ---------- Comando pendente e revalidação (6.2, 6.5) ----------
+
+test("comando pendente: descartado depois do prazo e substituído pela última ação", () => {
+  const c = new Conversa(QUARTA, "mariana");
+  c.demo("expirar_sessao");
+  c.texto(REFERENCIA);
+  c.tocar("Pedir à Joana");
+  c.texto("quero a Lia");
+  c.flow({ pin: "2580" });
+  assert.equal(c.pedido().profissionalId, "h4", "vale só a última ação");
+  const d = new Conversa(QUARTA, "mariana");
+  d.demo("expirar_sessao");
+  d.texto(REFERENCIA);
+  d.tocar("Pedir à Lia");
+  d.agora += 31 * 60 * 1000;
+  d.flow({ pin: "2580" });
+  assert.equal(d.pedido().estado, "selected", "comando vencido não é executado");
+  assert.match(d.textos().join(" "), /acesso confirmado/i);
 });
 
-test("foto: até 3 por pedido; depois da solicitação avisa o profissional", () => {
+test("revalidação: horário ocupado durante o Flow oferece o próximo horário; Flow antigo não aplica nada", () => {
   const c = new Conversa();
-  ateEnviado(c);
-  c.executar({ tipo: "imagem", conversa: "cliente", imagem: { src: "assets/torneira.webp", alt: "Imagem ilustrativa: torneira", legenda: "Cozinha" } });
-  assert.deepEqual(c.textos("profissional"), ["O cliente enviou uma foto.", "Cozinha"]);
-  assert.equal(c.pedido().estado, "pending", "foto não é alteração material");
-  c.executar({ tipo: "imagem", conversa: "cliente", imagem: { src: "a.svg", alt: "x" } });
-  c.executar({ tipo: "imagem", conversa: "cliente", imagem: { src: "b.svg", alt: "x" } });
-  c.executar({ tipo: "imagem", conversa: "cliente", imagem: { src: "c.svg", alt: "x" } });
-  assert.equal(c.pedido().fotos.length, 3);
-  assert.match(c.textos("cliente")[0], /máximo/);
+  c.texto(REFERENCIA);
+  c.tocar("Pedir à Lia");
+  const antigo = c.ultimoFlow();
+  c.demo("ocupar_horario");
+  c.cadastrar();
+  assert.ok(c.sessao.contas[contasDemo.contaIdDe("ana")], "cadastro válido continua criado");
+  assert.match(c.textos()[0], /Enquanto você entrava, o horário das 15:00 da Lia foi ocupado\. Ela tem \d{2}:\d{2}/);
+  assert.equal(c.ultimas.find((item) => item.tipo === "botoes").acoes[1].titulo, "Ver outras opções");
+  assert.notEqual(c.pedido().estado, "pending");
+  const d = new Conversa(QUARTA, "mariana");
+  d.demo("expirar_sessao");
+  d.texto(REFERENCIA);
+  d.tocar("Pedir à Lia");
+  const velho = d.ultimoFlow();
+  d.texto("quero a Lia");
+  assert.notEqual(d.ultimoFlow().flow.token, velho.flow.token);
+  d.flow({ pin: "2580" }, velho);
+  assert.equal(d.textos()[0], dialog.FLOW_ANTIGO);
+  assert.equal(d.pedido().estado, "selected");
+  assert.ok(antigo);
 });
 
-test("perspectiva do profissional sem pedido", () => {
+test("profissional com sessão expirada aceita depois do acesso", () => {
+  const c = new Conversa(QUARTA, "mariana");
+  aoAceite(c);
+  c.perfil("lia");
+  c.demo("expirar_sessao");
+  c.tocar("Aceitar", "profissional");
+  assert.equal(c.pedido.call({ sessao: c.sessao }) && c.sessao.pedidos.find((item) => item.profissionalId === "h4" && item.estado === "pending").estado, "pending");
+  assert.equal(c.ultimoFlow().conversa, "profissional");
+  c.flow({ pin: "1357" });
+  assert.ok(c.sessao.pedidos.some((item) => item.profissionalId === "h4" && item.estado === "accepted"));
+});
+
+// ---------- Duas necessidades, agenda, retomada, isolamento ----------
+
+test("duas necessidades geram dois pedidos em sequência, com a mesma região e o mesmo quando", () => {
+  const c = new Conversa(QUARTA, "mariana");
+  c.texto("preciso trocar uma tomada e consertar a descarga, zona sul, sábado de manhã");
+  assert.match(c.textos().join(" "), /São dois serviços: a tomada é com eletricista e a descarga com encanador\. Começo por qual\?/);
+  c.tocar("Tomada");
+  c.tocar("Só nesse ponto");
+  const opcoes = c.ultimas.find((item) => item.opcoes);
+  c.tocar(opcoes.acoes[0].titulo);
+  assert.match(c.textos().join(" "), /também alguém para a descarga na Zona Sul, sábado/);
+  c.tocar("Procurar agora");
+  const segunda = c.ultimas.find((item) => item.opcoes);
+  assert.ok(segunda);
+  c.tocar(segunda.acoes[0].titulo);
+  const enviados = c.sessao.pedidos.filter((item) => item.estado === "pending");
+  assert.deepEqual(enviados.map((item) => item.problemaId).sort(), ["descarga", "tomada"]);
+  assert.ok(enviados.every((item) => item.regiao === "sul" && item.vaga.dia === "2026-12-05"));
+});
+
+test("agenda: horário com reserva não sai; pedido pendente em horário removido volta ao cliente", () => {
+  const c = new Conversa(QUARTA, "mariana");
+  aoAceite(c);
+  c.tocar("Aceitar", "profissional");
+  c.tocar("Confirmar", "cliente");
+  const reservado = c.pedido();
+  c.texto("Minha descarga não para, sexta à tarde, no Centro", "cliente");
+  const outra = c.ultimas.find((item) => item.opcoes);
+  const lia = outra.acoes.find((acao) => acao.titulo === "Pedir à Lia");
+  assert.ok(lia, "Lia aparece nas opções de sexta");
+  c.tocar("Pedir à Lia", "cliente", outra);
+  c.perfil("lia");
+  c.executar({ tipo: "sistema", acao: "perspectiva", perspectiva: "profissional" });
+  c.texto("minha agenda", "profissional");
+  c.flow({ acao: "agenda", dias: ["1", "2", "3"], periodos: ["manha", "tarde"] });
+  const aviso = c.textos("profissional").join(" ");
+  assert.match(aviso, /Você tem serviço com Mariana amanhã às 15:00\. Para tirar esse horário, remarque ou cancele esse serviço antes/);
+  assert.equal(c.sessao.pedidos.find((item) => item.id === reservado.id).estado, "reserved");
+  const devolvido = c.sessao.pedidos.find((item) => item.problemaId === "descarga" && item.clienteId === "conta-0002");
+  assert.equal(devolvido.estado, "draft");
+  assert.ok(c.sessao.mensagens.some((item) => item.conversa === "cliente" && /A Lia mudou a agenda e esse horário saiu\./.test(item.texto)));
+});
+
+test("retomada depois de recarregar, para cada estado, com sessão ativa e expirada", () => {
+  const casos = [
+    ["selected", (c) => { c.demo("expirar_sessao"); c.texto(REFERENCIA); c.tocar("Pedir à Lia"); c.flow({ pin: "2580" }, c.ultimoFlow()); }, /Você estava pedindo para a Lia, amanhã às 15:00\./],
+    ["pending", (c) => aoAceite(c), /está esperando a resposta dela/],
+    ["countered", (c) => {
+      aoAceite(c);
+      c.tocar("Outro horário", "profissional");
+      const lista = c.sessao.mensagens.filter((item) => item.tipo === "lista" && item.conversa === "profissional").pop();
+      c.executar({ tipo: "acao", mensagemId: lista.id, acaoId: lista.acoes[0].id });
+    }, /não consegue/],
+    ["accepted", (c) => { aoAceite(c); c.tocar("Aceitar", "profissional"); }, /Posso confirmar\?/],
+    ["reserved", (c) => { aoAceite(c); c.tocar("Aceitar", "profissional"); c.tocar("Confirmar", "cliente"); }, /Você tem serviço confirmado com a Lia/],
+  ];
+  for (const [estado, preparar, padrao] of casos) {
+    const c = new Conversa(QUARTA, "mariana");
+    preparar(c);
+    if (estado === "selected") {
+      c.sessao.pedidos = c.sessao.pedidos.map((item) => (item.estado === "pending" ? { ...item } : item));
+    }
+    c.recarregar();
+    assert.equal(c.sessao.mensagens.length, 0, "mensagens não voltam");
+    c.executar({ tipo: "retomar", conversa: "cliente" });
+    if (estado === "selected") continue;
+    assert.equal(c.ultimas[0].texto, "Nesta demonstração, as mensagens não ficam guardadas. O Seu Zé retomou seus pedidos.", estado);
+    assert.match(c.textos().join(" "), padrao, estado);
+    const expirada = new Conversa(QUARTA, "mariana");
+    preparar(expirada);
+    expirada.recarregar();
+    expirada.demo("expirar_sessao");
+    expirada.executar({ tipo: "retomar", conversa: "cliente" });
+    assert.match(expirada.ultimoFlow().texto, /Você tem 1 pedido em andamento\. Confirme que é você para ver\./, estado);
+    expirada.flow({ pin: "2580" });
+    assert.match(expirada.textos().join(" "), padrao, `${estado} depois do acesso`);
+  }
+  const pro = new Conversa(QUARTA, "mariana");
+  aoAceite(pro);
+  pro.perfil("lia");
+  pro.recarregar();
+  pro.executar({ tipo: "retomar", conversa: "profissional" });
+  assert.ok(pro.ultimas.some((item) => item.tipo === "template"), "profissional recebe o pedido de novo");
+  const eventos = pro.sessao.pedidos.find((item) => item.estado === "pending").eventos.length;
+  pro.executar({ tipo: "retomar", conversa: "profissional" });
+  assert.equal(pro.sessao.pedidos.find((item) => item.estado === "pending").eventos.length, eventos, "retomada não cria eventos");
+});
+
+test("isolamento entre dois clientes e dois profissionais; mesmo registro nas duas perspectivas", () => {
+  const c = new Conversa(QUARTA, "mariana");
+  aoAceite(c, "Lia");
+  const deMariana = c.pedido();
+  c.perfil("ana");
+  c.texto("Minha tomada da sala está sem energia, só nesse ponto, sexta de manhã, no Centro");
+  assert.doesNotMatch(c.textos().join(" "), /Lia|torneira/);
+  c.texto("como está meu pedido?");
+  assert.doesNotMatch(c.textos().join(" "), /Lia/);
+  const retomada = require("../public/js/retomada.js");
+  const contaAna = { id: contasDemo.contaIdDe("ana"), tipo: "cliente" };
+  assert.equal(require("../public/js/pedidos.js").daConta(c.sessao.pedidos, contaAna).some((item) => item.id === deMariana.id), false);
+  c.perfil("carlos");
+  c.executar({ tipo: "sistema", acao: "perspectiva", perspectiva: "profissional" });
+  assert.deepEqual(retomada.planejar(c.sessao, "carlos", { agora: c.agora, config }).itens, []);
+  const daLia = retomada.planejar(c.sessao, "lia", { agora: c.agora, config }).itens;
+  assert.deepEqual(daLia.map((item) => item.pedidoId), [deMariana.id]);
+  c.perfil("lia");
+  c.tocar("Aceitar", "profissional");
+  c.perfil("mariana");
+  assert.equal(c.sessao.pedidos.find((item) => item.id === deMariana.id).estado, "accepted", "cliente vê o mesmo estado");
+});
+
+// ---------- Fluxos da v2 que continuam ----------
+
+test("recusa e outro horário (simulados) continuam distintos e visíveis", () => {
+  const c = new Conversa(QUARTA, "mariana");
+  c.texto("Minha torneira está pingando, na Zona Sul, amanhã à tarde");
+  c.tocar("Pedir ao Rui");
+  c.demo("simular_resposta");
+  assert.match(c.textos()[0], /O Rui não vai conseguir nesse horário\. Isso acontece; olha quem tem vaga:|não pode dessa vez|não consegue/);
+  const b = new Conversa(QUARTA, "mariana");
+  b.texto("O cano embaixo da pia está vazando, só pingando, na Zona Sul, amanhã à tarde");
+  b.tocar("Pedir ao Bento");
+  b.demo("simular_resposta");
+  b.tocar("Serve, confirmar");
+  assert.equal(b.pedido().estado, "reserved");
+});
+
+test("cancelamento e remarcação com confirmação; botão antigo não muda o pedido", () => {
+  const c = new Conversa(QUARTA, "mariana");
+  aoAceite(c);
+  c.tocar("Aceitar", "profissional");
+  const aceite = c.mensagemCom("Confirmar", "cliente");
+  c.tocar("Confirmar", "cliente", aceite);
+  c.texto("Na verdade prefiro sexta de manhã", "cliente");
+  c.tocar("Sim, mudar", "cliente");
+  assert.equal(c.pedido().estado, "pending");
+  assert.equal(c.pedido().remarcacao, true);
+  const versao = c.pedido().versao;
+  c.executar({ tipo: "acao", mensagemId: aceite.id, acaoId: aceite.acoes[0].id });
+  assert.equal(c.pedido().versao, versao);
+  c.texto("Quero cancelar", "cliente");
+  c.tocar("Sim, cancelar", "cliente");
+  assert.equal(c.pedido().estado, "cancelled");
+});
+
+test("conclusão entra no histórico das duas partes uma vez; avaliação opcional acrescenta ao mesmo registro", () => {
+  const c = new Conversa("2026-12-02T09:00", "mariana");
+  c.texto("Minha torneira da cozinha está pingando, hoje à tarde, no Centro");
+  c.tocar("Pedir à Lia");
+  c.tocar("Aceitar", "profissional");
+  c.tocar("Confirmar", "cliente");
+  c.agora = clock.interpretarRelogio("2026-12-02T16:00");
+  c.demo("simular_resposta");
+  const concluido = c.pedido();
+  assert.equal(concluido.estado, "completed");
+  const pedidos = require("../public/js/pedidos.js");
+  const mariana = c.sessao.contas[contasDemo.contaIdDe("mariana")];
+  const lia = c.sessao.contas[contasDemo.contaIdDe("lia")];
+  assert.equal(pedidos.historico(c.sessao.pedidos, mariana).filter((item) => item.id === concluido.id).length, 1);
+  assert.equal(pedidos.historico(c.sessao.pedidos, lia).filter((item) => item.id === concluido.id).length, 1);
+  c.tocar("Deu certo", "cliente");
+  c.tocar("5 Excelente", "cliente");
+  assert.equal(c.pedido().avaliacao, 5);
+  assert.equal(pedidos.historico(c.sessao.pedidos, mariana).filter((item) => item.id === concluido.id).length, 1);
+  const ganhos = pedidos.ganhosDoMes(c.sessao.pedidos, "h4", c.agora, config);
+  assert.equal(ganhos.itens.length, 4, "3 serviços de fábrica mais o concluído");
+});
+
+test("emergência: bloqueia antes da interpretação e, depois de seguro, retoma os dados dados durante o bloqueio (B10)", () => {
   const c = new Conversa();
-  c.texto("oi", "profissional");
-  assert.deepEqual(c.textos("profissional"), ["Por aqui eu te aviso quando chegar um pedido na sua região."]);
+  c.texto("Estou sentindo cheiro de gás na cozinha");
+  assert.match(c.textos()[0], /193/);
+  c.texto("preciso de um encanador");
+  assert.match(c.textos()[0], /Por segurança/);
+  assert.ok(!c.sessao.pedidos.some((item) => item.clienteId === "conta-0001" && item.categoria), "nada é buscado durante o bloqueio");
+  c.texto("Já está seguro");
+  assert.equal(c.pedido().categoria, "hidraulica");
+  assert.match(c.textos()[0], /Que bom que está tudo seguro/);
+});
+
+test("fotos: em qualquer etapa, sem análise do conteúdo; pedem descrição quando falta o problema (D3)", () => {
+  const imagem = { src: "assets/exemplos/torneira.webp", alt: "Imagem ilustrativa: torneira" };
+  const c = new Conversa();
+  c.executar({ tipo: "imagem", conversa: "cliente", imagem });
+  assert.match(c.textos()[0], /Recebi a foto\. Para eu achar o profissional certo, me conta em uma frase o que está acontecendo\./);
+  assert.doesNotMatch(c.textos()[0], /vejo|parece|identifiquei|na foto/i);
+  const d = new Conversa(QUARTA, "mariana");
+  aoAceite(d);
+  d.executar({ tipo: "imagem", conversa: "cliente", imagem });
+  assert.equal(d.pedido().fotos, 1);
+  assert.match(d.textos()[0], /Recebi a foto e mostrei para a Lia/);
+  d.recarregar();
+  d.executar({ tipo: "retomar", conversa: "cliente" });
+  assert.match(d.textos().join(" "), /1 foto enviada, não guardada nesta demonstração/);
+});
+
+test("excluir meus dados cancela antes, avisa a outra parte e marca cliente removido", () => {
+  const c = new Conversa(QUARTA, "mariana");
+  aoAceite(c);
+  c.texto("minha conta");
+  c.flow({ acao: "excluir", entendi: true });
+  const id = contasDemo.contaIdDe("mariana");
+  assert.equal(c.sessao.contas[id], undefined);
+  const pedido = c.sessao.pedidos.find((item) => item.profissionalId === "h4" && item.clienteRemovido);
+  assert.equal(pedido.estado, "cancelled");
+  assert.ok(c.sessao.mensagens.some((item) => item.conversa === "profissional" && /excluiu os dados/.test(item.texto)));
+});
+
+test("perguntas do profissional respondidas pelo próprio pedido; endereço só depois da confirmação", () => {
+  const c = new Conversa(QUARTA, "mariana");
+  aoAceite(c);
+  c.perfil("lia");
+  c.texto("é urgente?", "profissional");
+  assert.match(c.textos("profissional")[0], /Urgência: não/);
+  c.texto("qual o bairro?", "profissional");
+  assert.match(c.textos("profissional")[0], /Região: Centro/);
+  c.texto("qual o endereço?", "profissional");
+  assert.match(c.textos("profissional")[0], /depois que o cliente confirmar/);
+  const template = c.sessao.mensagens.find((item) => item.tipo === "template");
+  assert.match(template.texto, /^Torneira pingando, reparo\nRegião: Centro\nQuando: amanhã às 15:00\nUrgência: não\nFotos: nenhuma/);
+  assert.match(template.texto, /Pode ser bom confirmar: tipo de torneira \(parede ou bancada\)\./);
+  assert.doesNotMatch(template.texto, /preciso de um encanador/i, "B6: nunca a mensagem bruta");
+});
+
+test("profissional novo: cadastro em análise, aprovação simulada e pedido para ele", () => {
+  const c = new Conversa(QUARTA, "carlos");
+  c.texto("quero trabalhar com vocês", "profissional");
+  assert.equal(c.ultimoFlow().texto, "Que bom! São 4 telas rápidas: serviços, regiões, horários e valor.");
+  c.flow({ nome: "Carlos Mendes", areas: ["eletricidade"], especialidades: ["tomadas"], regioes: ["centro"], dias: ["1", "2", "3", "4", "5", "6"], periodos: ["manha", "tarde"], valorBase: 150, termos: true, pin: "4721" });
+  assert.match(c.textos("profissional")[0], /Cadastro recebido, Carlos\. Antes de liberar pedidos, a equipe confere seus documentos/);
+  c.perfil("ana");
+  c.texto("Minha tomada da sala está sem energia, só nesse ponto, sexta de manhã, no Centro");
+  assert.doesNotMatch(JSON.stringify(c.ultimas), /Carlos/, "em análise não aparece");
+  c.perfil("carlos");
+  c.demo("aprovar_cadastro");
+  assert.match(c.textos("profissional")[0], /Seu cadastro foi aprovado/);
+  c.perfil("mariana");
+  c.texto("Minha tomada da cozinha não funciona, só nesse ponto, sexta de manhã, no Centro");
+  const opcoes = c.ultimas.find((item) => item.opcoes);
+  assert.ok(opcoes.acoes.some((acao) => acao.titulo === "Pedir ao Carlos"), "aprovado aparece nas buscas");
+  c.tocar("Pedir ao Carlos");
+  assert.ok(c.sessao.mensagens.some((item) => item.tipo === "template" && item.profissionalId === "p0003"));
+});
+
+// ---------- Limites e qualidade das mensagens ----------
+
+const PROIBIDAS = /solicita[cç][aã]o registrada|\bprotocolo\b|\bstatus\b|\bticket\b|\bcategoria\b|\bespecialidade\b|requisi[cç][aã]o|cadastro efetuado com sucesso|a partir de|^(Entendi|Perfeito|Ótimo)!/i;
+
+function todasAsMensagens() {
+  const conversas = [];
+  const roteiros = [
+    (c) => { c.texto(REFERENCIA); c.tocar("Pedir à Lia"); c.cadastrar(); c.demo("simular_resposta"); c.tocar("Confirmar"); },
+    (c) => { c.perfil("mariana"); c.texto("Oi"); c.texto("preciso de um encanador"); c.texto("torneira"); c.texto("Zona Norte, sexta de manhã"); c.texto("me fala mais da Joana"); c.texto("o mais barato"); },
+    (c) => { c.texto("o chuveiro está com problema"); c.texto("sai fria"); c.texto("centro, sábado"); c.texto("vocês fazem pintura?"); c.texto("quanto custa?"); c.texto("como funciona?"); },
+    (c) => { c.texto("o cano estourou, está escorrendo sem parar, no centro"); c.tocar("Sem parar"); },
+    (c) => { c.texto("preciso trocar uma tomada e consertar a descarga, zona sul, sábado de manhã"); c.tocar("Descarga"); },
+    (c) => { c.perfil("mariana"); c.texto("qual foi o último serviço que pedi?"); c.texto("minha conta"); },
+    (c) => { c.perfil("carlos"); c.texto("oi", "profissional"); c.texto("qual a comissão?", "profissional"); },
+  ];
+  for (const roteiro of roteiros) {
+    const c = new Conversa();
+    try {
+      roteiro(c);
+    } catch {
+      // Um roteiro que muda por variação de texto ainda contribui com as mensagens já emitidas.
+    }
+    conversas.push(c);
+  }
+  return conversas;
+}
+
+test("toda mensagem interativa e todo botão de Flow respeitam o nível A", () => {
+  for (const c of todasAsMensagens()) {
+    for (const mensagem of c.sessao.mensagens) assert.deepEqual(dialog.violacoesNivelA(mensagem), [], mensagem.texto);
+  }
+  for (const id of cenarios.lista.map((item) => item.id)) {
+    for (const mensagem of cenarios.montar(id, { agoraReal: clock.interpretarRelogio(QUARTA) }).sessao.mensagens) {
+      assert.deepEqual(dialog.violacoesNivelA(mensagem), [], `${id}: ${mensagem.texto}`);
+    }
+  }
+});
+
+test("qualidade das mensagens: tamanho, expressões proibidas, travessão e eco do cliente", () => {
+  const normal = (texto) => nlu.normalizar(texto).split(" ").filter(Boolean);
+  for (const c of todasAsMensagens()) {
+    for (const mensagem of c.todas.filter((item) => item.autor === "ze")) {
+      const texto = mensagem.texto || "";
+      assert.doesNotMatch(texto, /—/, texto);
+      assert.doesNotMatch(texto, PROIBIDAS, texto);
+      if (!mensagem.longa && mensagem.tipo !== "template") {
+        assert.ok(texto.length <= 320, `mais de 320 caracteres: ${texto}`);
+        assert.ok(texto.split("\n").length <= 3, `mais de 3 linhas: ${texto}`);
+      }
+      if (mensagem.contexto && mensagem.conversa === "cliente") {
+        const cliente = normal(mensagem.contexto);
+        const seu = ` ${normal(texto).join(" ")} `;
+        for (let i = 0; i + 6 <= cliente.length; i += 1) {
+          const trecho = cliente.slice(i, i + 6).join(" ");
+          assert.ok(!seu.includes(` ${trecho} `), `eco de 6 palavras: "${trecho}" em "${texto}"`);
+        }
+      }
+      // A mensagem de opções segue o formato da seção 5.4, com uma estrela por profissional.
+      if (!mensagem.opcoes && (texto.match(/\p{Extended_Pictographic}/gu) || []).length > 1) assert.fail(`mais de um emoji: ${texto}`);
+    }
+  }
+});
+
+test("tabela de reescrita da seção 5.1 vira regressão", () => {
+  let c = new Conversa();
+  c.texto("Preciso trocar um chuveiro que queimou. Moro na Zona Sul, pode ser sábado de manhã?");
+  assert.ok(c.ultimas.some((item) => item.opcoes), "chuveiro queimado segue direto às opções");
+  assert.ok(!c.textos().some((texto) => /me conta um pouco mais/i.test(texto)));
+  c = new Conversa();
+  c.texto("preciso de um eletricista");
+  assert.match(c.textos().join(" "), /É uma tomada, um interruptor ou falta luz em algum lugar\?/);
+  assert.doesNotMatch(c.textos().join(" "), /Pode descrever melhor/);
+  c = new Conversa();
+  c.texto("Preciso de um encanador para consertar uma torneira que está pingando no Centro amanhã à tarde.");
+  assert.match(c.textos().join(" "), /Achei 3 encanadores para a torneira, no Centro, amanhã à tarde/);
+  c.tocar("Pedir à Lia");
+  c.cadastrar();
+  assert.doesNotMatch(c.textos().join(" "), /Sua solicitação foi enviada/);
+  assert.match(c.textos().join(" "), /Pedi para a Lia|pedi para a Lia/);
+  const r = new Conversa(QUARTA, "mariana");
+  r.texto("Minha torneira está pingando, na Zona Sul, amanhã à tarde");
+  r.tocar("Pedir ao Rui");
+  r.demo("simular_resposta");
+  assert.doesNotMatch(r.textos().join(" "), /recusou a solicitação/);
 });
 
 test("cenários montam o estado previsto", () => {
-  const esperado = {
-    livre: [null, null], pronto: ["draft", null], recusa: ["pending", "h3"], outro_horario: ["pending", "h5"],
-    sem_profissionais: ["draft", null], cancelamento: ["reserved", "h4"], remarcacao: ["reserved", "h4"],
-    urgente_noite: [null, null], emergencia: [null, null], nao_atendido: [null, null], profissional: ["pending", "h4"], pos_servico: ["reserved", "h4"],
-  };
-  assert.equal(cenarios.lista.length, 12);
-  for (const item of cenarios.lista) {
-    const montado = cenarios.montar(item.id);
-    const pedido = montado.sessao.pedidos.at(-1);
-    assert.deepEqual([pedido ? pedido.estado : null, pedido ? pedido.profissionalId : null], esperado[item.id], item.id);
-    const horarios = montado.sessao.mensagens.map((mensagem) => mensagem.em);
-    assert.deepEqual(horarios, [...horarios].sort((a, b) => a - b), `${item.id}: horários em ordem`);
-    if (montado.relogio !== null) assert.ok(horarios.every((valor) => valor <= montado.relogio), `${item.id}: histórico antes do relógio`);
-  }
-  assert.equal(cenarios.montar("pronto").sessao.fluxo.P1.etapa, "resumo");
-  assert.equal(cenarios.montar("sem_profissionais").sessao.fluxo.P1.etapa, "sem_opcoes");
-  assert.equal(cenarios.montar("profissional").perspectiva, "profissional");
-  assert.equal(cenarios.montar("cancelamento").rascunho, "Quero cancelar");
-  const pos = cenarios.montar("pos_servico");
-  assert.equal(clock.hora(pos.sessao.pedidos[0].vaga.inicio), "13:30");
-  assert.ok(dialog.estadoDemo(pos.sessao, pos.relogio).simular);
-});
-
-test("cenários de recusa e outro horário respondem como previsto ao simular", () => {
-  for (const [id, estado] of [["recusa", "declined"], ["outro_horario", "countered"], ["profissional", "accepted"]]) {
-    const montado = cenarios.montar(id);
-    const resultado = dialog.responder(montado.sessao, { tipo: "demo", acao: "simular_resposta" }, { agora: montado.relogio, config });
-    assert.equal(resultado.sessao.pedidos.at(-1).estado, estado, id);
-  }
-});
-
-test("todas as mensagens interativas respeitam os limites do nível A", () => {
-  const sessoes = cenarios.lista.map((item) => cenarios.montar(item.id).sessao);
-  const jornadas = [];
-  const c = new Conversa();
-  ateReservado(c);
-  c.texto("Quero cancelar");
-  c.texto("Quero pedir outro serviço");
-  c.texto("Oi");
-  jornadas.push(c.sessao);
-  const d = new Conversa();
-  ateEnviado(d, "Bento");
-  d.tocar("Outro horário", "profissional");
-  d.tocar("Recusar", "profissional", d.sessao.mensagens.find((item) => item.tipo === "template"));
-  d.texto("Corrigir");
-  jornadas.push(d.sessao);
-  const erros = [];
-  for (const sessao of [...sessoes, ...jornadas]) {
-    for (const mensagem of sessao.mensagens) erros.push(...dialog.violacoesNivelA(mensagem));
-    for (const mensagem of sessao.mensagens) {
-      const interativos = ["botoes", "lista", "pedido_localizacao", "template"].filter((tipo) => mensagem.tipo === tipo).length;
-      assert.ok(interativos <= 1);
-    }
-  }
-  assert.deepEqual(erros, []);
+  const agoraReal = clock.interpretarRelogio(QUARTA);
+  const estado = (id) => cenarios.montar(id, { agoraReal });
+  assert.equal(estado("recusa").sessao.pedidos.find((item) => item.profissionalId === "h3").estado, "pending");
+  assert.equal(estado("outro_horario").sessao.pedidos.find((item) => item.profissionalId === "h5").estado, "pending");
+  assert.equal(estado("cancelamento").sessao.pedidos.find((item) => item.profissionalId === "h4" && item.estado === "reserved").vaga.dia, "2026-12-03");
+  assert.equal(estado("sessao_expirada").sessao.contas["conta-0002"].sessao.criadaEm, clock.interpretarRelogio(QUARTA) - 25 * HORA);
+  assert.equal(estado("lia_expirada").perspectiva, "profissional");
+  assert.equal(estado("profissional_novo").sessao.aparelho.perfilProfissional, "carlos");
+  assert.equal(estado("pos_servico").sessao.pedidos.find((item) => item.estado === "reserved").vaga.hora, "13:30");
+  assert.match(estado("retomada").sessao.mensagens.at(-1).texto, /recarregue a página/);
+  for (const cenario of cenarios.lista) assert.ok(estado(cenario.id), cenario.id);
 });

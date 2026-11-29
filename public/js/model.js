@@ -1,8 +1,11 @@
 "use strict";
 
 /*
- * Modelo do pedido (seção 5). Funções puras: nunca alteram o pedido recebido.
+ * Modelo do pedido. Funções puras: nunca alteram o pedido recebido.
  * Transição inválida devolve o mesmo objeto.
+ *
+ * O pedido não guarda texto livre: o problema é problemaId mais códigos em
+ * detalhes, e fotos é só a quantidade (as imagens ficam na memória da página).
  */
 (function (root) {
   const SeuZe = root.SeuZe || (root.SeuZe = {});
@@ -14,7 +17,7 @@
   const CAMPOS_PREFERENCIA = Object.freeze(["dia", "periodo", "depoisDe", "antesDe", "horario"]);
   const CAMPOS_MATERIAIS = Object.freeze(["categoria", "tipo", "regiao", "urgencia", "profissionalId", ...CAMPOS_PREFERENCIA]);
   const CAMPOS_HORARIO = Object.freeze(["dia", "periodo", "depoisDe", "antesDe", "horario"]);
-  const CAMPOS_LIVRES = Object.freeze(["problema", "problemaId", "contexto", "localizacaoCompartilhada", "fotos"]);
+  const CAMPOS_LIVRES = Object.freeze(["problemaId", "detalhes", "localizacaoCompartilhada", "fotos"]);
 
   function preferenciaVazia() {
     return { dia: null, periodo: null, depoisDe: null, antesDe: null, horario: null };
@@ -22,8 +25,9 @@
 
   function congelar(pedido) {
     Object.freeze(pedido.preferencia);
-    Object.freeze(pedido.fotos);
+    Object.freeze(pedido.detalhes);
     Object.freeze(pedido.recusas);
+    Object.freeze(pedido.eventos);
     return Object.freeze(pedido);
   }
 
@@ -31,8 +35,9 @@
     return congelar({
       ...pedido,
       preferencia: { ...pedido.preferencia },
-      fotos: [...pedido.fotos],
+      detalhes: [...pedido.detalhes],
       recusas: [...pedido.recusas],
+      eventos: [...pedido.eventos],
       ...mudancas,
     });
   }
@@ -41,16 +46,17 @@
     const base = {
       id,
       versao: 1,
+      chave: null,
+      clienteId: null,
       categoria: null,
-      problema: "",
       problemaId: null,
+      detalhes: [],
       tipo: null,
-      contexto: null,
       urgencia: null,
       preferencia: preferenciaVazia(),
       regiao: null,
       localizacaoCompartilhada: false,
-      fotos: [],
+      fotos: 0,
       profissionalId: null,
       profissionalAnterior: null,
       vaga: null,
@@ -61,11 +67,24 @@
       estimativa: null,
       valorFinal: null,
       avaliacao: null,
-      problemaRelatado: null,
+      problemaRelatado: false,
+      clienteRemovido: false,
+      profissionalRemovido: false,
+      eventos: [],
+      criadoEm: null,
+      atualizadoEm: null,
       estado: "draft",
     };
     const { preferencia, ...resto } = dados;
-    return congelar({ ...base, ...resto, preferencia: { ...base.preferencia, ...(preferencia || {}) }, fotos: [...(dados.fotos || [])], recusas: [...(dados.recusas || [])] });
+    return congelar({
+      ...base, ...resto, preferencia: { ...base.preferencia, ...(preferencia || {}) },
+      detalhes: [...(dados.detalhes || [])], recusas: [...(dados.recusas || [])], eventos: [...(dados.eventos || [])],
+    });
+  }
+
+  // Acrescenta um evento ao histórico do pedido ({ tipo, em, por }), sem mudar estado.
+  function comEvento(pedido, tipo, em, por) {
+    return copiar(pedido, { eventos: [...pedido.eventos, Object.freeze({ tipo, em, por })], atualizadoEm: em });
   }
 
   // Junta o patch ao pedido, sem regras de estado. Útil para simular o resultado.
@@ -75,7 +94,7 @@
       if (Object.prototype.hasOwnProperty.call(patch, campo)) mudancas[campo] = patch[campo];
     }
     const preferencia = { ...pedido.preferencia, ...(patch.preferencia || {}) };
-    return copiar(pedido, { ...mudancas, preferencia, fotos: mudancas.fotos ? [...mudancas.fotos] : [...pedido.fotos] });
+    return copiar(pedido, { ...mudancas, preferencia, detalhes: mudancas.detalhes ? [...mudancas.detalhes] : [...pedido.detalhes] });
   }
 
   function camposAlterados(antes, depois) {
@@ -86,8 +105,8 @@
     for (const campo of CAMPOS_PREFERENCIA) {
       if (antes.preferencia[campo] !== depois.preferencia[campo]) materiais.push(campo);
     }
-    const livres = CAMPOS_LIVRES.filter((campo) => (campo === "fotos"
-      ? antes.fotos.join("|") !== depois.fotos.join("|")
+    const livres = CAMPOS_LIVRES.filter((campo) => (campo === "detalhes"
+      ? antes.detalhes.join("|") !== depois.detalhes.join("|")
       : antes[campo] !== depois[campo]));
     return { materiais, livres };
   }
@@ -229,10 +248,10 @@
     return copiar(pedido, { avaliacao: nota });
   }
 
-  function relatarProblema(pedido, texto) {
-    const valor = String(texto ?? "").trim();
-    if (pedido.estado !== "completed" || !valor) return pedido;
-    return copiar(pedido, { problemaRelatado: valor });
+  // O relato do cliente vai para a equipe (simulado); o pedido só guarda que houve relato.
+  function relatarProblema(pedido) {
+    if (pedido.estado !== "completed") return pedido;
+    return copiar(pedido, { problemaRelatado: true });
   }
 
   function emAndamento(pedido) {
@@ -273,7 +292,7 @@
 
   const model = {
     ESTADOS, FINAIS, FORA_DE_ANDAMENTO, ENVIADOS, CAMPOS_MATERIAIS, CAMPOS_PREFERENCIA, CAMPOS_HORARIO,
-    criarPedido, aplicarPatch, camposAlterados, alterar, alterarReservado, soHorario,
+    criarPedido, comEvento, aplicarPatch, camposAlterados, alterar, alterarReservado, soHorario,
     escolher, enviar, verOutras, trocarProfissional, aceitar, recusar, registrarMotivo, proporHorario, aceitarProposta,
     confirmar, concluir, cancelar, avaliar, relatarProblema, valorValido,
     emAndamento, ativoOuReservado, calcularValores, formatarMoeda,

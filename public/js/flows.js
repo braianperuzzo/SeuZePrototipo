@@ -1,0 +1,230 @@
+"use strict";
+
+/*
+ * Motor de Flows do protótipo (seção 6.2). Funções puras, sem DOM:
+ * validador dos limites do nível A, dados das telas, validação de campos,
+ * montagem da resposta e revalidação da resposta na conclusão.
+ *
+ * O data_exchange é simulado por funções locais do diálogo (dialog.responder
+ * com entradas flow_dados); nada sai do navegador.
+ */
+(function (root) {
+  const SeuZe = root.SeuZe || (root.SeuZe = {});
+  function dep(nome, caminho) {
+    return SeuZe[nome] || (typeof require === "function" ? require(caminho) : undefined);
+  }
+  const catalogo = dep("catalogo", "./data/catalogo.js");
+  const contasDemo = dep("contasDemo", "./data/contas-demo.js");
+  const definicoes = dep("definicoesFlows", "./data/flows.js");
+
+  // Limites da plataforma (seção 6.1).
+  const LIMITES = Object.freeze({
+    FOOTER: 35, INPUT_ROTULO: 20, INPUT_AJUDA: 80, INPUT_ERRO: 30, OPTIN: 120, OPTINS_POR_TELA: 5,
+    LINK: 25, LINKS_POR_TELA: 2, COMPONENTES_POR_TELA: 50, OPCOES: 10, BOTAO_CHAMADA: 20,
+  });
+  const COMPONENTES = Object.freeze(["TextHeading", "TextBody", "TextCaption", "TextInput", "Dropdown", "RadioButtonsGroup",
+    "CheckboxGroup", "ChipsSelector", "OptIn", "EmbeddedLink", "NavigationList"]);
+  const ENTRADAS = Object.freeze(["number", "passcode"]);
+
+  function errosDaDefinicao(definicao) {
+    const erros = [];
+    const ids = new Set(definicao.telas.map((tela) => tela.id));
+    for (const tela of definicao.telas) {
+      const onde = `${definicao.id}/${tela.id}`;
+      if (tela.componentes.length + (tela.rodape ? 1 : 0) > LIMITES.COMPONENTES_POR_TELA) erros.push(`${onde}: mais de 50 componentes`);
+      if (tela.rodape && Array.isArray(tela.rodape)) erros.push(`${onde}: mais de um Footer`);
+      if (tela.rodape && tela.rodape.rotulo.length > LIMITES.FOOTER) erros.push(`${onde}: Footer com mais de 35 caracteres`);
+      if (tela.rodape && tela.rodape.acao.tipo === "navigate" && tela.rodape.acao.tela !== "__voltar__" && !ids.has(tela.rodape.acao.tela)) erros.push(`${onde}: navigate para tela inexistente`);
+      let optins = 0;
+      let links = 0;
+      for (const componente of tela.componentes) {
+        if (!COMPONENTES.includes(componente.tipo)) erros.push(`${onde}: componente ${componente.tipo} não suportado`);
+        if (componente.tipo === "TextInput") {
+          if (!ENTRADAS.includes(componente.entrada)) erros.push(`${onde}: TextInput ${componente.entrada || "text"} não permitido (D8)`);
+          if ((componente.rotulo || "").length > LIMITES.INPUT_ROTULO) erros.push(`${onde}: rótulo de TextInput longo`);
+          if ((componente.ajuda || "").length > LIMITES.INPUT_AJUDA) erros.push(`${onde}: ajuda de TextInput longa`);
+        }
+        if (componente.tipo === "OptIn") {
+          optins += 1;
+          if (componente.rotulo.length > LIMITES.OPTIN) erros.push(`${onde}: OptIn com mais de 120 caracteres`);
+          if (componente.marcado) erros.push(`${onde}: OptIn marcado por padrão`);
+        }
+        if (componente.tipo === "EmbeddedLink") {
+          links += 1;
+          if (componente.rotulo.length > LIMITES.LINK) erros.push(`${onde}: EmbeddedLink com mais de 25 caracteres`);
+          if (!ids.has(componente.destino)) erros.push(`${onde}: EmbeddedLink para tela inexistente`);
+        }
+        if (Array.isArray(componente.opcoes) && componente.opcoes.length > LIMITES.OPCOES) erros.push(`${onde}: mais de 10 opções`);
+        if (componente.tipo === "NavigationList" && componente.itens && componente.itens.length > LIMITES.OPCOES) erros.push(`${onde}: NavigationList com mais de 10 itens`);
+      }
+      if (optins > LIMITES.OPTINS_POR_TELA) erros.push(`${onde}: mais de 5 OptIn`);
+      if (links > LIMITES.LINKS_POR_TELA) erros.push(`${onde}: mais de 2 EmbeddedLink`);
+    }
+    return erros;
+  }
+
+  function errosDeTodas() {
+    return definicoes.lista.flatMap(errosDaDefinicao);
+  }
+
+  function caminho(dados, chave) {
+    return String(chave).split(".").reduce((valor, parte) => (valor === null || valor === undefined ? undefined : valor[parte]), dados);
+  }
+
+  // Dados da tela: os iniciais da mensagem, os da conta e campos derivados.
+  function dadosCompletos(dadosIniciais = {}, dadosConta = {}, valores = {}, extra = {}) {
+    const dados = { ...dadosIniciais, ...dadosConta, ...extra };
+    if (dados.pin) dados.pinEspacado = String(dados.pin).split("").join(" ");
+    if (dados.preferencias) dados.preferencias = { ...dados.preferencias, lembrarTexto: dados.preferencias.lembrar ? "sim" : "nao", periodo: dados.preferencias.periodo || "" };
+    if (dados.agenda) dados.agenda = { ...dados.agenda, diasTexto: (dados.agenda.dias || []).map(String) };
+    if (dados.perfil) {
+      dados.perfil = {
+        ...dados.perfil, naoEditavel: !dados.perfil.editavel,
+        verificadoTexto: dados.perfil.verificado ? "Identidade verificada pela equipe (simulado)." : "Identidade ainda não verificada.",
+      };
+    }
+    if (dados.historico) dados.historicoLinhas = dados.historico.map((item) => `${item.titulo} · ${item.descricao}`);
+    if (dados.pedidos) dados.pedidosLinhas = dados.pedidos.map((item) => `${item.titulo} · ${item.descricao}`);
+    const areas = Array.isArray(valores.areas) ? valores.areas : [];
+    const chaves = new Set();
+    for (const problema of catalogo.problemas) if (areas.includes(problema.categoria) && problema.especialidade) chaves.add(problema.especialidade);
+    dados.especialidadesDasAreas = [...chaves].slice(0, 10).map((id) => ({ id, titulo: catalogo.especialidades[id] }));
+    if (dados.emAndamento && valores.__pedido) {
+      const pedido = dados.emAndamento.find((item) => item.id === valores.__pedido);
+      if (pedido) dados.pedidoSelecionado = { ...pedido, acoes: pedido.acoes.map((acao) => ({ id: acao.texto, titulo: acao.titulo })) };
+    }
+    return dados;
+  }
+
+  function preencher(texto, dados) {
+    return String(texto || "").replace(/\{\{([\w.]+)\}\}/g, (_, chave) => {
+      const valor = caminho(dados, chave);
+      return valor === undefined || valor === null ? "" : String(valor);
+    });
+  }
+
+  function visivel(componente, dados) {
+    if (componente.visivelSe && !caminho(dados, componente.visivelSe)) return false;
+    if (componente.ocultoSe && caminho(dados, componente.ocultoSe)) return false;
+    return true;
+  }
+
+  function componentesVisiveis(tela, dados) {
+    return tela.componentes.filter((componente) => visivel(componente, dados));
+  }
+
+  function opcoesDe(componente, dados) {
+    if (componente.opcoes) return componente.opcoes;
+    if (componente.itens) return componente.itens;
+    if (componente.fonte) {
+      const valor = caminho(dados, componente.fonte);
+      if (Array.isArray(valor)) return valor.map((item) => (typeof item === "string" ? { id: item, titulo: item } : item));
+    }
+    return [];
+  }
+
+  function linhasDe(componente, dados) {
+    if (!componente.fonte) return [preencher(componente.texto, dados)];
+    const valor = caminho(dados, componente.fonte);
+    if (Array.isArray(valor) && valor.length) return valor.map(String);
+    return componente.vazio ? [componente.vazio] : [];
+  }
+
+  function valorInicial(componente, dados) {
+    if (!componente.inicial) return componente.tipo === "CheckboxGroup" || componente.tipo === "ChipsSelector" ? [] : componente.tipo === "OptIn" ? false : "";
+    const valor = caminho(dados, componente.inicial);
+    if (componente.tipo === "CheckboxGroup" || componente.tipo === "ChipsSelector") return Array.isArray(valor) ? valor.map(String) : [];
+    return valor === null || valor === undefined ? "" : String(valor);
+  }
+
+  function telaPorId(definicao, id) {
+    return definicao.telas.find((tela) => tela.id === id) || null;
+  }
+
+  // Erros por campo, com mensagem de até 30 caracteres.
+  function validarTela(tela, valores, dados) {
+    const erros = {};
+    for (const componente of componentesVisiveis(tela, dados)) {
+      if (!componente.nome || componente.tipo === "NavigationList") continue;
+      const valor = valores[componente.nome];
+      const vazio = valor === undefined || valor === null || valor === "" || valor === false || (Array.isArray(valor) && !valor.length);
+      if (componente.obrigatorio && vazio) {
+        erros[componente.nome] = componente.tipo === "OptIn" ? "Marque para continuar" : componente.tipo === "CheckboxGroup" ? "Escolha pelo menos um" : "Campo obrigatório";
+        continue;
+      }
+      if (componente.tipo === "TextInput" && !vazio) {
+        if (componente.entrada === "passcode" && !new RegExp(`^\\d{${componente.comprimento || 4}}$`).test(String(valor))) erros[componente.nome] = "Digite os 4 dígitos";
+        if (componente.entrada === "number") {
+          const numero = Number(valor);
+          if (!Number.isInteger(numero)) erros[componente.nome] = "Digite só números";
+          else if (numero < componente.minimo || numero > componente.maximo) erros[componente.nome] = `Entre ${componente.minimo} e ${componente.maximo}`;
+        }
+      }
+    }
+    for (const chave of Object.keys(erros)) erros[chave] = erros[chave].slice(0, LIMITES.INPUT_ERRO);
+    return erros;
+  }
+
+  function converter(nome, valor) {
+    if (nome === "lembrar") return valor === true || valor === "sim";
+    if (nome === "valorBase") return Number(valor);
+    if (nome === "periodo") return valor || null;
+    return valor;
+  }
+
+  function montarResposta(acao, valores, dados) {
+    const resposta = { ...(acao.resposta || {}) };
+    for (const campo of acao.campos || []) if (valores[campo] !== undefined) resposta[campo] = converter(campo, valores[campo]);
+    for (const campo of acao.dados || []) if (dados[campo] !== undefined) resposta[campo] = dados[campo];
+    return resposta;
+  }
+
+  const ehLista = (valor) => Array.isArray(valor);
+  const dentro = (lista, permitidos) => ehLista(lista) && lista.every((item) => permitidos.includes(item));
+
+  // Revalidação dos campos na conclusão (nenhum texto livre é aceito).
+  function validarResposta(definicao, resposta) {
+    const falha = (erro, campo) => ({ ok: false, erro, campo });
+    const regioes = catalogo.ordemRegioes;
+    switch (definicao.id) {
+      case "cadastro_cliente":
+        if (!contasDemo.nomesClientes.includes(resposta.nome)) return falha("Escolha um nome da lista", "nome");
+        if (!regioes.includes(resposta.regiao)) return falha("Escolha uma região", "regiao");
+        if (resposta.termos !== true) return falha("Marque para continuar", "termos");
+        return { ok: true };
+      case "acesso":
+        return /^\d{4}$/.test(String(resposta.pin || "")) ? { ok: true } : falha("Digite os 4 dígitos", "pin");
+      case "cadastro_profissional": {
+        if (!contasDemo.nomesProfissionais.includes(resposta.nome)) return falha("Escolha um nome da lista", "nome");
+        if (!dentro(resposta.areas, catalogo.ordemCategorias) || !resposta.areas.length) return falha("Escolha pelo menos um", "areas");
+        if (resposta.especialidades && !dentro(resposta.especialidades, Object.keys(catalogo.especialidades))) return falha("Especialidade inválida", "especialidades");
+        if (!dentro(resposta.regioes, regioes) || !resposta.regioes.length) return falha("Escolha pelo menos um", "regioes");
+        if (!dentro(resposta.dias, ["1", "2", "3", "4", "5", "6"]) || !resposta.dias.length) return falha("Escolha pelo menos um", "dias");
+        if (!dentro(resposta.periodos, ["manha", "tarde"]) || !resposta.periodos.length) return falha("Escolha pelo menos um", "periodos");
+        if (!Number.isInteger(resposta.valorBase) || resposta.valorBase < 80 || resposta.valorBase > 400) return falha("Entre 80 e 400", "valorBase");
+        if (resposta.termos !== true) return falha("Marque para continuar", "termos");
+        return { ok: true };
+      }
+      case "conta_cliente":
+        if (resposta.acao === "dados" && (!contasDemo.nomesClientes.includes(resposta.nome) || !regioes.includes(resposta.regiao))) return falha("Dados inválidos", "nome");
+        if (resposta.acao === "preferencias" && ![null, "manha", "tarde"].includes(resposta.periodo ?? null)) return falha("Período inválido", "periodo");
+        if (resposta.acao === "excluir" && resposta.entendi !== true) return falha("Marque para continuar", "entendi");
+        if (resposta.acao === "texto" && (typeof resposta.texto !== "string" || resposta.texto.length > 120)) return falha("Escolha uma ação", "texto");
+        return ["texto", "dados", "preferencias", "encerrar", "excluir"].includes(resposta.acao) ? { ok: true } : falha("Ação inválida", null);
+      case "conta_profissional":
+        if (resposta.acao === "agenda" && (!dentro(resposta.dias, ["1", "2", "3", "4", "5", "6"]) || !resposta.dias.length || !dentro(resposta.periodos, ["manha", "tarde"]) || !resposta.periodos.length)) return falha("Escolha dias e períodos", "dias");
+        if (resposta.acao === "perfil" && (!dentro(resposta.regioes, regioes) || !resposta.regioes.length || !Number.isInteger(resposta.valorBase) || resposta.valorBase < 80 || resposta.valorBase > 400)) return falha("Dados inválidos", "regioes");
+        if (resposta.acao === "excluir" && resposta.entendi !== true) return falha("Marque para continuar", "entendi");
+        return ["texto", "agenda", "perfil", "encerrar", "excluir"].includes(resposta.acao) ? { ok: true } : falha("Ação inválida", null);
+      default:
+        return falha("Formulário desconhecido", null);
+    }
+  }
+
+  const flows = {
+    LIMITES, COMPONENTES, errosDaDefinicao, errosDeTodas, dadosCompletos, preencher, componentesVisiveis, opcoesDe, linhasDe,
+    valorInicial, telaPorId, validarTela, montarResposta, validarResposta, caminho,
+  };
+  SeuZe.flows = flows;
+  if (typeof module === "object" && module.exports) module.exports = flows;
+})(globalThis);

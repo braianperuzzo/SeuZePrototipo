@@ -1,8 +1,9 @@
 "use strict";
 
 /*
- * Testes estáticos (seções 10.4 e 12.5): segurança, privacidade, CSP,
- * relógio centralizado, textos sem travessão longo e controles com ação.
+ * Testes estáticos (v2 e seção 13.7 da v3): segurança, privacidade, CSP,
+ * relógio centralizado, armazenamento só em armazenamento.js, textos sem
+ * travessão longo, sem menção a IA e controles com ação.
  */
 const assert = require("node:assert/strict");
 const { readFileSync, readdirSync, statSync } = require("node:fs");
@@ -47,12 +48,31 @@ test("sem módulos ES: nem import/export nem type=module", () => {
   }
 });
 
-test("nenhuma API de rede ou armazenamento", () => {
-  const proibidos = [/\bfetch\s*\(/, /XMLHttpRequest/, /\bWebSocket\b/, /sendBeacon/, /localStorage/, /sessionStorage/, /indexedDB/i, /document\.cookie/, /\bEventSource\b/];
+test("nenhuma API de rede; localStorage só em armazenamento.js", () => {
+  const proibidos = [/\bfetch\s*\(/, /XMLHttpRequest/, /\bWebSocket\b/, /sendBeacon/, /sessionStorage/, /indexedDB/i, /document\.cookie/, /\bEventSource\b/];
+  let usos = 0;
   for (const arquivo of scripts) {
     const codigo = semComentarios(ler(arquivo));
     for (const padrao of proibidos) assert.doesNotMatch(codigo, padrao, `${nome(arquivo)}: ${padrao}`);
+    if (/localStorage/.test(codigo)) {
+      assert.equal(nome(arquivo), "public/js/armazenamento.js", `localStorage fora do módulo: ${nome(arquivo)}`);
+      usos += 1;
+    }
   }
+  assert.equal(usos, 1, "armazenamento.js usa localStorage");
+});
+
+test("interface sem menção a inteligência artificial e valores sem 'a partir de'", () => {
+  const alvos = [...arquivos(publico, (caminho) => /\.(js|html)$/.test(caminho))];
+  for (const arquivo of alvos) {
+    const strings = [...semComentarios(ler(arquivo)).matchAll(/(["'`])((?:\\.|(?!\1)[^\\])*)\1/g)].map((item) => item[2]).join("\n");
+    const texto = arquivo.endsWith(".html") ? ler(arquivo) : strings;
+    assert.doesNotMatch(texto, /intelig[eê]ncia artificial|\bIA\b|\bAI\b/, nome(arquivo));
+    assert.doesNotMatch(texto, /a partir de R\$|a partir de \$\{/i, nome(arquivo));
+  }
+  const css = ler(join(publico, "css", "styles.css"));
+  assert.doesNotMatch(css + html, /demo-flutuante/, "botão Demo flutuante da v2 removido (B12)");
+  assert.match(html, /class="faixa-demo"/);
 });
 
 test("data e hora só pelo relógio: nada de new Date() vazio ou Date.now() fora de clock.js", () => {
@@ -130,7 +150,18 @@ test("ordem dos scripts respeita as dependências", () => {
   antes("clock.js", "agenda.js");
   antes("data/catalogo.js", "nlu.js");
   antes("model.js", "dialog.js");
-  antes("nlu.js", "dialog.js");
+  antes("nlu.js", "interpretacao-regras.js");
+  antes("interpretacao-regras.js", "interpretacao.js");
+  antes("esquema-interpretacao.js", "interpretacao.js");
+  antes("interpretacao.js", "dialog.js");
+  antes("data/contas-demo.js", "contas.js");
+  antes("data/flows.js", "flows.js");
+  antes("contas.js", "dialog.js");
+  antes("pedidos.js", "retomada.js");
+  antes("retomada.js", "dialog.js");
+  antes("flows.js", "dialog.js");
+  antes("armazenamento.js", "app.js");
+  antes("ui/flow.js", "app.js");
   antes("dialog.js", "cenarios.js");
   antes("store.js", "app.js");
   antes("ui/icones.js", "ui/mensagens.js");

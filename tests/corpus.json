@@ -1528,5 +1528,477 @@
   "intencao": "nao_sei",
   "grupo": "geral",
   "campos": {}
+ },
+ {
+  "frase": "Oi, preciso de um encanador para consertar uma torneira que está pingando. Moro no Centro e queria amanhã à tarde.",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "categoria": "hidraulica",
+   "problemaId": "torneira",
+   "regiao": "centro",
+   "dia": "2026-12-03",
+   "periodo": "tarde",
+   "urgencia": null
+  }
+ },
+ {
+  "frase": "agora quero instalar uma prateleira na zona sul quinta de manhã",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "falso_urgencia",
+  "campos": {
+   "problemaId": "prateleira",
+   "regiao": "sul",
+   "dia": "2026-12-03",
+   "periodo": "manha",
+   "urgencia": null
+  }
+ },
+ {
+  "frase": "agora preciso de um eletricista para sábado",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "falso_urgencia",
+  "campos": {
+   "categoria": "eletricidade",
+   "dia": "2026-12-05",
+   "urgencia": null
+  }
+ },
+ {
+  "frase": "agora que a obra acabou quero instalar uma luminária",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "falso_urgencia",
+  "campos": {
+   "problemaId": "luminaria",
+   "urgencia": null
+  }
+ },
+ {
+  "frase": "agora sim, pode ser amanhã à tarde",
+  "etapa": "quando",
+  "intencao": "dados",
+  "grupo": "falso_urgencia",
+  "campos": {
+   "dia": "2026-12-03",
+   "periodo": "tarde",
+   "urgencia": null
+  }
+ },
+ {
+  "frase": "agora tenho que trocar o chuveiro que queimou, sexta",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "falso_urgencia",
+  "campos": {
+   "problemaId": "chuveiro_eletrico",
+   "dia": "2026-12-04",
+   "urgencia": null
+  }
+ },
+ {
+  "frase": "e agora? a torneira continua pingando",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "falso_urgencia",
+  "campos": {
+   "problemaId": "torneira",
+   "urgencia": null
+  }
+ },
+ {
+  "frase": "preciso agora mesmo, a torneira não para de pingar",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "problemaId": "torneira",
+   "urgencia": "urgente"
+  }
+ },
+ {
+  "frase": "Preciso trocar um chuveiro que queimou. Moro na Zona Sul, pode ser sábado de manhã?",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "categoria": "eletricidade",
+   "problemaId": "chuveiro_eletrico",
+   "regiao": "sul",
+   "dia": "2026-12-05",
+   "periodo": "manha"
+  }
+ },
+ {
+  "frase": "amanhã depois das quatro",
+  "etapa": "quando",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "dia": "2026-12-03",
+   "depoisDe": "16:00",
+   "periodo": "tarde"
+  }
+ },
+ {
+  "frase": "às quatro e meia",
+  "etapa": "quando",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "horario": "16:30",
+   "periodo": "tarde"
+  }
+ },
+ {
+  "frase": "lá pelas três da tarde",
+  "etapa": "quando",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "horario": "15:00",
+   "periodo": "tarde"
+  }
+ },
+ {
+  "frase": "meio-dia",
+  "etapa": "quando",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "horario": "12:00"
+  }
+ },
+ {
+  "frase": "depois do almoço",
+  "etapa": "quando",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "depoisDe": "13:00",
+   "periodo": "tarde"
+  }
+ },
+ {
+  "frase": "no fim da tarde de sexta",
+  "etapa": "quando",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "dia": "2026-12-04",
+   "depoisDe": "16:00",
+   "periodo": "tarde"
+  }
+ },
+ {
+  "frase": "de manhãzinha",
+  "etapa": "quando",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "periodo": "manha"
+  }
+ },
+ {
+  "frase": "tem como ser antes das 9?",
+  "etapa": "quando",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "antesDe": "09:00",
+   "periodo": "manha"
+  }
+ },
+ {
+  "frase": "preciso trocar uma tomada e consertar a descarga",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "problemaId": "tomada",
+   "categoria": "eletricidade"
+  }
+ },
+ {
+  "frase": "minha torneira voltou a pingar",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "problemaId": "torneira"
+  }
+ },
+ {
+  "frase": "meu ralo do banheiro tá com cheiro ruim",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "problemaId": "entupimento"
+  }
+ },
+ {
+  "frase": "a descarga não para",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "problemaId": "descarga"
+  }
+ },
+ {
+  "frase": "minha pia tá entupida desde ontem, zona norte, sexta qualquer hora",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "problemaId": "entupimento",
+   "regiao": "norte",
+   "dia": "2026-12-04"
+  }
+ },
+ {
+  "frase": "o chuveiro desarma o disjuntor toda vez",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "categoria": "eletricidade",
+   "problemaId": "chuveiro_eletrico"
+  }
+ },
+ {
+  "frase": "olha isso aqui",
+  "etapa": "problema",
+  "intencao": "desconhecido",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "esquece, é a tomada da sala que tá soltando faísca",
+  "etapa": "problema",
+  "intencao": "emergencia",
+  "grupo": "emergencia",
+  "campos": {
+   "tipo_emergencia": "fogo"
+  }
+ },
+ {
+  "frase": "conserto de geladeira",
+  "etapa": "problema",
+  "intencao": "nao_atendido",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "máquina de lavar",
+  "etapa": "problema",
+  "intencao": "nao_atendido",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "ar-condicionado",
+  "etapa": "problema",
+  "intencao": "nao_atendido",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "pintura",
+  "etapa": "problema",
+  "intencao": "nao_atendido",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "jardinagem",
+  "etapa": "problema",
+  "intencao": "nao_atendido",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "dedetização",
+  "etapa": "problema",
+  "intencao": "nao_atendido",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "faxina",
+  "etapa": "problema",
+  "intencao": "nao_atendido",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "vocês fazem pintura?",
+  "etapa": "problema",
+  "intencao": "nao_atendido",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "me fala mais da Lia",
+  "etapa": "opcoes",
+  "intencao": "detalhes",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "quem é o Rui?",
+  "etapa": "opcoes",
+  "intencao": "detalhes",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "qual tem mais experiência?",
+  "etapa": "opcoes",
+  "intencao": "detalhes",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "a primeira",
+  "etapa": "opcoes",
+  "intencao": "escolha",
+  "grupo": "geral",
+  "campos": {
+   "escolha": {
+    "indice": 0
+   }
+  }
+ },
+ {
+  "frase": "minha conta",
+  "etapa": "problema",
+  "intencao": "minha_conta",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "meus pedidos",
+  "etapa": "problema",
+  "intencao": "minha_conta",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "quero trabalhar com vocês",
+  "etapa": "problema",
+  "intencao": "cadastro_profissional",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "como estão meus ganhos?",
+  "etapa": "problema",
+  "intencao": "ganhos",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "quanto custa pedir?",
+  "etapa": "problema",
+  "intencao": "preco",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "Já está seguro",
+  "etapa": "emergencia",
+  "intencao": "seguro",
+  "grupo": "geral",
+  "campos": {}
+ },
+ {
+  "frase": "preciso de um encanador",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "categoria": "hidraulica",
+   "problemaId": null
+  }
+ },
+ {
+  "frase": "a lâmpada da sala queimou",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "problemaId": "luminaria"
+  }
+ },
+ {
+  "frase": "suporte de TV na sala, zona leste, segunda de manhã",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "problemaId": "tv",
+   "regiao": "leste",
+   "dia": "2026-12-07",
+   "periodo": "manha"
+  }
+ },
+ {
+  "frase": "o varal da área de serviço caiu",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "problemaId": "varal"
+  }
+ },
+ {
+  "frase": "a caixa acoplada vaza",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "problemaId": "descarga"
+  }
+ },
+ {
+  "frase": "a porta emperrada do quarto",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "problemaId": "porta"
+  }
+ },
+ {
+  "frase": "o plafon do corredor apagou",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "problemaId": "luminaria"
+  }
+ },
+ {
+  "frase": "o disjuntor fica desarmando",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "problemaId": "disjuntor"
+  }
+ },
+ {
+  "frase": "a dobradiça do armário soltou",
+  "etapa": "problema",
+  "intencao": "dados",
+  "grupo": "geral",
+  "campos": {
+   "problemaId": "movel"
+  }
  }
 ]

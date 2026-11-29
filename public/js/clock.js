@@ -91,6 +91,27 @@
         const atual = ms();
         if (alvo > atual) deslocamento += alvo - atual;
       },
+      // Estado guardável do relógio da demonstração (sem nada do aparelho além do instante simulado).
+      estado() {
+        return { modo, origem: modo === "url" && pontoUrl !== null ? String(pontoUrl) : null, agoraMs: ms(), deslocamentoMs: deslocamento };
+      },
+      /*
+       * Retoma o relógio guardado sem voltar no tempo: mesma origem continua de
+       * onde parou; cenário continua no instante do cenário. Origem diferente
+       * (outro ?relogio= na URL) começa do ponto novo.
+       */
+      restaurar(guardado) {
+        if (!guardado || typeof guardado.agoraMs !== "number") return;
+        if (pontoUrl !== null) {
+          if (guardado.modo === "url" && guardado.origem === String(pontoUrl)) this.avancarPara(guardado.agoraMs);
+          return;
+        }
+        if (guardado.modo === "cenario") {
+          fixar("cenario", guardado.agoraMs);
+          return;
+        }
+        if (guardado.modo === "real" && guardado.deslocamentoMs > 0) this.avancarPara(lerReal() + guardado.deslocamentoMs);
+      },
     };
   }
 

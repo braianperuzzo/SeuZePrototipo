@@ -27,8 +27,20 @@
     MAX_OPCOES: 3,
     MAX_FOTOS: 3,
     LIMITE_MENSAGEM: 1000,
-    // Tempo de "digitando…" antes de cada mensagem do Seu Zé.
-    DIGITACAO_MS: Object.freeze({ minimo: 800, porCaractere: 25, maximo: 2000 }),
+    // Ritmo da conversa (seção 5.9): "digitando…" antes da primeira mensagem de cada resposta.
+    DIGITACAO_MS: Object.freeze({ minimo: 500, porCaractere: 12, maximo: 1400 }),
+    PAUSA_LEITURA_MS: 400,
+    INTERVALO_LOTE_MS: 350,
+    // Sessão do Seu Zé (não tem relação com a janela de atendimento de 24 h da Meta).
+    SESSAO_HORAS: 24,
+    TENTATIVAS_PIN: 3,
+    BLOQUEIO_MIN: 15,
+    // Prazo de um comando que espera cadastro ou acesso.
+    PENDENTE_MIN: 30,
+    // Abaixo desta confiança no problema, o Seu Zé pergunta com opções em vez de assumir.
+    CONFIANCA_MINIMA: 0.6,
+    // Interpretador de mensagens. Único valor nesta versão: "regras" (simulado por regras locais).
+    INTERPRETADOR: "regras",
     TIMEOUT_LOCALIZACAO_MS: 10000,
     // Premissas do Business Plan, a validar. Não são fatos de mercado.
     COMISSAO: 0.15,
