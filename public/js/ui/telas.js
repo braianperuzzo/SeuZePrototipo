@@ -153,7 +153,7 @@
     sobre.appendChild(el("h3", "perfil-subtitulo", "Sobre esta conta"));
     sobre.appendChild(el("p", null, "Conta de demonstração do projeto acadêmico ZeTech (MBA FIAP). Profissionais, valores, avaliações e respostas são fictícios. Nenhuma contratação real."));
     sobre.appendChild(el("p", null, "O entendimento das mensagens é simulado por regras locais. Quando precisar, a equipe da ZeTech entra na conversa; nesta demonstração, as mensagens da equipe também são simuladas."));
-    sobre.appendChild(el("p", null, "Ficam guardados só neste navegador os dados da demonstração escolhidos em listas, o PIN e os pedidos. Nome, e-mail e ponto de referência digitados somem ao recarregar. Para apagar tudo, use Excluir meus dados em Minha conta."));
+    sobre.appendChild(el("p", null, "Ficam guardados só neste navegador o nome e o e-mail inventados da conta, uma versão protegida da senha, as escolhas feitas em listas e os pedidos. Mensagens, fotos, áudios e ponto de referência não são guardados. Para apagar tudo, use Excluir meus dados em Minha conta."));
     caixa.appendChild(sobre);
 
     const midia = bloco("perfil-midia");

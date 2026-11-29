@@ -26,7 +26,7 @@
   const filtro = { busca: "", area: "" };
   let assinaturaCorpo = "";
 
-  const SESSAO = { ativa: "sessão ativa", expirada: "sessão expirada", encerrada: "sessão encerrada", bloqueada: "acesso bloqueado", sem_conta: "sem conta", nova: "sessão ativa ao abrir" };
+  const SESSAO = { ativa: "sessão ativa", expirada: "sessão expirada", encerrada: "sessão encerrada", bloqueada: "acesso bloqueado", sem_conta: "sem conta", nova: "sessão ativa ao abrir", outra_aba: "sessão em outra aba" };
   const AREAS = [["", "Todas as áreas"], ["hidraulica", "Hidráulica"], ["eletricidade", "Eletricidade"], ["reparos", "Pequenos reparos"]];
 
   function painel() {
@@ -141,8 +141,10 @@
     textos.appendChild(el("span", "demo-perfil-nome", perfil.nomeAtual || perfil.nome));
     textos.appendChild(el("span", "demo-perfil-detalhe", `${perfil.descricao} · ${SESSAO[perfil.sessao] || ""}`));
     item.appendChild(textos);
-    if (perfil.pin) item.appendChild(el("span", "demo-perfil-pin", `PIN ${perfil.pin}`));
-    item.setAttribute("aria-label", `${perfil.nomeAtual || perfil.nome}, ${perfil.descricao}, ${SESSAO[perfil.sessao] || ""}${perfil.pin ? `, PIN ${perfil.pin.split("").join(" ")}` : ""}`);
+    // V5: nenhuma senha aparece aqui; só se a conta tem senha própria.
+    const marcaAcesso = perfil.senhaPropria ? "com senha" : "";
+    if (marcaAcesso) item.appendChild(el("span", "demo-perfil-pin", marcaAcesso));
+    item.setAttribute("aria-label", `${perfil.nomeAtual || perfil.nome}, ${perfil.descricao}, ${SESSAO[perfil.sessao] || ""}${marcaAcesso ? `, ${marcaAcesso}` : ""}`);
     item.addEventListener("click", () => executar("perfil", perfil.id, item));
     const linha = el("li");
     linha.appendChild(item);
@@ -257,7 +259,9 @@
     const sessao = [];
     if (estado.sessaoAtiva === "ativa") sessao.push(botao("Expirar sessão agora", "expirar"));
     sessao.push(botao("Avançar 24 h", "avancar24"));
-    if (estado.bloqueada) sessao.push(botao("Desbloquear PIN", "desbloquear"));
+    if (estado.bloqueada) sessao.push(botao("Desbloquear acesso", "desbloquear"));
+    // Perfil de fábrica, que não tem senha própria: o coordenador restaura o acesso (D5).
+    if (estado.sessaoAtiva !== "ativa" && estado.sessaoAtiva !== "sem_conta" && estado.semSenhaPropria) sessao.push(botao("Restaurar acesso", "restaurar_acesso"));
     caixa.appendChild(el("h4", "painel-subtitulo", "Sessão"));
     const linhaSessao = el("div", "painel-botoes");
     sessao.forEach((item) => linhaSessao.appendChild(item));
@@ -323,7 +327,7 @@
   // Só refaz o corpo quando algo que ele mostra mudou, para não roubar o foco nem a rolagem.
   function assinatura() {
     return JSON.stringify([estado.perspectiva, estado.perfilCliente, estado.perfilProfissional, estado.tema, estado.atendimento,
-      estado.atendimentos.map((item) => [item.id, item.situacao]), estado.perfis.map((perfil) => [perfil.id, perfil.sessao, perfil.descricao, perfil.pin, perfil.nomeAtual]),
+      estado.atendimentos.map((item) => [item.id, item.situacao]), estado.perfis.map((perfil) => [perfil.id, perfil.sessao, perfil.descricao, perfil.senhaPropria, perfil.nomeAtual]),
       estado.sessaoAtiva, estado.bloqueada, estado.podeAprovar, estado.podeOcupar, estado.relogio, estado.versao]);
   }
 

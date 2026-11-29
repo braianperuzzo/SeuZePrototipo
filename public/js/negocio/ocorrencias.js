@@ -1,0 +1,110 @@
+"use strict";
+
+/*
+ * Ocorrências com protocolo (D3 e "Operação assistida" da V5). Abertas por
+ * cliente ou profissional, antes ou depois da conclusão. Status:
+ * aberta → em_analise → aguardando_parte | aguardando_provedor → resolvida,
+ * com motivo e retorno; reabrir conserva o protocolo. Toda decisão registra
+ * autor e fundamento. A descrição livre não é guardada no navegador: fica só
+ * na memória da conversa; o registro guarda o motivo por código.
+ */
+(function (root) {
+  const SeuZe = root.SeuZe || (root.SeuZe = {});
+
+  const MOTIVOS = Object.freeze({
+    atraso: "Atraso",
+    falta_profissional: "Profissional não compareceu",
+    ausencia_cliente: "Cliente ausente",
+    divergencia_valor: "Divergência de valor",
+    servico_incompleto: "Serviço incompleto",
+    comportamento: "Comportamento",
+    problema_posterior: "Problema depois do serviço",
+    pagamento_nao_identificado: "Pagamento não identificado",
+    contestacao_avaliacao: "Contestação de avaliação",
+    outro: "Outro",
+  });
+  const STATUS = Object.freeze({
+    aberta: "aberta", em_analise: "em análise", aguardando_parte: "aguardando uma das partes", aguardando_provedor: "aguardando o provedor de pagamento", resolvida: "resolvida",
+  });
+  // Decisões possíveis da equipe; cada uma tem texto de retorno para cada lado.
+  const DECISOES = Object.freeze({
+    valor_corrigido: { titulo: "Valor corrigido pelo profissional", cliente: "O valor foi corrigido. Confira a nova composição e aprove para seguir com o pagamento.", profissional: "Combinamos a correção do valor com o cliente. Envie a composição revisada." },
+    valor_mantido: { titulo: "Valor declarado mantido", cliente: "Conferimos a composição com a profissional e o valor declarado foi mantido. Você pode aprovar ou falar de novo com a equipe.", profissional: "O valor declarado foi mantido. Aguarde a aprovação do cliente." },
+    estorno_integral: { titulo: "Estorno integral", cliente: "Aprovamos a devolução integral do pagamento de teste.", profissional: "A devolução integral do pagamento foi aprovada; o repasse deste pedido foi cancelado." },
+    repasse_liberado: { titulo: "Repasse liberado", cliente: "Conferimos o atendimento. O caso foi encerrado.", profissional: "Conferimos o atendimento e liberamos o repasse." },
+    contato_realizado: { titulo: "Contato com as partes", cliente: "Falamos com a outra parte e registramos o combinado no pedido.", profissional: "Falamos com o cliente e registramos o combinado no pedido." },
+    recuperacao_manual: { titulo: "Tratamento manual pela equipe", cliente: "Como o valor já tinha sido repassado, a equipe vai tratar a devolução manualmente e te atualiza por aqui.", profissional: "Há uma devolução em tratamento manual pela equipe sobre um valor já repassado. Nada foi debitado automaticamente." },
+    sem_procedencia: { titulo: "Sem procedência", cliente: "Analisamos o caso e não encontramos motivo para mudar o pedido. Se quiser, você pode reabrir.", profissional: "Analisamos o caso e o pedido segue como estava." },
+  });
+
+  function garantir(sessao) {
+    if (!sessao.ocorrencias) sessao.ocorrencias = {};
+    if (!sessao.ocorrenciasSeq) sessao.ocorrenciasSeq = 0;
+    return sessao;
+  }
+
+  function protocolo(seq, em) {
+    const data = new Date(em);
+    return `ZT-${String(data.getFullYear()).slice(2)}${String(data.getMonth() + 1).padStart(2, "0")}-${String(seq).padStart(4, "0")}`;
+  }
+
+  function lista(sessao) {
+    return Object.values(sessao.ocorrencias || {});
+  }
+
+  function doTitular(sessao, contaId) {
+    return lista(sessao).filter((item) => item.autorId === contaId || item.partes.includes(contaId)).sort((a, b) => b.abertaEm - a.abertaEm);
+  }
+
+  function abertaDoPedido(sessao, pedidoId) {
+    return lista(sessao).find((item) => item.pedidoId === pedidoId && item.status !== "resolvida") || null;
+  }
+
+  /*
+   * Abre (ou devolve a já aberta do mesmo pedido e motivo).
+   * bloqueios: { cobranca, repasse } conforme o motivo e o estado financeiro.
+   */
+  function abrir(sessao, { pedidoId, autorId, autorPapel, partes = [], motivo, acaoEsperada = null, bloqueios = {}, em }) {
+    garantir(sessao);
+    if (!MOTIVOS[motivo]) throw new Error("motivo inválido");
+    const existente = lista(sessao).find((item) => item.pedidoId === pedidoId && item.motivo === motivo && item.status !== "resolvida");
+    if (existente) return { ok: true, ocorrencia: existente, existente: true };
+    sessao.ocorrenciasSeq += 1;
+    const id = `O${String(sessao.ocorrenciasSeq).padStart(4, "0")}`;
+    const ocorrencia = {
+      id, protocolo: protocolo(sessao.ocorrenciasSeq, em), pedidoId, autorId, autorPapel, partes: [...new Set([autorId, ...partes])].filter(Boolean),
+      motivo, acaoEsperada, status: "aberta", bloqueios: { cobranca: Boolean(bloqueios.cobranca), repasse: Boolean(bloqueios.repasse) },
+      abertaEm: em, atualizadaEm: em, decisao: null, historico: [{ em, autor: autorPapel, acao: "aberta", status: "aberta" }],
+    };
+    sessao.ocorrencias[id] = ocorrencia;
+    return { ok: true, ocorrencia };
+  }
+
+  function transicionar(sessao, { ocorrenciaId, status, autor, em, decisao = null, fundamento = null, proximoPasso = null }) {
+    const ocorrencia = sessao.ocorrencias && sessao.ocorrencias[ocorrenciaId];
+    if (!ocorrencia || !STATUS[status]) return { ok: false };
+    if (status === "resolvida") {
+      if (!decisao || !DECISOES[decisao]) return { ok: false, motivo: "decisao_obrigatoria" };
+      ocorrencia.decisao = { codigo: decisao, autor, fundamento: fundamento || DECISOES[decisao].titulo, em };
+      ocorrencia.bloqueios = { cobranca: false, repasse: false };
+    }
+    ocorrencia.status = status;
+    ocorrencia.atualizadaEm = em;
+    ocorrencia.proximoPasso = proximoPasso;
+    ocorrencia.historico.push({ em, autor, acao: status === "resolvida" ? `resolvida: ${DECISOES[decisao].titulo}` : status, status });
+    return { ok: true, ocorrencia };
+  }
+
+  function reabrir(sessao, { ocorrenciaId, autor, em }) {
+    const ocorrencia = sessao.ocorrencias && sessao.ocorrencias[ocorrenciaId];
+    if (!ocorrencia || ocorrencia.status !== "resolvida") return { ok: false };
+    ocorrencia.status = "aberta";
+    ocorrencia.atualizadaEm = em;
+    ocorrencia.historico.push({ em, autor, acao: "reaberta", status: "aberta" });
+    return { ok: true, ocorrencia };
+  }
+
+  const ocorrencias = { MOTIVOS, STATUS, DECISOES, garantir, protocolo, lista, doTitular, abertaDoPedido, abrir, transicionar, reabrir };
+  SeuZe.ocorrencias = ocorrencias;
+  if (typeof module === "object" && module.exports) module.exports = ocorrencias;
+})(globalThis);
