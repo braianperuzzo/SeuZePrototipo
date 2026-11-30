@@ -20,13 +20,15 @@
     return null;
   }
 
-  function ocupada(ocupadas, profissionalId, inicio) {
-    return (ocupadas || []).some((item) => item.profissionalId === profissionalId && item.inicio === inicio);
+  function ocupada(ocupadas, profissionalId, inicio, duracao) {
+    return (ocupadas || []).some((item) => item.profissionalId === profissionalId
+      && inicio < (item.fim ?? item.inicio + duracao) && item.inicio < inicio + duracao);
   }
 
   // Vagas livres de um profissional. ocupadas: [{ profissionalId, inicio }] de outros pedidos.
   function gerarVagas(profissional, agora, config, ocupadas = []) {
     const limite = agora + config.ANTECEDENCIA_MINIMA_MIN * clock.MINUTO;
+    const duracao = config.PRAZOS.DURACAO_ATENDIMENTO_MIN * clock.MINUTO;
     const hoje = clock.chaveDia(agora);
     const vagas = [];
     for (let deslocamento = 0; deslocamento < config.DIAS_AGENDA; deslocamento += 1) {
@@ -34,15 +36,15 @@
       const horarios = profissional.agenda[clock.diaDaSemana(dia)] || [];
       for (const hora of horarios) {
         const inicio = clock.dataDaChave(dia, hora);
-        if (inicio < limite || ocupada(ocupadas, profissional.id, inicio)) continue;
-        vagas.push(Object.freeze({ profissionalId: profissional.id, dia, hora, inicio, periodo: periodoDe(hora, config) }));
+        if (inicio < limite || ocupada(ocupadas, profissional.id, inicio, duracao)) continue;
+        vagas.push(Object.freeze({ profissionalId: profissional.id, dia, hora, inicio, fim: inicio + duracao, periodo: periodoDe(hora, config) }));
       }
     }
     return vagas.sort((a, b) => a.inicio - b.inicio);
   }
 
-  function vagaCompativel(vaga, preferencia, urgente) {
-    if (urgente || !preferencia) return true;
+  function vagaCompativel(vaga, preferencia) {
+    if (!preferencia) return true;
     const { dia, periodo, depoisDe, antesDe, horario } = preferencia;
     const total = clock.minutos(vaga.hora);
     if (dia && vaga.dia !== dia) return false;
@@ -119,7 +121,7 @@
     const urgente = pedido.urgencia === "urgente";
     const opcoes = [];
     for (const pessoa of candidatos(pedido, contexto)) {
-      const vagas = gerarVagas(pessoa, agora, config, contexto.ocupadas).filter((vaga) => vagaCompativel(vaga, pedido.preferencia, urgente));
+      const vagas = gerarVagas(pessoa, agora, config, contexto.ocupadas).filter((vaga) => vagaCompativel(vaga, pedido.preferencia));
       if (!vagas.length) continue;
       const vaga = vagas.reduce((melhor, atual) => (chaveVaga(atual, pedido, agora) < chaveVaga(melhor, pedido, agora) ? atual : melhor));
       opcoes.push({ pessoa, vaga, chave: chaveVaga(vaga, pedido, agora), especialidade: temEspecialidade(pessoa, pedido, catalogo) });
@@ -188,7 +190,7 @@
     const preferencia = { ...(pedido.preferencia || {}), dia: null };
     const dias = new Map();
     for (const vaga of todasAsVagas(pedido, contexto)) {
-      if (!vagaCompativel(vaga, preferencia, false)) continue;
+      if (!vagaCompativel(vaga, preferencia)) continue;
       if (!dias.has(vaga.dia)) dias.set(vaga.dia, new Set());
       dias.get(vaga.dia).add(vaga.periodo);
     }
@@ -213,7 +215,7 @@
   // Melhor vaga de um profissional para uma preferência (remarcação com o mesmo profissional).
   function vagaParaPreferencia(profissional, pedido, contexto) {
     const vagas = gerarVagas(profissional, contexto.agora, contexto.config, contexto.ocupadas)
-      .filter((vaga) => vagaCompativel(vaga, pedido.preferencia, pedido.urgencia === "urgente"));
+      .filter((vaga) => vagaCompativel(vaga, pedido.preferencia));
     if (!vagas.length) return null;
     return vagas.reduce((melhor, atual) => (chaveVaga(atual, pedido, contexto.agora) < chaveVaga(melhor, pedido, contexto.agora) ? atual : melhor));
   }
@@ -291,6 +293,8 @@
     const afetados = [];
     for (const pedido of pedidos) {
       if (pedido.profissionalId !== pessoa.id) continue;
+      const anterior = pedido.reservaAnterior?.vaga;
+      if (anterior && anterior.inicio >= contexto.agora && !continua(anterior)) bloqueios.push({ ...pedido, vaga: anterior });
       const vaga = pedido.estado === "countered" ? pedido.vagaProposta : pedido.vaga;
       if (!vaga || vaga.inicio < contexto.agora || continua(vaga)) continue;
       if (pedido.estado === "reserved") bloqueios.push(pedido);

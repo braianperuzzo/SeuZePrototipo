@@ -95,6 +95,15 @@ git archive --format=tar "$ALVO" public | tar -x -C "$NOVO" --strip-components=1
 grep -q "$VERSAO" "$NOVO/js/versao.js" || falhar "A versão gravada em js/versao.js não confere com $VERSAO. A pasta $NOVO ficou para conferência."
 [ -f "$NOVO/index.html" ] || falhar "A cópia não tem index.html. A pasta $NOVO ficou para conferência."
 
+# Inventário verificável dos arquivos servidos, incluindo o identificador do build.
+(
+  cd "$NOVO"
+  find . -type f ! -path "./$MARCA" ! -path "./SHA256SUMS" -print0 \
+    | LC_ALL=C sort -z \
+    | xargs -0 sha256sum > SHA256SUMS
+  sha256sum --check --quiet SHA256SUMS
+)
+
 # ---------- 4. Troca das pastas ----------
 
 if [ -d "$DESTINO" ]; then

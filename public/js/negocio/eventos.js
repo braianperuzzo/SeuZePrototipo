@@ -27,6 +27,16 @@
     "municipio", "estadoAnterior", "estadoNovo", "horaReal", "horaSimulada", "centavos",
   ]);
 
+  function novaRodada(scenarioId, criadaEm, anterior = {}) {
+    const aleatorio = root.crypto?.randomUUID?.().replaceAll("-", "").slice(0, 16)
+      || Math.random().toString(36).slice(2, 14);
+    return {
+      runId: `R-${aleatorio.toUpperCase()}`,
+      scenarioId, criadaEm, participante: anterior.participante || "humano",
+      modo: anterior.modo || "moderado", ambiente: anterior.ambiente || null,
+    };
+  }
+
   function garantir(sessao) {
     if (!sessao.eventos) sessao.eventos = [];
     if (!sessao.rodada) sessao.rodada = { runId: "R0001", scenarioId: "livre", participante: "humano", modo: "moderado", criadaEm: null };
@@ -35,8 +45,9 @@
 
   function registrar(sessao, dados) {
     garantir(sessao);
+    const ultimaSeq = Number(sessao.eventos.at(-1)?.id.slice(1)) || 0;
     const evento = {
-      id: `E${String(sessao.eventos.length + 1).padStart(5, "0")}`, runId: sessao.rodada.runId, scenarioId: sessao.rodada.scenarioId,
+      id: `E${String(ultimaSeq + 1).padStart(5, "0")}`, runId: sessao.rodada.runId, scenarioId: sessao.rodada.scenarioId,
       tipo: dados.tipo, pedidoId: dados.pedidoId || null, papel: dados.papel || null, persona: dados.persona || null,
       participante: dados.participante || sessao.rodada.participante, origem: ORIGENS.includes(dados.origem) ? dados.origem : "participante",
       metodo: dados.metodo || null, categoria: dados.categoria || null, municipioId: dados.municipioId || null,
@@ -88,11 +99,12 @@
 
   /*
    * Funil por pedidos distintos (R37): oferta/pedidos iniciados, reserva/pedidos
-   * com oferta, conclusão/reservas. Exclui seed, coordenador e automação dos
-   * indicadores observados, a menos que incluirPreparados seja verdadeiro.
+   * com oferta, conclusão/reservas. Indicadores observados usam participantes
+   * humanos e excluem seed, coordenador e automação.
    */
   function funil(sessao, { incluirPreparados = false, filtro = () => true } = {}) {
-    const validos = (sessao.eventos || []).filter((evento) => evento.pedidoId && filtro(evento) && (incluirPreparados || !FORA_DOS_INDICADORES.includes(evento.origem)));
+    const validos = (sessao.eventos || []).filter((evento) => evento.pedidoId && filtro(evento)
+      && (incluirPreparados || (evento.participante === "humano" && !FORA_DOS_INDICADORES.includes(evento.origem))));
     const pedidos = (tipos) => new Set(validos.filter((evento) => tipos.includes(evento.tipo)).map((evento) => evento.pedidoId));
     const iniciados = pedidos(["pedido_criado"]);
     const comOferta = new Set([...pedidos(["oferta_exibida"])].filter((id) => iniciados.has(id)));
@@ -105,7 +117,7 @@
     };
   }
 
-  const eventos = { TIPOS, ORIGENS, FORA_DOS_INDICADORES, COLUNAS, garantir, registrar, pseudonimo, celula, exportarCsv, funil };
+  const eventos = { TIPOS, ORIGENS, FORA_DOS_INDICADORES, COLUNAS, novaRodada, garantir, registrar, pseudonimo, celula, exportarCsv, funil };
   SeuZe.eventos = eventos;
   if (typeof module === "object" && module.exports) module.exports = eventos;
 })(globalThis);

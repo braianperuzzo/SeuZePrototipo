@@ -564,6 +564,66 @@ h1, h2, h3, p { margin: 0; }
 .tela-lista { background: var(--wa-folha); }
 .cabecalho-lista { padding: 4px 16px; }
 .titulo-lista { font-size: 22px; font-weight: 500; color: var(--wa-verde); }
+.tela-operacao { background: var(--wa-perfil-fundo); }
+.operacao-corpo {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px clamp(12px, 4vw, 24px) max(16px, env(safe-area-inset-bottom));
+}
+.operacao-secao {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px 14px;
+  background: var(--wa-folha);
+  border: 1px solid var(--wa-linha);
+  border-radius: 12px;
+}
+.operacao-titulo {
+  font-size: 1rem;
+  font-weight: 650;
+  color: var(--wa-verde);
+}
+.operacao-cartao {
+  display: grid;
+  gap: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--wa-linha);
+  overflow-wrap: anywhere;
+}
+.operacao-cartao-titulo { font-weight: 650; }
+.operacao-cartao-linha, .operacao-vazio, .operacao-nota { font-size: .875rem; line-height: 1.45; }
+.operacao-vazio, .operacao-nota { color: var(--wa-secundario); }
+.operacao-acoes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+  margin-top: 8px;
+}
+.operacao-botao, .operacao-campo input {
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--wa-campo-borda);
+  border-radius: 8px;
+  background: var(--wa-campo-fundo);
+  color: var(--wa-texto);
+  font: inherit;
+}
+.operacao-botao { font-weight: 600; cursor: pointer; }
+.operacao-botao:hover { background: var(--wa-hover); }
+.operacao-campo {
+  display: grid;
+  flex: 1 1 11rem;
+  gap: 4px;
+  min-width: 0;
+  font-size: .875rem;
+}
+.operacao-campo input { min-width: 0; width: 100%; }
+
 .lista-conversas { overflow-y: auto; }
 .item-conversa {
   width: 100%;
@@ -1096,7 +1156,16 @@ dialog::backdrop { background: rgba(11, 20, 26, 0.45); }
 /* ---------- V5: áudio ---------- */
 .audio-mensagem { display: flex; flex-direction: column; gap: 4px; min-width: 220px; }
 .audio-mensagem audio, .folha-corpo audio { width: 100%; max-width: 280px; }
-.audio-transcricao { margin: 4px 0 0; color: var(--wa-secundario); font-size: 14px; font-style: italic; }
+.audio-transcricao {
+  width: 100%;
+  min-height: 5rem;
+  margin: 4px 0 0;
+  padding: 10px;
+  background: var(--wa-fundo);
+  color: var(--wa-texto);
+  font: inherit;
+  resize: vertical;
+}
 .audio-indisponivel { color: var(--wa-secundario); font-size: 13px; }
 .gravacao-tempo { margin: 16px; text-align: center; font: 600 28px/1.2 ui-monospace, Consolas, monospace; color: var(--wa-texto); }
 

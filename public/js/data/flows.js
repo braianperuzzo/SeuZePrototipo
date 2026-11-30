@@ -204,7 +204,7 @@
       {
         id: "servicos", titulo: "O que você faz",
         componentes: [
-          { tipo: "CheckboxGroup", nome: "areas", rotulo: "Áreas", obrigatorio: true, opcoes: areas },
+          { tipo: "CheckboxGroup", nome: "areas", inicial: "areas", rotulo: "Áreas", obrigatorio: true, opcoes: areas },
           { tipo: "ChipsSelector", nome: "especialidades", rotulo: "Especialidades", fonte: "especialidadesDasAreas" },
         ],
         rodape: { rotulo: "Continuar", acao: { tipo: "navigate", tela: "onde" } },
@@ -212,10 +212,10 @@
       {
         id: "onde", titulo: "Onde e quando",
         componentes: [
-          { tipo: "Dropdown", nome: "recorte", rotulo: "Região", obrigatorio: true, opcoes: recortes },
-          { tipo: "CheckboxGroup", nome: "regioes", rotulo: "Cidades que atende", obrigatorio: true, fonte: "cidadesDoRecorte", vazio: "Escolha a região acima." },
-          { tipo: "CheckboxGroup", nome: "dias", rotulo: "Dias", obrigatorio: true, opcoes: DIAS },
-          { tipo: "CheckboxGroup", nome: "periodos", rotulo: "Períodos", obrigatorio: true, opcoes: PERIODOS },
+          { tipo: "Dropdown", nome: "recorte", inicial: "recorte", rotulo: "Região", obrigatorio: true, opcoes: recortes },
+          { tipo: "CheckboxGroup", nome: "regioes", inicial: "regioes", rotulo: "Cidades que atende", obrigatorio: true, fonte: "cidadesDoRecorte", vazio: "Escolha a região acima." },
+          { tipo: "CheckboxGroup", nome: "dias", inicial: "dias", rotulo: "Dias", obrigatorio: true, opcoes: DIAS },
+          { tipo: "CheckboxGroup", nome: "periodos", inicial: "periodos", rotulo: "Períodos", obrigatorio: true, opcoes: PERIODOS },
         ],
         rodape: { rotulo: "Continuar", acao: { tipo: "navigate", tela: "valor" } },
       },
@@ -223,7 +223,7 @@
         id: "valor", titulo: "Valor e termos",
         componentes: [
           { tipo: "TextInput", entrada: "number", nome: "valorBase", rotulo: "Valor base (R$)", obrigatorio: true, minimo: 80, maximo: 400, ajuda: "Mão de obra, de 80 a 400. Aparece aos clientes como estimativa" },
-          { tipo: "TextBody", texto: "Comissão do Seu Zé: 15% da mão de obra aprovada pelo cliente (com deslocamento e adicionais, menos descontos). Materiais discriminados ficam fora." },
+          { tipo: "TextBody", texto: "Comissão de 15% em atendimentos só com mão de obra aprovada. A política para materiais e outros valores está em estudo." },
           { tipo: "TextBody", texto: "Depois do envio, a equipe da ZeTech confere seu cadastro antes de liberar pedidos. Ao criar a conta, você recebe um código de recuperação." },
           { tipo: "OptIn", nome: "termos", rotulo: "Aceito a comissão de 15% e os termos do teste", obrigatorio: true },
           { tipo: "EmbeddedLink", rotulo: "Ler termos", destino: "termos" },

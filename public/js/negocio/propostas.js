@@ -67,8 +67,8 @@
     const proposta = sessao.propostas && sessao.propostas[propostaId];
     if (!proposta) return { ok: false, motivo: "inexistente" };
     if (proposta.destinatarioId !== contaId) return { ok: false, motivo: "sem_permissao" };
-    if (proposta.estado === "enviada" && em > proposta.validaAte) {
-      proposta.estado = "expirada";
+    if (proposta.estado === "enviada" && em >= proposta.validaAte) {
+      expirarProposta(proposta, em);
       return { ok: false, motivo: "expirada", proposta };
     }
     if (proposta.estado !== "enviada") return { ok: false, motivo: proposta.estado, proposta };
@@ -85,11 +85,16 @@
     return { ok: true, proposta };
   }
 
+  function expirarProposta(proposta, em) {
+    proposta.estado = "expirada";
+    proposta.respondidaEm = em;
+  }
+
   function expirar(sessao, em) {
     const vencidas = [];
     for (const proposta of Object.values(sessao.propostas || {})) {
-      if (proposta.estado === "enviada" && em > proposta.validaAte) {
-        proposta.estado = "expirada";
+      if (proposta.estado === "enviada" && em >= proposta.validaAte) {
+        expirarProposta(proposta, em);
         vencidas.push(proposta);
       }
     }
@@ -106,7 +111,7 @@
     return atual;
   }
 
-  const propostas = { MAX_REVISOES, garantir, doPedido, vigente, aceita, revisoesUsadas, enviar, responder, retirar, expirar, encerrar };
+  const propostas = { MAX_REVISOES, garantir, doPedido, vigente, aceita, revisoesUsadas, enviar, responder, retirar, expirar, expirarProposta, encerrar };
   SeuZe.propostas = propostas;
   if (typeof module === "object" && module.exports) module.exports = propostas;
 })(globalThis);

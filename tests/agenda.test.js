@@ -165,13 +165,13 @@ test("seleção: especialidade compatível vem primeiro", () => {
   assert.ok(com.includes(false), "o cenário mistura quem tem e quem não tem a especialidade");
 });
 
-test("seleção: urgente pelo horário mais cedo em qualquer período", () => {
+test("A07: urgência ordena horários disponíveis dentro da janela explícita", () => {
   const agora = em("2026-12-01T21:30");
   const opcoes = agenda.buscar(pedido({ categoria: "hidraulica", regiao: CAXIAS, urgencia: "urgente", preferencia: { dia: "2026-12-04", periodo: "tarde" } }), contexto(agora));
   assert.equal(opcoes.length, 3);
   const inicios = opcoes.map((opcao) => opcao.vaga.inicio);
   assert.deepEqual(inicios, [...inicios].sort((a, b) => a - b));
-  assert.equal(opcoes[0].vaga.dia, "2026-12-02");
+  assert.ok(opcoes.every(({ vaga }) => vaga.dia === "2026-12-04" && vaga.periodo === "tarde"));
   assert.match(opcoes[0].motivo, /horário mais cedo/);
 });
 
@@ -228,4 +228,15 @@ test("dias com vaga para a lista Escolher dia", () => {
   assert.ok(dias.length >= 1 && dias.length <= 6);
   assert.ok(!dias.some((item) => clock.diaDaSemana(item.dia) === 0), "domingo não aparece");
   assert.ok(dias.every((item) => item.periodos.length >= 1));
+});
+
+test("A03: intervalos sobrepostos bloqueiam o mesmo profissional e aceitam ponta com ponta", () => {
+  const agora = clock.interpretarRelogio("2026-12-02T08:00");
+  const profissional = { id: "teste", agenda: { 3: ["10:00", "11:00", "12:00"] } };
+  const dia = clock.chaveDia(agora);
+  const inicio = clock.dataDaChave(dia, "10:00");
+  const ocupacao = { profissionalId: profissional.id, inicio };
+  const vagas = agenda.gerarVagas(profissional, agora, config, [ocupacao]).filter((vaga) => vaga.dia === dia);
+  assert.deepEqual(vagas.map((vaga) => vaga.hora), ["12:00"]);
+  assert.equal(vagas[0].fim, clock.dataDaChave(dia, "14:00"));
 });

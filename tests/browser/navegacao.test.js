@@ -30,7 +30,7 @@ let urlHttp;
 before(async () => {
   for (const nome of ["chromium", "firefox", "webkit"]) {
     try {
-      navegadores[nome] = await playwright[nome].launch();
+      navegadores[nome] = await playwright[nome].launch({ timeout: 15000 });
     } catch {
       navegadores[nome] = null;
     }
@@ -488,6 +488,30 @@ test("retomada depois de recarregar em cada estado do pedido", async () => {
   }, { busca: QUARTA });
 });
 
+test("retoma proposta e pagamento nas conversas após recarregar", async () => {
+  await abrir(async (pagina) => {
+    await cenario(pagina, "Profissional com pedido recebido");
+    await digitar(pagina, "ofereço 155 na quinta às 16h");
+    await verTexto(pagina, /Mandei sua proposta.*155.*16:00/);
+    await controleDemo(pagina, /^Joana Prado/);
+    await recarregar(pagina);
+    await esperarRespostas(pagina);
+    await tocar(pagina, "Aceitar R$ 155");
+    await controleDemo(pagina, /^Mariana Alves/);
+    await tocar(pagina, "Confirmar");
+    assert.equal(await pagina.evaluate(() => window.SeuZe.app.sessao().pedidos.find(p => p.estado === "reserved").vaga.hora), "16:00");
+
+    await cenario(pagina, "Pós-serviço: valor, pagamento e avaliação");
+    await recarregar(pagina);
+    await esperarRespostas(pagina);
+    await tocar(pagina, "Está certo");
+    await recarregar(pagina);
+    await esperarRespostas(pagina);
+    await tocar(pagina, "Ver pagamento");
+    await verTextoEm(pagina.locator("#folha"), "Pagamento de teste. Nenhum dinheiro será movimentado.");
+  }, { busca: QUARTA });
+});
+
 test("excluir meus dados e restaurar demonstração têm efeitos distintos", async () => {
   await abrir(async (pagina) => {
     await cenario(pagina, "Retomada depois de recarregar");
@@ -725,6 +749,31 @@ test("outra aba: aviso e a página carrega o que a outra gravou", async () => {
     assert.match(await pagina.locator("#aviso").innerText(), /Atualizei com o que foi feito em outra aba\./);
     await outra.close();
   }, { http: true });
+});
+
+test("A03: a mesma cobrança paga em duas abas gera um pagamento e um repasse", async () => {
+  await abrir(async (pagina, contexto) => {
+    await cenario(pagina, "Pós-serviço: valor, pagamento e avaliação");
+    await tocar(pagina, "Está certo");
+    await pagina.evaluate(() => window.SeuZe.app.gravado());
+    const outra = await contexto.newPage();
+    await outra.clock.install({ time: new Date(await pagina.evaluate(() => Date.now())) });
+    outra.setDefaultTimeout(5000);
+    await outra.goto(pagina.url());
+    await outra.waitForFunction(() => window.SeuZe?.app);
+    await Promise.all([tocar(pagina, "Ver pagamento"), tocar(outra, "Ver pagamento")]);
+    await Promise.all([pagina, outra].map((aba) => aba.locator("#folha").getByRole("button", { name: "Pagar no teste" }).click()));
+    await Promise.all([pagina.clock.runFor(6500), outra.clock.runFor(6500)]);
+    await Promise.all([esperarRespostas(pagina), esperarRespostas(outra)]);
+    await recarregar(pagina);
+    const financeiro = await pagina.evaluate(() => window.SeuZe.app.sessao().financeiro);
+    assert.equal(Object.keys(financeiro.cobrancas).length, 1);
+    for (const tipo of ["pagamento_recebido", "comissao_recebida", "repasse"]) {
+      assert.equal(financeiro.lancamentos.filter((item) => item.tipo === tipo).length, 1, tipo);
+    }
+    assert.equal(Object.values(financeiro.repasses)[0].estado, "confirmado");
+    await outra.close();
+  }, { http: true, busca: QUARTA });
 });
 
 test("localização concedida: só a precisão aparece e nada de coordenadas", async () => {
