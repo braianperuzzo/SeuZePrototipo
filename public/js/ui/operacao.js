@@ -108,7 +108,7 @@
       `Comissão reconhecida: ${ind.comissaoReconhecida}`, `Recebido (teste): ${ind.recebido}`, `Repassado (teste): ${ind.repassado}`,
       `Plano Pro ativo: ${ind.assinaturasAtivas} (mensalidades de teste: ${ind.mensalidades})`,
     ]) indicadores.appendChild(el("p", "operacao-cartao-linha", linha));
-    indicadores.appendChild(el("p", "operacao-nota", "Só eventos de participantes contam; cenários de fábrica, automação e coordenador ficam fora."));
+    indicadores.appendChild(el("p", "operacao-nota", "Funil de participantes humanos. Os dados de preparação e as ações automáticas ficam fora."));
     corpo.replaceChildren(
       el("p", "operacao-nota", "Ações da equipe da ZeTech sobre os mesmos pedidos da conversa. Relógio, simulações e restauração ficam em Controles."),
       secao("Cadastros de profissionais", estado.cadastros.map(cadastro), "Nenhum cadastro novo."),

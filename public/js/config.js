@@ -59,7 +59,7 @@
       // Duração padrão de um atendimento na agenda ([início, fim)).
       DURACAO_ATENDIMENTO_MIN: 120,
     }),
-    // Política de comissão aprovada para a V5 (D1): 15% sobre mão de obra + deslocamento + adicionais - desconto; materiais fora da base.
+    // Comissão de 15% no cenário de mão de obra. A política para outras rubricas segue pendente (D1).
     PERCENTUAL_COMISSAO: 15,
     // Plano Pro (D4), em centavos por mês civil, renovação manual.
     PRO_CENTAVOS: 3990,

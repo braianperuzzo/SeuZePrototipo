@@ -77,6 +77,8 @@
       });
     }
 
+    const POLITICA_PENDENTE = "A política para valores além da mão de obra ainda está pendente. O valor ficou registrado e nenhuma cobrança de teste foi criada.";
+
     const pedir = (ctx, pedidoAoProvedor) => ctx.provedor.push(pedidoAoProvedor);
 
     /*
@@ -99,15 +101,43 @@
       ctx.s.aguardandoValor = null;
       registrar(ctx, "conclusao_fisica", pedido, { papel: "profissional", origem, valor: c.total });
       const cliente = nomeClienteDoPedido(ctx, pedido);
-      proMsg(ctx, item.id, `Enviei para ${cliente} conferir: ${linhas(c).join(", ")}. Total: ${formatar(c.total)}. A comissão do Seu Zé é 15% da mão de obra (${formatar(c.comissao)}), e você recebe ${formatar(c.liquido)}.`);
+      const pendente = financeiro.politicaPendente(c);
+      const resumo = pendente ? POLITICA_PENDENTE : `Comissão de ${formatar(c.comissao)}. Repasse previsto: ${formatar(c.liquido)} após a liquidação.`;
+      proMsg(ctx, item.id, `Enviei para ${cliente} conferir: ${linhas(c).join(", ")}. Total: ${formatar(c.total)}. ${resumo}`);
       naConversaDe(ctx, pedido, () => {
         ctx.s.atualId = pedido.id;
-        zeBotoes(ctx, `${capitalizar(oNome(item))} terminou o serviço ✅\n${linhas(c).join("\n")}\nTotal: ${formatar(c.total)}. Está certo?`, [
-          { titulo: "Está certo", comando: { tipo: "aprovar_valor", fechamentoId: fechamento.id } },
-          { titulo: "Tem algo errado", comando: { tipo: "contestar_valor", fechamentoId: fechamento.id } },
-        ], vinculoPedido(pedido, ["reserved"]), { fechamentoId: fechamento.id });
+        mostrarFechamento(ctx, pedido, fechamento);
       });
       return true;
+    }
+
+    function mostrarFechamento(ctx, pedido, fechamento) {
+      const item = pessoa(ctx, pedido.profissionalId);
+      const c = fechamento.composicao;
+      const pendente = financeiro.politicaPendente(c);
+      zeBotoes(ctx, `${capitalizar(oNome(item))} terminou o serviço ✅\n${linhas(c).join("\n")}\nTotal: ${formatar(c.total)}.${pendente ? ` ${POLITICA_PENDENTE}` : ""} Está certo?`, [
+        { titulo: "Está certo", comando: { tipo: "aprovar_valor", fechamentoId: fechamento.id } },
+        { titulo: "Tem algo errado", comando: { tipo: "contestar_valor", fechamentoId: fechamento.id } },
+      ], vinculoPedido(pedido, ["reserved"]), { fechamentoId: fechamento.id });
+    }
+
+    function retomar(ctx, pedido) {
+      const { fechamento, cobranca } = financeiro.situacaoDoPedido(fin(ctx), pedido.id);
+      if (!fechamento) return false;
+      if (fechamento.estado === "declarado") {
+        mostrarFechamento(ctx, pedido, fechamento);
+        return true;
+      }
+      if (fechamento.estado === "contestado") {
+        ze(ctx, frasePagamento(ctx, pedido));
+        return true;
+      }
+      if (cobranca && ["pendente", "expirada", "falhou", "cancelada"].includes(cobranca.estado)) {
+        const texto = frasePagamento(ctx, pedido) || "A cobrança de teste não foi confirmada. Você pode conferir e tentar de novo.";
+        mostrarCobranca(ctx, pedido, cobranca, texto);
+        return true;
+      }
+      return false;
     }
 
     // Cliente aprova a revisão. Conclui o pedido, reconhece a comissão e cria a cobrança de teste.
@@ -119,7 +149,15 @@
       }
       const resultado = financeiro.aprovarFechamento(fin(ctx), { fechamentoId, clienteId: pedido.clienteId, em: ctx.agora });
       if (!resultado.ok) {
+        if (resultado.motivo === "politica_pendente") {
+          ze(ctx, POLITICA_PENDENTE);
+          return;
+        }
         ze(ctx, resultado.motivo === "contestado" ? "Esse valor está em análise com a equipe da ZeTech." : "Esse valor não está mais aberto para aprovação.");
+        return;
+      }
+      if (resultado.repetido) {
+        ze(ctx, frasePagamento(ctx, pedido) || "Você já aprovou esse valor.");
         return;
       }
       const c = resultado.fechamento.composicao;
@@ -159,7 +197,11 @@
         ze(ctx, "Esse valor foi atualizado. Confira a mensagem mais recente.");
         return;
       }
-      financeiro.contestarFechamento(fin(ctx), { fechamentoId, clienteId: pedido.clienteId, em: ctx.agora, motivo });
+      const contestado = financeiro.contestarFechamento(fin(ctx), { fechamentoId, clienteId: pedido.clienteId, em: ctx.agora, motivo });
+      if (!contestado.ok) {
+        ze(ctx, frasePagamento(ctx, pedido) || "Esse valor não está mais aberto para contestação.");
+        return;
+      }
       const aberta = ocorrencias.abrir(ctx.s, {
         pedidoId: pedido.id, autorId: pedido.clienteId, autorPapel: "cliente", partes: [pedido.clienteId, contasDemo.contaIdDe(contasDemo.perfilDoProfissional(pedido.profissionalId))],
         motivo, acaoEsperada: "revisar_valor", bloqueios: { cobranca: true, repasse: true }, em: ctx.agora,
@@ -189,6 +231,7 @@
           finalidade: "servico", objetoId: pedido.id, valor: cobranca.valor, pagadorId: pedido.clienteId, recebedorId: pedido.profissionalId,
           fechamentoId: cobranca.fechamentoId, em: ctx.agora, venceEm: ctx.agora + ctx.config.PRAZOS.COBRANCA_MIN * MINUTO,
         });
+        if (nova.motivo === "politica_pendente") ze(ctx, POLITICA_PENDENTE);
         if (nova.ok) {
           registrar(ctx, "cobranca_criada", pedido, { origem: "automacao", valor: nova.cobranca.valor });
           mostrarCobranca(ctx, pedido, nova.cobranca, `Esse código de teste ${resultado.motivo === "expirada" ? "venceu" : "não vale mais"}. Gerei outro, com o mesmo valor: ${formatar(nova.cobranca.valor)}.`);
@@ -265,7 +308,8 @@
     function frasePagamento(ctx, pedido) {
       const situacao = financeiro.situacaoDoPedido(fin(ctx), pedido.id);
       if (situacao.fechamento && situacao.fechamento.estado === "contestado") return "O valor deste atendimento está em análise com a equipe da ZeTech. Nada foi cobrado.";
-      if (situacao.fechamento && situacao.fechamento.estado === "declarado") return `Falta você conferir o valor: ${formatar(situacao.fechamento.composicao.total)}.`;
+      if (situacao.fechamento?.estado === "declarado" && financeiro.politicaPendente(situacao.fechamento.composicao)) return POLITICA_PENDENTE;
+      if (situacao.fechamento && situacao.fechamento.estado === "declarado") return `Antes do pagamento, confira o valor de ${formatar(situacao.fechamento.composicao.total)}. O recibo fica disponível após a confirmação.`;
       const cobranca = situacao.cobranca;
       if (!cobranca) return null;
       if (cobranca.estado === "pendente") return cobranca.solicitadaEm ? "Seu pagamento de teste está aguardando a confirmação." : `O pagamento de ${formatar(cobranca.valor)} está pendente.`;
@@ -275,7 +319,7 @@
       return null;
     }
 
-    return { declarar, aprovar, contestar, pagar, eventoProvedor, frasePagamento, mostrarCobranca };
+    return { declarar, aprovar, contestar, pagar, eventoProvedor, frasePagamento, mostrarCobranca, retomar };
   }
 
   const pagamento = { criar, dadosPagamento, codigoDemo, recibo };

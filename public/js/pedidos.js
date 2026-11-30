@@ -45,20 +45,29 @@
     const lista = [...extras];
     for (const pedido of pedidos) {
       if (pedido.id === excetoPedidoId) continue;
-      if (OCUPAM_VAGA.includes(pedido.estado) && pedido.vaga) lista.push({ profissionalId: pedido.vaga.profissionalId, inicio: pedido.vaga.inicio });
-      if (pedido.estado === "countered" && pedido.vagaProposta) lista.push({ profissionalId: pedido.vagaProposta.profissionalId, inicio: pedido.vagaProposta.inicio });
+      if (pedido.reservaAnterior?.vaga) lista.push(pedido.reservaAnterior.vaga);
+      if (OCUPAM_VAGA.includes(pedido.estado) && pedido.vaga) lista.push(pedido.vaga);
+      if (pedido.estado === "countered") {
+        if (pedido.vaga) lista.push(pedido.vaga);
+        if (pedido.vagaProposta) lista.push(pedido.vagaProposta);
+      }
     }
     return lista;
   }
 
-  // Ganhos do mês pelo cálculo único (calcularValores).
+  function concluidoEm(pedido) {
+    return pedido.eventos.find((item) => item.tipo === "completed")?.em ?? null;
+  }
+
+  // O histórico migrado sem registro financeiro fica fora dos ganhos.
+
   function ganhosDoMes(pedidos, profissionalId, agora, config) {
     const mes = clock.chaveDia(agora).slice(0, 7);
     const itens = pedidos
-      .filter((pedido) => pedido.profissionalId === profissionalId && pedido.estado === "completed"
-        && clock.chaveDia(pedido.atualizadoEm || agora).slice(0, 7) === mes)
-      .sort((a, b) => (a.atualizadoEm || 0) - (b.atualizadoEm || 0))
-      .map((pedido) => ({ pedido, valores: model.calcularValores(pedido, config) }));
+      .filter((pedido) => pedido.profissionalId === profissionalId && pedido.estado === "completed" && !pedido.historicoV4)
+      .map((pedido) => ({ pedido, em: concluidoEm(pedido), valores: model.calcularValores(pedido, config) }))
+      .filter(({ em }) => em !== null && clock.chaveDia(em).slice(0, 7) === mes)
+      .sort((a, b) => a.em - b.em);
     const somar = (campo) => Math.round(itens.reduce((total, item) => total + Math.round((item.valores[campo] || 0) * 100), 0)) / 100;
     return { itens, total: somar("valorFinal"), comissao: somar("comissao"), liquido: somar("liquido") };
   }
@@ -78,7 +87,7 @@
     return model.criarPedido(dados.id, { ...resto, preferencia: { ...(quando || {}) } });
   }
 
-  const pedidos = { OCUPAM_VAGA, daConta, emAberto, historico, porChave, ocupadas, ganhosDoMes, paraArmazenar, guardavel, deArmazenamento };
+  const pedidos = { OCUPAM_VAGA, daConta, emAberto, historico, porChave, ocupadas, concluidoEm, ganhosDoMes, paraArmazenar, guardavel, deArmazenamento };
   SeuZe.pedidos = pedidos;
   if (typeof module === "object" && module.exports) module.exports = pedidos;
 })(globalThis);
