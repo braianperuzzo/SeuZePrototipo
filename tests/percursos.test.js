@@ -304,3 +304,59 @@ test("negociação: proposta vencida não confirma nada e o limite de revisões 
   c.executar({ tipo: "texto", conversa: "cliente", texto: "consigo 165" });
   assert.match(c.textos("cliente"), /Chegamos ao limite de propostas/);
 });
+
+// ---------- Plano Pro (percurso 5) ----------
+
+test("percurso 5: Pro apresentado, pago no teste, ativo só depois do provedor, benefícios e cancelamento ao fim do período", () => {
+  const c = new Conversa("lia");
+  c.executar({ tipo: "sistema", acao: "perspectiva", perspectiva: "profissional" });
+  c.executar({ tipo: "texto", conversa: "profissional", texto: "meus indicadores" });
+  assert.match(c.textos("profissional"), /O relatório do mês faz parte do Plano Pro/);
+  c.executar({ tipo: "texto", conversa: "profissional", texto: "quero saber do plano pro" });
+  assert.match(c.textos("profissional"), /R\$ 39,90 por mês, com renovação manual[\s\S]*O Pro não muda a ordem em que você aparece/);
+  c.tocar("Assinar", "profissional");
+  const cobranca = Object.values(c.sessao.financeiro.cobrancas).find((item) => item.finalidade === "assinatura");
+  assert.equal(cobranca.valor, 3990);
+  const assinatura = Object.values(c.sessao.assinaturas.lista)[0];
+  assert.equal(assinatura.estado, "aguardando_pagamento", "sem pagamento, nada ativa");
+  c.executar({ tipo: "pagamento", acao: "pagar", cobrancaId: cobranca.id });
+  assert.equal(c.sessao.assinaturas.lista[assinatura.id].estado, "aguardando_pagamento");
+  c.atenderProvedor();
+  const ativa = c.sessao.assinaturas.lista[assinatura.id];
+  assert.equal(ativa.estado, "ativa");
+  assert.ok(c.sessao.financeiro.lancamentos.some((item) => item.tipo === "mensalidade_recebida" && item.valor === 3990));
+  assert.ok(!c.sessao.financeiro.lancamentos.some((item) => item.tipo === "comissao_reconhecida"), "mensalidade não entra em comissão");
+  c.executar({ tipo: "texto", conversa: "profissional", texto: "meus indicadores" });
+  assert.match(c.textos("profissional"), /Seu mês \(\d{4}-\d{2}\): \d+ pedidos recebidos/);
+  c.executar({ tipo: "texto", conversa: "profissional", texto: "agenda em lote" });
+  c.tocar("Manhãs, seg a sex", "profissional");
+  assert.match(c.textos("profissional"), /Prévia: Manhãs, seg a sex nas próximas 4 semanas/);
+  c.tocar("Aplicar", "profissional");
+  assert.equal(c.sessao.agenda.ajustes.h4.emLote, true);
+  c.executar({ tipo: "texto", conversa: "profissional", texto: "cancelar o plano" });
+  assert.equal(c.sessao.assinaturas.lista[assinatura.id].estado, "cancelamento_agendado");
+  assert.match(c.textos("profissional"), /Os extras do Pro ficam até/);
+  c.agora = ativa.fim + clock.MINUTO;
+  c.executar({ tipo: "texto", conversa: "profissional", texto: "meus indicadores" });
+  assert.equal(c.sessao.assinaturas.lista[assinatura.id].estado, "expirada");
+  assert.match(c.sessao.mensagens.filter((item) => item.conversa === "profissional").map((item) => item.texto).join("\n"), /Seu Plano Pro terminou em/);
+  const tipos = c.sessao.eventos.map((item) => item.tipo);
+  for (const tipo of ["pro_adesao", "pro_ativacao", "pro_cancelamento", "pro_expiracao"]) assert.ok(tipos.includes(tipo), tipo);
+});
+
+test("Pro não muda a ordem das indicações", () => {
+  const sem = new Conversa();
+  sem.executar({ tipo: "texto", conversa: "cliente", texto: cenarios.REFERENCIA });
+  const ordemSem = sem.ultimas.find((item) => item.opcoes).acoes.map((acao) => acao.titulo);
+  const com = new Conversa("lia");
+  com.executar({ tipo: "sistema", acao: "perspectiva", perspectiva: "profissional" });
+  com.executar({ tipo: "texto", conversa: "profissional", texto: "plano pro" });
+  com.tocar("Assinar", "profissional");
+  const cobranca = Object.values(com.sessao.financeiro.cobrancas)[0];
+  com.executar({ tipo: "pagamento", acao: "pagar", cobrancaId: cobranca.id });
+  com.atenderProvedor();
+  com.executar({ tipo: "sistema", acao: "perspectiva", perspectiva: "cliente" });
+  com.executar({ tipo: "sistema", acao: "perfil", perfil: "mariana" });
+  com.executar({ tipo: "texto", conversa: "cliente", texto: cenarios.REFERENCIA });
+  assert.deepEqual(com.ultimas.find((item) => item.opcoes).acoes.map((acao) => acao.titulo), ordemSem);
+});
