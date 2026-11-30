@@ -429,7 +429,8 @@
   function salvar(ctx, pedido, por = "sistema") {
     const anterior = pedidoPorId(ctx, pedido.id);
     let final = pedido;
-    if (anterior && anterior.estado !== pedido.estado && EVENTO_DO_ESTADO[pedido.estado]) {
+    const voltouAReserva = anterior?.reservaAnterior && pedido.estado === "reserved" && pedido.vaga.inicio === anterior.reservaAnterior.vaga.inicio;
+    if (anterior && anterior.estado !== pedido.estado && EVENTO_DO_ESTADO[pedido.estado] && !voltouAReserva) {
       registrarEvento(ctx, EVENTO_DO_ESTADO[pedido.estado], pedido, { papel: por === "profissional" ? "profissional" : por === "cliente" ? "cliente" : null, de: anterior.estado, para: pedido.estado });
     }
     if (anterior && anterior.estado !== pedido.estado) final = model.comEvento(pedido, pedido.estado, ctx.agora, por);
@@ -1465,7 +1466,22 @@
     ], vinculoPedido(pedido, ["accepted"]), { longa: true, confirmacaoMensagem: true });
   }
 
+  function manterReservaAnterior(ctx, pedido, por) {
+    const retomado = salvar(ctx, model.desistirRemarcacao(pedido), por);
+    const item = pessoa(ctx, retomado.profissionalId);
+    const horario = agenda.descreverVaga(retomado.vaga, ctx.agora);
+    proMsg(ctx, item.id, `A remarcação não foi adiante. O horário anterior continua confirmado: ${horario}.`);
+    naConversaDe(ctx, retomado, () => {
+      ctx.s.atualId = retomado.id;
+      ze(ctx, `A remarcação não foi adiante. O horário anterior continua confirmado com ${oNome(item)}, ${horario}.`);
+    });
+  }
+
   function recusarPeloProfissional(ctx, pedido, comLista = true) {
+    if (pedido.reservaAnterior && pedido.estado === "pending") {
+      manterReservaAnterior(ctx, pedido, "profissional");
+      return;
+    }
     const recusado = model.recusar(pedido);
     if (recusado === pedido) return;
     const salvo = salvar(ctx, recusado, "profissional");
@@ -1563,7 +1579,8 @@
       return;
     }
     if (!agenda.vagaLivre(pedido.vaga, contextoAgenda(ctx, { excetoPedidoId: pedido.id }))) {
-      horarioOcupadoDuranteFlow(ctx, "cliente", pedido, pedido.vaga, "");
+      if (pedido.reservaAnterior) manterReservaAnterior(ctx, pedido, "sistema");
+      else horarioOcupadoDuranteFlow(ctx, "cliente", pedido, pedido.vaga, "");
       return;
     }
     const reservado = model.confirmar(pedido);
@@ -1582,6 +1599,10 @@
     if (!exigir(ctx, "aceitar_contraproposta", { tipo: "aceitar_proposta", pedidoId: pedido.id }, pedido)) return;
     if (!agenda.vagaLivre(pedido.vagaProposta, contextoAgenda(ctx, { excetoPedidoId: pedido.id }))) {
       const item = pessoa(ctx, pedido.profissionalId);
+      if (pedido.reservaAnterior) {
+        manterReservaAnterior(ctx, pedido, "sistema");
+        return;
+      }
       const depois = salvar(ctx, model.verOutras(pedido), "sistema");
       buscar(ctx, depois, { intro: `O horário que ${oNome(item)} propôs acabou de ser ocupado.` });
       return;
@@ -1601,6 +1622,10 @@
       return;
     }
     if (enviadoAoProfissional(pedido) && !exigir(ctx, "trocar_profissional", { tipo: "ver_outras", pedidoId: pedido.id }, pedido)) return;
+    if (pedido.reservaAnterior) {
+      manterReservaAnterior(ctx, pedido, "cliente");
+      return;
+    }
     let depois = model.verOutras(pedido);
     if (depois === pedido && ["pending", "accepted"].includes(pedido.estado)) depois = model.trocarProfissional(pedido);
     if (depois === pedido) {
@@ -2914,6 +2939,12 @@
       return;
     }
     if (enviadoAoProfissional(pedido) && !exigir(ctx, "remarcar", { tipo: "alterar_campos", pedidoId: pedido.id, campos: camposParaComando(campos) }, pedido)) return;
+    if (pedido.reservaAnterior && model.camposAlterados(pedido, model.aplicarPatch(pedido, patch)).materiais.length) {
+      zeBotoes(ctx, "Já existe uma remarcação em andamento. Para mudar de novo, mantenha primeiro o horário confirmado.", [
+        { titulo: "Manter horário anterior", comando: { tipo: "ver_outras" } },
+      ], vinculoPedido(pedido, ["pending", "countered", "accepted"]));
+      return;
+    }
     const resultado = model.alterar(pedido, patch);
     const item = pessoa(ctx, pedido.profissionalId);
     switch (resultado.efeito) {
@@ -2949,7 +2980,10 @@
       case "requer_confirmacao": {
         const token = novoToken(ctx);
         ctx.s.confirmacao = { tipo: "alterar", token, pedidoId: pedido.id, versao: pedido.versao, patch, campos: resultado.campos };
-        zeBotoes(ctx, `Mudar isso cancela a confirmação atual com ${oNome(item)} e preciso pedir de novo. Quer continuar?`, [
+        const texto = model.soHorario(resultado.campos)
+          ? "Quer pedir o novo horário? O horário atual fica confirmado até você confirmar a mudança."
+          : `Mudar isso cancela a confirmação atual com ${oNome(item)} e preciso pedir de novo. Quer continuar?`;
+        zeBotoes(ctx, texto, [
           { titulo: "Sim, mudar", comando: { tipo: "confirmacao", aceitar: true } },
           { titulo: "Manter como está", comando: { tipo: "confirmacao", aceitar: false } },
         ], vinculoPedido(pedido, ["reserved"], { confirmacao: token }));
@@ -2966,6 +3000,10 @@
     let vagaMesmo = null;
     if (model.soHorario(confirmacao.campos)) {
       vagaMesmo = agenda.vagaParaPreferencia(item, model.aplicarPatch(pedido, confirmacao.patch), contextoAgenda(ctx, { excetoPedidoId: pedido.id }));
+      if (!vagaMesmo) {
+        ze(ctx, `Não encontrei vaga no período novo. O atendimento continua confirmado ${agenda.descreverVaga(pedido.vaga, ctx.agora)}.`);
+        return;
+      }
     }
     const resultado = model.alterarReservado(pedido, confirmacao.patch, vagaMesmo);
     if (resultado.efeito === "sem_mudanca") {
@@ -2974,7 +3012,7 @@
     }
     const salvo = salvar(ctx, resultado.pedido, "cliente");
     if (resultado.efeito === "remarcacao") {
-      ze(ctx, `Certo. Pedi ${paraONome(item)} remarcar para ${agenda.descreverVaga(salvo.vaga, ctx.agora)}. Até ${ela(item)} aceitar e você confirmar, o horário novo não está garantido.`);
+      ze(ctx, `Certo. Pedi ${paraONome(item)} remarcar para ${agenda.descreverVaga(salvo.vaga, ctx.agora)}. O horário anterior continua confirmado até você confirmar o novo horário.`);
       proMsg(ctx, item.id, `${capitalizar(oCliente(ctx, pedido))} pediu para remarcar o atendimento.`);
       enviarTemplate(ctx, salvo, true);
       return;
@@ -3073,6 +3111,10 @@
 
   function trocar(ctx, pedido, forcar = false) {
     if (enviadoAoProfissional(pedido) && !exigir(ctx, "trocar_profissional", { tipo: "trocar_confirmado", pedidoId: pedido.id, forcar }, pedido)) return;
+    if (pedido.reservaAnterior) {
+      manterReservaAnterior(ctx, pedido, "cliente");
+      return;
+    }
     const item = pessoa(ctx, pedido.profissionalId);
     const trocado = model.trocarProfissional(pedido, forcar);
     if (trocado === pedido) {
@@ -4226,6 +4268,10 @@
   }
 
   function devolverAoCliente(ctx, pedido, item) {
+    if (pedido.reservaAnterior) {
+      manterReservaAnterior(ctx, pedido, "profissional");
+      return;
+    }
     const depois = salvar(ctx, model.trocarProfissional(pedido), "profissional");
     naConversaDe(ctx, depois, () => {
       ctx.s.atualId = depois.id;
@@ -4286,7 +4332,8 @@
       }
       const vaga = comando.tipo === "escolher" ? comando.vaga : comando.tipo === "aceitar_proposta" ? pedido.vagaProposta : ["confirmar", "pro_aceitar"].includes(comando.tipo) ? pedido.vaga : null;
       if (vaga && !agenda.vagaLivre(vaga, contextoAgenda(ctx, { excetoPedidoId: pedido.id }))) {
-        horarioOcupadoDuranteFlow(ctx, conversa, pedido, vaga, opcoes.prefixo || "");
+        if (pedido.reservaAnterior) manterReservaAnterior(ctx, pedido, "sistema");
+        else horarioOcupadoDuranteFlow(ctx, conversa, pedido, vaga, opcoes.prefixo || "");
         return;
       }
     }

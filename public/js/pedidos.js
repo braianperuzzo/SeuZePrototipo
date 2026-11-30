@@ -45,6 +45,7 @@
     const lista = [...extras];
     for (const pedido of pedidos) {
       if (pedido.id === excetoPedidoId) continue;
+      if (pedido.reservaAnterior?.vaga) lista.push(pedido.reservaAnterior.vaga);
       if (OCUPAM_VAGA.includes(pedido.estado) && pedido.vaga) lista.push(pedido.vaga);
       if (pedido.estado === "countered") {
         if (pedido.vaga) lista.push(pedido.vaga);
