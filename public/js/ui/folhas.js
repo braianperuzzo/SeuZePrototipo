@@ -432,9 +432,9 @@
   function pagamento(dados, acoes, origem) {
     const dialogo = folha();
     const { caixa, corpo } = estruturaFolha(dialogo, "Pagamento de teste");
-    const aviso = el("p", "pagamento-aviso", "Pagamento de teste. Nenhum dinheiro será movimentado.");
-    aviso.setAttribute("role", "note");
-    corpo.appendChild(aviso);
+    const nota = el("p", "pagamento-aviso", "Pagamento de teste. Nenhum dinheiro será movimentado.");
+    nota.setAttribute("role", "note");
+    corpo.appendChild(nota);
     const resumo = el("div", "pagamento-resumo");
     for (const linha of dados.linhas) resumo.appendChild(el("p", "pagamento-linha", linha));
     resumo.appendChild(el("p", "pagamento-total", `Total: ${dados.valorTexto}`));
@@ -443,6 +443,8 @@
     if (pago) {
       corpo.appendChild(el("p", "pagamento-estado", "Pagamento confirmado ✅"));
       corpo.appendChild(el("p", "pagamento-recibo", `Recibo de teste ${dados.recibo} · ${dados.valorTexto} · SEM VALOR FINANCEIRO`));
+    } else if (dados.estado === "estornada") {
+      corpo.appendChild(el("p", "pagamento-estado", "Pagamento de teste estornado."));
     } else {
       const desenho = el("div", "pagamento-desenho");
       desenho.setAttribute("role", "img");
@@ -456,10 +458,11 @@
       copiar.type = "button";
       copiar.addEventListener("click", () => {
         if (navigator.clipboard) navigator.clipboard.writeText(dados.codigo).then(() => aviso("Código de teste copiado."), () => aviso("Não deu para copiar."));
+        else aviso("Selecione o código e copie pelo menu do navegador.");
       });
       corpo.appendChild(copiar);
       if (dados.estado === "pendente" && dados.venceEm) corpo.appendChild(el("p", "pagamento-legenda", "O código de teste vale por 15 minutos do relógio da demonstração."));
-      const pagar = el("button", "botao-principal pagamento-pagar", "Pagar no teste");
+      const pagar = el("button", "botao-principal pagamento-pagar", dados.estado === "pendente" ? "Pagar no teste" : "Gerar novo código");
       pagar.type = "button";
       pagar.dataset.focoInicial = "";
       pagar.addEventListener("click", () => {

@@ -20,7 +20,8 @@
   const ocorrencias = dep("ocorrencias", "../negocio/ocorrencias.js");
   const eventos = dep("eventos", "../negocio/eventos.js");
   const assinaturas = dep("assinaturas", "../negocio/assinaturas.js");
-  const contasDemo = dep("contasDemo", "../data/contas-demo.js");
+  const avaliacoes = dep("avaliacoes", "../negocio/avaliacoes.js");
+  const model = dep("model", "../model.js");
 
   const MINUTO = 60 * 1000;
   const formatar = (centavos) => financeiro.formatar(centavos);
@@ -39,8 +40,6 @@
       if (conversa === "cliente") naConversaDe(ctx, pedido, () => ze(ctx, `*Equipe ZeTech*\n${texto}`, { equipe: true }));
       else proMsg(ctx, pedido.profissionalId, `*Equipe ZeTech*\n${texto}`, { equipe: true });
     }
-
-    // ---------- Estado para a tela ----------
 
     function estado(ctx) {
       const fin = financeiro.garantir(ctx.s);
@@ -71,6 +70,12 @@
         pedidoId: pedido.id, cliente: nomeDaConta(ctx, pedido.clienteId), profissional: pessoa(ctx, pedido.profissionalId) ? pessoa(ctx, pedido.profissionalId).nome : "",
         minutos: Math.round((ctx.agora - pedido.atualizadoEm) / MINUTO),
       }));
+      for (const f of Object.values(fin.fechamentos)) {
+        if (f.estado !== "declarado" || ctx.agora - f.declaradoEm < prazo) continue;
+        const pedido = pedidoPorId(ctx, f.pedidoId);
+        if (pedido) semResposta.push({ pedidoId: pedido.id, cliente: nomeDaConta(ctx, pedido.clienteId), profissional: pessoa(ctx, pedido.profissionalId)?.nome,
+          fechamentoId: f.id, avisado: f.lembradoEm != null, minutos: Math.floor((ctx.agora - f.declaradoEm) / MINUTO) });
+      }
       const mes = financeiro.competencia(ctx.agora);
       const totais = financeiro.resumo(fin, { mes });
       const funil = eventos.funil(ctx.s);
@@ -78,9 +83,10 @@
       const ativas = Object.values(pro.lista).filter((item) => ["ativa", "cancelamento_agendado"].includes(item.estado) && item.fim > ctx.agora).length;
       return {
         cadastros, casos, divergencias, semResposta,
+        repassesFalhos: Object.values(fin.repasses).filter((r) => r.estado === "falhou" && !r.bloqueado),
         indicadores: {
           mes, funil, assinaturasAtivas: ativas,
-          comissaoReconhecida: formatar(totais.comissao_reconhecida || 0), recebido: formatar(totais.pagamento_recebido || 0),
+          comissaoReconhecida: formatar(totais.comissao_reconhecida || 0), recebido: formatar(totais.pagamento_recebido || 0), devolvido: formatar(-(totais.estorno_pagamento || 0)),
           repassado: formatar(totais.repasse || 0), mensalidades: formatar(totais.mensalidade_recebida || 0),
         },
       };
@@ -100,10 +106,19 @@
           return analisar(ctx, entrada.ocorrenciaId);
         case "decidir":
           return decidir(ctx, entrada);
+        case "reenviar_repasse": {
+          const fin = financeiro.garantir(ctx.s);
+          const r = fin.repasses[entrada.repasseId];
+          if (!r || r.estado !== "falhou" || r.bloqueado || !r.liberavelEm) return false;
+          r.estado = "pendente";
+          ctx.provedor.push({ tipo: "repasse", repasseId: r.id, valor: r.valor });
+          registrar(ctx, "repasse_reenviado", pedidoPorId(ctx, r.pedidoId));
+          return true;
+        }
         case "conciliar":
           return conciliar(ctx, entrada.divergenciaId);
         case "avisar_sem_resposta":
-          return avisarSemResposta(ctx, entrada.pedidoId);
+          return avisarSemResposta(ctx, entrada.pedidoId, entrada.fechamentoId);
         default:
           return false;
       }
@@ -112,7 +127,7 @@
     const SITUACAO = { habilitar: "aprovado", pendencia: "pendencia", rejeitar: "rejeitado", suspender: "suspenso", reativar: "aprovado" };
     const TEXTOS_SITUACAO = {
       aprovado: (nome) => `Oi, ${nome}! Conferimos seu cadastro e ele foi aprovado. A partir de agora você recebe pedidos compatíveis.`,
-      pendencia: (nome) => `Oi, ${nome}! Falta um detalhe no seu cadastro: confira suas cidades e o valor de referência em Minha conta. Depois disso, a gente aprova.`,
+      pendencia: (nome) => `Oi, ${nome}! Falta um detalhe no seu cadastro: confira suas cidades e o valor de referência em Minha conta. A equipe vai conferir a atualização.`,
       rejeitado: (nome) => `Oi, ${nome}. Por enquanto não conseguimos aprovar seu cadastro. Se quiser, revise os dados em Minha conta e envie de novo.`,
       suspenso: (nome) => `Oi, ${nome}. Seu cadastro está pausado para revisão; você não recebe pedidos novos até lá. Os pedidos e pagamentos que já existem continuam.`,
     };
@@ -121,13 +136,20 @@
       const antes = ctx.s.contas[contaId];
       if (!antes || !antes.profissional) return false;
       const nova = SITUACAO[acao];
-      ctx.s.contas = contas.mudarSituacao(ctx.s.contas, contaId, nova, { autor: "operador", motivo: acao === "pendencia" ? "dados_incompletos" : null, em: ctx.agora });
+      ctx.s.contas = contas.mudarSituacao(ctx.s.contas, contaId, nova, { autor: "operador", motivo: ({ pendencia: "dados_incompletos", rejeitar: "cadastro_nao_aprovado", suspender: "cadastro_em_revisao", reativar: "cadastro_revisado" })[acao] || null, em: ctx.agora });
       const conta = ctx.s.contas[contaId];
       if (conta === antes) return false;
       if (nova === "aprovado" && !ctx.s.agenda.ajustes[conta.profissional.id]) {
         ctx.s.agenda.ajustes[conta.profissional.id] = { dias: [...conta.profissional.dias], periodos: [...conta.profissional.periodos], inativo: false };
       }
       atualizarLista(ctx);
+      if (nova === "suspenso") {
+        for (const pedido of ctx.s.pedidos.filter((p) => p.profissionalId === conta.profissional.id && ["pending", "countered", "accepted", "reserved"].includes(p.estado))) {
+          const { ocorrencia } = ocorrencias.abrir(ctx.s, { pedidoId: pedido.id, autorId: "operador", autorPapel: "operador", partes: [pedido.clienteId, contaId], motivo: "revisao_cadastro", em: ctx.agora });
+          avisarEquipe(ctx, "cliente", pedido, `Estamos revisando o cadastro do profissional do pedido ${pedido.id}. A equipe acompanha o atendimento pelo protocolo ${ocorrencia.protocolo}.`);
+          avisarEquipe(ctx, "profissional", pedido, `A equipe acompanha o pedido ${pedido.id} pelo protocolo ${ocorrencia.protocolo}.`);
+        }
+      }
       registrar(ctx, "habilitacao", null, { de: antes.profissional.situacao, para: nova });
       proMsg(ctx, conta.profissional.id, `*Equipe ZeTech*\n${TEXTOS_SITUACAO[nova](nomeDaConta(ctx, contaId).split(" ")[0])}`, { equipe: true });
       return true;
@@ -159,8 +181,31 @@
       const pedido = caso.pedidoId ? pedidoPorId(ctx, caso.pedidoId) : null;
       const fin = financeiro.garantir(ctx.s);
       const fechamento = pedido ? financeiro.fechamentoVigente(fin, pedido.id) : null;
-      if (decisao === "valor_corrigido" && !(Number.isFinite(maoDeObra) && maoDeObra > 0)) return false;
-      ocorrencias.transicionar(ctx.s, { ocorrenciaId, status: "resolvida", autor: "operador", em: ctx.agora, decisao });
+      if (caso.motivo === "contestacao_avaliacao") {
+        if (!["nota_confirmada", "nota_pedido_incorreto"].includes(decisao) || !pedido) return false;
+        const nota = avaliacoes.doPedido(ctx.s, pedido.id);
+        if (!nota) return false;
+        if (nota.situacao !== "em_moderacao") {
+          // Um titular pode reabrir o protocolo depois de uma primeira decisão.
+          if (caso.historico.length < 2) return false;
+          nota.situacao = "em_moderacao";
+        }
+        avaliacoes.moderar(ctx.s, { avaliacaoId: nota.id, manter: decisao === "nota_confirmada", autor: "operador", fundamento: decisao, em: ctx.agora });
+      } else if (["nota_confirmada", "nota_pedido_incorreto"].includes(decisao)) return false;
+      if (caso.motivo === "devolucao") {
+        const cobranca = pedido && financeiro.cobrancaVigente(fin, pedido.id);
+        const estorno = Object.values(fin.estornos).find((item) => item.cobrancaId === cobranca?.id && item.estado === "em_analise");
+        if (!estorno || !["estorno_integral", "sem_procedencia"].includes(decisao)) return false;
+        const aprovado = decisao === "estorno_integral";
+        financeiro.decidirEstorno(fin, { estornoId: estorno.id, aprovado, autor: "operador", fundamento: decisao, em: ctx.agora });
+        if (aprovado) ctx.provedor.push({ tipo: "estornar", estornoId: estorno.id });
+        else {
+          const { repasse } = financeiro.bloquearRepasse(fin, pedido.id, false);
+          if (repasse?.estado === "pendente") ctx.provedor.push({ tipo: "repasse", repasseId: repasse.id, valor: repasse.valor });
+        }
+      } else if (decisao === "estorno_integral") return false;
+      if (decisao === "valor_corrigido" && !model.valorValido(maoDeObra)) return false;
+      ocorrencias.transicionar(ctx.s, { ocorrenciaId, status: "resolvida", autor: "operador", em: ctx.agora, decisao, fundamento: decisao });
       registrar(ctx, "ocorrencia_resolvida", pedido, { para: decisao });
       const textos = ocorrencias.DECISOES[decisao];
       if (pedido) {
@@ -186,8 +231,17 @@
       return true;
     }
 
-    function avisarSemResposta(ctx, pedidoId) {
+    function avisarSemResposta(ctx, pedidoId, fechamentoId) {
       const pedido = pedidoPorId(ctx, pedidoId);
+      if (fechamentoId && pedido) {
+        const f = financeiro.fechamentoVigente(financeiro.garantir(ctx.s), pedido.id);
+        if (!f || f.id !== fechamentoId || f.estado !== "declarado" || f.lembradoEm != null) return false;
+        f.lembradoEm = ctx.agora;
+        avisarEquipe(ctx, "cliente", pedido, "O profissional enviou o valor do atendimento. Você pode conferir ou pedir ajuda à equipe antes de aprovar.");
+        naConversaDe(ctx, pedido, () => pag().retomar(ctx, pedido));
+        registrar(ctx, "lembrete_fechamento", pedido);
+        return true;
+      }
       if (!pedido || pedido.estado !== "pending") return false;
       const item = pessoa(ctx, pedido.profissionalId);
       avisarEquipe(ctx, "cliente", pedido, `${item ? kit.capitalizar(kit.oNome(item)) : "O profissional"} ainda não respondeu. Se quiser, posso procurar outra pessoa: é só escrever "ver outras opções".`);

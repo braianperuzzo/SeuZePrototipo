@@ -69,7 +69,7 @@ test("transições inválidas devolvem o mesmo pedido", () => {
     ["pending", (p) => model.confirmar(p)], ["pending", (p) => model.escolher(p, "h2", vaga, 1)],
     ["accepted", (p) => model.aceitar(p)], ["accepted", (p) => model.concluir(p, 190)],
     ["countered", (p) => model.confirmar(p)], ["reserved", (p) => model.aceitar(p)],
-    ["reserved", (p) => model.concluir(p, 20)], ["reserved", (p) => model.concluir(p, 2001)], ["reserved", (p) => model.concluir(p, 180.5)],
+    ["reserved", (p) => model.concluir(p, 20)], ["reserved", (p) => model.concluir(p, 2001)], ["reserved", (p) => model.concluir(p, 180.005)],
     ["completed", (p) => model.cancelar(p)], ["cancelled", (p) => model.cancelar(p)], ["cancelled", (p) => model.escolher(p, "h2", vaga, 1)],
     ["completed", (p) => model.avaliar(p, 6)], ["draft", (p) => model.avaliar(p, 5)],
   ];

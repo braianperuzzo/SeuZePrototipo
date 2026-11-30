@@ -7,7 +7,7 @@
  *   gravado numa única transação readwrite com conferência de revisão
  *   (compare-and-set). Se outra aba gravou antes, a gravação é recusada e a
  *   aba recebe o estado atual para recarregar. BroadcastChannel só avisa.
- * - sessionStorage: só o identificador desta aba (sessão sem "manter conectado").
+ * - sessionStorage: identificador desta aba e seleção de perfis da rodada.
  * - localStorage: só para ler e apagar a chave da V4 na migração.
  *
  * Nada é gravado sem passar por limpar(), uma lista positiva de campos:
@@ -97,7 +97,7 @@
   function limparReservaAnterior(reserva) {
     const vaga = limparVaga(reserva?.vaga);
     if (!vaga) return null;
-    return { vaga, preferencia: limparQuando(reserva.preferencia), estimativa: num(reserva.estimativa), valorAcordado: num(reserva.valorAcordado) };
+    return { vaga, acordoId: cod(reserva.acordoId), preferencia: limparQuando(reserva.preferencia), estimativa: num(reserva.estimativa), valorAcordado: num(reserva.valorAcordado) };
   }
 
   function limparPedido(pedido) {
@@ -123,7 +123,7 @@
       vaga: limparVaga(pedido.vaga),
       vagaProposta: limparVaga(pedido.vagaProposta),
       estimativa: num(pedido.estimativa),
-      valorAcordado: ehInteiro(pedido.valorAcordado) ? pedido.valorAcordado : null,
+      valorAcordado: num(pedido.valorAcordado), acordoId: cod(pedido.acordoId),
       valorFinal: num(pedido.valorFinal),
       fotos: ehInteiro(pedido.fotos) && pedido.fotos >= 0 ? Math.min(pedido.fotos, 3) : 0,
       audios: ehInteiro(pedido.audios) && pedido.audios >= 0 ? Math.min(pedido.audios, 10) : 0,
@@ -278,6 +278,10 @@
       inativo: ajuste.inativo === true,
       semanas: ehInteiro(ajuste.semanas) ? Math.min(Math.max(ajuste.semanas, 1), 8) : null,
       emLote: ajuste.emLote === true,
+      lote: ajuste.lote && DIA.test(ajuste.lote.de) && DIA.test(ajuste.lote.ate) && Array.isArray(ajuste.lote.dias) && Array.isArray(ajuste.lote.periodos) ? {
+        de: ajuste.lote.de, ate: ajuste.lote.ate, dias: ajuste.lote.dias.filter((d) => ehInteiro(d) && d >= 1 && d <= 6),
+        periodos: ajuste.lote.periodos.filter((v) => ["manha", "tarde"].includes(v)),
+      } : null,
     } : null), 200);
     if (Array.isArray(agenda.ocupadas)) {
       resultado.ocupadas = agenda.ocupadas.filter((item) => item && ehCodigo(item.profissionalId) && ehNumero(item.inicio))
@@ -289,7 +293,9 @@
   function limparProposta(p) {
     if (!p || !ehCodigo(p.id) || !ehCodigo(p.pedidoId) || !ehInteiro(p.maoDeObra)) return null;
     return {
-      id: p.id, pedidoId: p.pedidoId, rev: ehInteiro(p.rev) ? p.rev : 0, parentId: cod(p.parentId),
+      id: p.id, pedidoId: p.pedidoId, finalidade: entre(p.finalidade, ["condicoes", "horario"], "condicoes"), rev: ehInteiro(p.rev) ? p.rev : 0, parentId: cod(p.parentId),
+      termos: p.termos ? { diagnostico: p.termos.diagnostico === true,
+        itens: Object.fromEntries(["materiais", "deslocamento", "adicionais", "desconto"].filter((k) => ehInteiro(p.termos.itens?.[k]) && p.termos.itens[k] >= 0).map((k) => [k, p.termos.itens[k]])) } : null,
       autorPapel: entre(p.autorPapel, ["cliente", "profissional"], "cliente"), autorId: cod(p.autorId), destinatarioId: cod(p.destinatarioId),
       maoDeObra: p.maoDeObra, vaga: limparVaga(p.vaga), criadaEm: ehNumero(p.criadaEm) ? p.criadaEm : 0, validaAte: ehNumero(p.validaAte) ? p.validaAte : 0,
       estado: entre(p.estado, ["enviada", "aceita", "recusada", "expirada", "substituida", "retirada"], "retirada"),
@@ -314,7 +320,7 @@
         id: f.id, pedidoId: f.pedidoId, profissionalId: cod(f.profissionalId), clienteId: cod(f.clienteId), rev: ehInteiro(f.rev) ? f.rev : 1,
         composicao: limparComposicao(f.composicao), acordado: ehInteiro(f.acordado) ? f.acordado : null,
         estado: entre(f.estado, ["declarado", "aprovado", "contestado", "substituido"], "declarado"),
-        declaradoEm: num(f.declaradoEm), aprovadoEm: num(f.aprovadoEm), contestadoEm: num(f.contestadoEm), motivoContestacao: cod(f.motivoContestacao),
+        declaradoEm: num(f.declaradoEm), lembradoEm: num(f.lembradoEm), aprovadoEm: num(f.aprovadoEm), contestadoEm: num(f.contestadoEm), motivoContestacao: cod(f.motivoContestacao),
         competencia: MES.test(f.competencia || "") ? f.competencia : null,
       } : null)),
       cobrancas: mapa(fin.cobrancas, (c) => (c && ehCodigo(c.id) && ehCodigo(c.objetoId) && ehInteiro(c.valor) ? {
@@ -328,7 +334,7 @@
         ? fin.lancamentos.filter((l) => l && ehCodigo(l.id) && ehCodigo(l.tipo) && ehInteiro(l.valor) && MES.test(l.competencia || "")).slice(-3000).map((l) => ({
           id: l.id, tipo: l.tipo, valor: l.valor, competencia: l.competencia, data: num(l.data), pedidoId: cod(l.pedidoId), assinaturaId: cod(l.assinaturaId),
           fechamentoId: cod(l.fechamentoId), cobrancaId: cod(l.cobrancaId), repasseId: cod(l.repasseId), estornoId: cod(l.estornoId),
-          contaId: cod(l.contaId), reverteId: cod(l.reverteId),
+          contaId: cod(l.contaId), revertido: l.revertido === true, reverteId: cod(l.reverteId),
         }))
         : [],
       repasses: mapa(fin.repasses, (r) => (r && ehCodigo(r.id) && ehCodigo(r.pedidoId) && ehInteiro(r.valor) ? {
@@ -374,7 +380,7 @@
       status: entre(o.status, ["aberta", "em_analise", "aguardando_parte", "aguardando_provedor", "resolvida"], "aberta"),
       bloqueios: { cobranca: Boolean(o.bloqueios && o.bloqueios.cobranca), repasse: Boolean(o.bloqueios && o.bloqueios.repasse) },
       abertaEm: ehNumero(o.abertaEm) ? o.abertaEm : 0, atualizadaEm: ehNumero(o.atualizadaEm) ? o.atualizadaEm : 0, proximoPasso: cod(o.proximoPasso),
-      decisao: o.decisao && ehCodigo(o.decisao.codigo) ? { codigo: o.decisao.codigo, autor: cod(o.decisao.autor), em: num(o.decisao.em) } : null,
+      decisao: o.decisao && ehCodigo(o.decisao.codigo) ? { codigo: o.decisao.codigo, autor: cod(o.decisao.autor), fundamento: cod(o.decisao.fundamento) || o.decisao.codigo, em: num(o.decisao.em) } : null,
       historico: Array.isArray(o.historico)
         ? o.historico.filter((h) => h && ehNumero(h.em) && ehCodigo(h.status)).slice(-30).map((h) => ({ em: h.em, autor: cod(h.autor), status: h.status }))
         : [],
@@ -388,7 +394,7 @@
       id: a.id, pedidoId: a.pedidoId, profissionalId: cod(a.profissionalId), clienteId: cod(a.clienteId), nota: a.nota,
       criadaEm: ehNumero(a.criadaEm) ? a.criadaEm : 0, situacao: entre(a.situacao, ["publicada", "em_moderacao", "removida"], "publicada"),
       moderacao: Array.isArray(a.moderacao)
-        ? a.moderacao.filter((m) => m && ehCodigo(m.acao) && ehNumero(m.em)).slice(-10).map((m) => ({ acao: m.acao, em: m.em, autor: cod(m.autor) }))
+        ? a.moderacao.filter((m) => m && ehCodigo(m.acao) && ehNumero(m.em)).slice(-10).map((m) => ({ acao: m.acao, em: m.em, autor: cod(m.autor), fundamento: cod(m.fundamento) }))
         : [],
     };
   }
@@ -400,7 +406,7 @@
       participante: entre(e.participante, ["humano", "ia", "script"], "humano"),
       origem: entre(e.origem, ["participante", "coordenador", "operador", "provedor", "seed", "automacao"], "participante"),
       metodo: cod(e.metodo), categoria: cod(e.categoria), municipioId: cod(e.municipioId), de: cod(e.de), para: cod(e.para),
-      emReal: num(e.emReal), emDemo: num(e.emDemo), valor: ehInteiro(e.valor) ? e.valor : null,
+      monotonoMs: num(e.monotonoMs), duracaoMs: num(e.duracaoMs), emReal: num(e.emReal), emDemo: num(e.emDemo), valor: ehInteiro(e.valor) ? e.valor : null,
     };
   }
 
@@ -410,6 +416,7 @@
     return {
       runId: cod(rodada.runId) || base.runId, scenarioId: cod(rodada.scenarioId) || base.scenarioId,
       participante: entre(rodada.participante, ["humano", "ia", "script"], "humano"), modo: entre(rodada.modo, ["individual", "moderado"], "moderado"),
+      provedor: entre(rodada.provedor, ["automatico", "pausado", "falhar_pagamento", "falhar_repasse"], "automatico"),
       ambiente: entre(rodada.ambiente, ["RS", "SC", "PR"], null), criadaEm: num(rodada.criadaEm),
     };
   }
@@ -646,18 +653,41 @@
         let bruto = await backend.ler(runId);
         let migrado = false;
         if (!bruto) {
-          const convertido = migrarV4(lerV4());
+          const convertido = (persistente || opcoes.backend) && migrarV4(lerV4());
           if (convertido) {
-            const gravado = await backend.gravar(runId, 0, convertido);
-            const conferido = gravado.ok ? await backend.ler(runId) : null;
+            let gravado;
+            try {
+              gravado = await backend.gravar(runId, 0, convertido);
+            } catch {
+              // Conserva a V4 para repetir a migração no próximo acesso.
+              backend = backendMemoria();
+              persistente = false;
+              await backend.gravar(runId, 0, convertido);
+              bruto = await backend.ler(runId);
+              gravado = { ok: false };
+            }
+            const conferido = gravado.ok || gravado.conflito ? await backend.ler(runId) : null;
             if (conferido && limpar(conferido) && conferido.avisos && conferido.avisos.migracaoV4) {
               apagarV4();
               bruto = conferido;
               migrado = true;
             }
           }
+        } else if (bruto.avisos?.migracaoV4 && limpar(bruto) && lerV4()) {
+          // Uma carga interrompida depois do commit ainda pode ter a chave de origem.
+          apagarV4();
         }
         const dados = bruto ? limpar(bruto) : null;
+        if (dados) {
+          try {
+            const visao = JSON.parse(root.sessionStorage?.getItem("seuze.visao") || "null");
+            if (visao?.runId === runId) {
+              const campos = ["perfilCliente", "perfilProfissional", "perspectiva", "atendimentoId"];
+              const aparelho = limparAparelho(visao);
+              for (const campo of campos) dados.aparelho[campo] = aparelho[campo];
+            }
+          } catch { /* O perfil padrão continua disponível quando a aba bloqueia o armazenamento. */ }
+        }
         revisao = bruto && ehInteiro(bruto.revisao) ? bruto.revisao : 0;
         return { dados, descartado: Boolean(bruto && !dados), migrado };
       },
@@ -672,7 +702,10 @@
           const resultado = await backend.gravar(runId, revisao, limpo);
           if (!resultado.ok) return { ok: false, conflito: true, atual: resultado.atual ? limpar(resultado.atual) : null };
           revisao = resultado.revisao;
-          if (canal) canal.postMessage({ runId, revisao });
+          const { perfilCliente, perfilProfissional, perspectiva, atendimentoId } = limpo.aparelho;
+          try { root.sessionStorage?.setItem("seuze.visao", JSON.stringify({ runId, perfilCliente, perfilProfissional, perspectiva, atendimentoId })); }
+          catch { /* A transação do pedido já foi concluída. */ }
+          if (canal && (persistente || backend === opcoes.backend)) canal.postMessage({ runId, revisao });
           return { ok: true, revisao };
         } catch (erro) {
           return { ok: false, motivo: "falha" };

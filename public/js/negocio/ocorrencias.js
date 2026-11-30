@@ -12,6 +12,8 @@
   const SeuZe = root.SeuZe || (root.SeuZe = {});
 
   const MOTIVOS = Object.freeze({
+    devolucao: "Devolução de pagamento",
+    revisao_cadastro: "Revisão do cadastro profissional",
     atraso: "Atraso",
     falta_profissional: "Profissional não compareceu",
     ausencia_cliente: "Cliente ausente",
@@ -28,9 +30,11 @@
   });
   // Decisões possíveis da equipe; cada uma tem texto de retorno para cada lado.
   const DECISOES = Object.freeze({
-    valor_corrigido: { titulo: "Valor corrigido pelo profissional", cliente: "O valor foi corrigido. Confira a nova composição e aprove para seguir com o pagamento.", profissional: "Combinamos a correção do valor com o cliente. Envie a composição revisada." },
+    valor_corrigido: { titulo: "Valor corrigido pelo profissional", cliente: "A equipe registrou o valor corrigido. Confira a nova composição e aprove para seguir com o pagamento.", profissional: "A composição revisada foi enviada ao cliente para aprovação." },
     valor_mantido: { titulo: "Valor declarado mantido", cliente: "Conferimos a composição com a profissional e o valor declarado foi mantido. Você pode aprovar ou falar de novo com a equipe.", profissional: "O valor declarado foi mantido. Aguarde a aprovação do cliente." },
-    estorno_integral: { titulo: "Estorno integral", cliente: "Aprovamos a devolução integral do pagamento de teste.", profissional: "A devolução integral do pagamento foi aprovada; o repasse deste pedido foi cancelado." },
+    nota_confirmada: { titulo: "Avaliação conferida e mantida", cliente: "A equipe conferiu o atendimento e manteve sua avaliação.", profissional: "A avaliação corresponde ao atendimento e foi mantida." },
+    nota_pedido_incorreto: { titulo: "Avaliação vinculada ao pedido incorreto", cliente: "A equipe verificou que a avaliação se referia a outro atendimento e retirou a nota deste pedido.", profissional: "A avaliação correspondia a outro pedido e saiu do cálculo da sua nota." },
+    estorno_integral: { titulo: "Estorno integral", cliente: "Aprovamos a devolução integral do pagamento de teste.", profissional: "A equipe aprovou a devolução de teste. Você pode acompanhar o resultado por aqui." },
     repasse_liberado: { titulo: "Repasse liberado", cliente: "Conferimos o atendimento. O caso foi encerrado.", profissional: "Conferimos o atendimento e liberamos o repasse." },
     contato_realizado: { titulo: "Contato com as partes", cliente: "Falamos com a outra parte e registramos o combinado no pedido.", profissional: "Falamos com o cliente e registramos o combinado no pedido." },
     recuperacao_manual: { titulo: "Tratamento manual pela equipe", cliente: "Como o valor já tinha sido repassado, a equipe vai tratar a devolução manualmente e te atualiza por aqui.", profissional: "Há uma devolução em tratamento manual pela equipe sobre um valor já repassado. Nada foi debitado automaticamente." },

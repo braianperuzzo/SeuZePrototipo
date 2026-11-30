@@ -152,8 +152,9 @@ test("contestação: bloqueia o repasse liberável; o profissional envia nova re
 
 test("competência fixa: serviço aprovado em 30/11 fica em novembro mesmo com nota em dezembro", () => {
   const fin = financeiro.vazio();
-  const { cobranca } = servicoAprovado(fin, { em: NOV30 });
-  financeiro.eventoProvedor(fin, { id: "d1", tipo: "pagamento_confirmado", cobrancaId: cobranca.id, valor: 19000, em: DEZ01 });
+  const virada = new Date(2026, 11, 1, 0, 0).getTime();
+  const { cobranca } = servicoAprovado(fin, { em: virada - 5 * MIN });
+  financeiro.eventoProvedor(fin, { id: "d1", tipo: "pagamento_confirmado", cobrancaId: cobranca.id, valor: 19000, em: virada + MIN });
   const novembro = financeiro.extrato(fin, { profissionalId: "h4", base: "conclusao", mes: "2026-11" });
   const dezembro = financeiro.extrato(fin, { profissionalId: "h4", base: "conclusao", mes: "2026-12" });
   assert.equal(novembro.bruto, 19000);
@@ -300,4 +301,13 @@ test("A08: senha derivada com sal próprio; comparação fora da tela; código d
   assert.equal(acesso.erroSenha("semnumeros"), "Use letras e números");
   assert.equal(acesso.erroSenha("Teste1234"), "");
   assert.equal(acesso.ITERACOES[acesso.VERSAO], 600000);
+});
+
+test("CEP local distingue formato, ausência na amostra e cidade fora do recorte", () => {
+  assert.equal(localizacao.consultarCep("111").estado, "invalido");
+  assert.equal(localizacao.consultarCep("00000-000").estado, "desconhecido");
+  assert.equal(localizacao.consultarCep("01001000").estado, "fora");
+  for (const [cep, ibge] of [["95020-380", "4305108"], ["89010-000", "4202404"], ["80010-000", "4106902"]]) {
+    assert.deepEqual(localizacao.consultarCep(cep), { estado: "encontrado", municipioId: ibge });
+  }
 });

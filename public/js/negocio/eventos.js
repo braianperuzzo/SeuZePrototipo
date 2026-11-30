@@ -17,6 +17,7 @@
     "proposta_enviada", "proposta_respondida", "reserva", "cancelamento", "conclusao_fisica", "realizacao_confirmada", "valor_aprovado",
     "valor_contestado", "cobranca_criada", "pagamento_confirmado", "liquidacao", "comissao_reconhecida", "comissao_recebida", "repasse",
     "estorno", "ocorrencia_aberta", "ocorrencia_resolvida", "avaliacao", "recontratacao", "habilitacao", "operacao_inicio", "operacao_fim",
+    "assistencia", "abandono", "objecao", "ocorrencia_reaberta", "lembrete_fechamento", "divergencia_financeira", "repasse_reenviado", "repasse_falhou",
     "pro_adesao", "pro_ativacao", "pro_renovacao", "pro_cancelamento", "pro_expiracao", "cadastro_cliente", "acesso",
   ]);
   const ORIGENS = Object.freeze(["participante", "coordenador", "operador", "provedor", "seed", "automacao"]);
@@ -24,7 +25,7 @@
   const FORA_DOS_INDICADORES = Object.freeze(["seed", "coordenador", "automacao"]);
   const COLUNAS = Object.freeze([
     "build", "runId", "scenarioId", "eventoId", "tipo", "pedido", "papel", "persona", "participante", "origem", "metodo", "categoria",
-    "municipio", "estadoAnterior", "estadoNovo", "horaReal", "horaSimulada", "centavos",
+    "municipio", "estadoAnterior", "estadoNovo", "horaReal", "horaSimulada", "centavos", "instanteMonotonoMs", "duracaoMs",
   ]);
 
   function novaRodada(scenarioId, criadaEm, anterior = {}) {
@@ -86,7 +87,7 @@
         build, runId: evento.runId, scenarioId: evento.scenarioId, eventoId: evento.id, tipo: evento.tipo, pedido: pseudonimo(evento.pedidoId, sal),
         papel: evento.papel, persona: evento.persona, participante: evento.participante, origem: evento.origem, metodo: evento.metodo,
         categoria: evento.categoria, municipio: evento.municipioId, estadoAnterior: evento.de, estadoNovo: evento.para,
-        horaReal: iso(evento.emReal), horaSimulada: iso(evento.emDemo), centavos: evento.valor,
+        horaReal: iso(evento.emReal), horaSimulada: iso(evento.emDemo), centavos: evento.valor, instanteMonotonoMs: evento.monotonoMs, duracaoMs: evento.duracaoMs,
       };
       linhas.push(COLUNAS.map((coluna) => celula(valores[coluna])).join(","));
     }

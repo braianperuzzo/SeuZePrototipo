@@ -76,7 +76,7 @@ if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
 fi
 
 # Atualiza só a referência remota; a cópia de trabalho e a main local não mudam.
-git fetch --quiet origin main
+git fetch --quiet origin refs/heads/main:refs/remotes/origin/main
 ALVO="$(git rev-parse --verify "origin/main^{commit}")"
 if [ -n "$(git rev-list "origin/main..main")" ]; then
   falhar "A main local tem commits que não estão na origin/main (não aprovados no GitHub)."
