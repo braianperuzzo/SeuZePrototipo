@@ -16,6 +16,7 @@
   function dep(nome, caminho) {
     return SeuZe[nome] || (typeof require === "function" ? require(caminho) : undefined);
   }
+  const eventos = dep("eventos", "./negocio/eventos.js");
   const dialog = dep("dialog", "./dialog.js");
   const repositorio = dep("pedidos", "./pedidos.js");
   const configPadrao = dep("config", "./config.js");
@@ -99,6 +100,7 @@
     let ordem = 0;
     let fila = Promise.resolve({ ok: true });
     let falhas = 0;
+    let geracao = 0;
     const ouvintes = new Set();
     const ouvintesConflito = new Set();
 
@@ -121,9 +123,13 @@
     function gravar() {
       if (!armazenamento) return fila;
       const dados = projecao(sessao, relogio);
+      const origem = geracao;
       fila = fila.then(async () => {
         const resultado = await armazenamento.salvar(dados);
-        if (resultado.conflito) aplicarDeFora(resultado.atual || await armazenamento.reler());
+        if (resultado.conflito) {
+          const atual = await armazenamento.reler() || resultado.atual;
+          if (origem === geracao) aplicarDeFora(atual);
+        }
         if (!resultado.ok && !resultado.conflito) falhas += 1;
         return resultado;
       }).catch(() => {
@@ -170,7 +176,12 @@
 
     if (armazenamento && armazenamento.aoOutraAba) {
       armazenamento.aoOutraAba(() => {
-        fila = fila.then(async () => aplicarDeFora(await armazenamento.reler()));
+        const origem = geracao;
+        fila = fila.then(async () => {
+          if (origem !== geracao) return;
+          const atual = await armazenamento.reler();
+          if (origem === geracao) aplicarDeFora(atual);
+        });
       });
     }
 
@@ -208,7 +219,12 @@
       },
       // Substitui toda a sessão (cenários). Grava em seguida.
       carregar(novaSessao) {
+        geracao += 1;
         sessao = novaSessao;
+        const runId = novaSessao.rodada?.runId;
+        if (runId && armazenamento?.usarRodada) {
+          fila = fila.then(() => armazenamento.runId === runId ? runId : armazenamento.usarRodada(runId));
+        }
         ordem = 0;
         for (const mensagem of sessao.mensagens) {
           ordem += 1;
@@ -233,6 +249,8 @@
         if (relogio) relogio.reiniciar();
         sessao = dialog.criarSessao();
         sessao.aparelho.tema = tema;
+        sessao.rodada = eventos.novaRodada("livre", agoraReal());
+        if (armazenamento?.usarRodada) await armazenamento.usarRodada(sessao.rodada.runId);
         ordem = 0;
         entrada({ tipo: "sistema", acao: "iniciar" });
         avisar({ tipo: "carregar" });

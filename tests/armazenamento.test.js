@@ -206,3 +206,23 @@ test("rodadas por ambiente: restaurar apaga só a ativa; encerrar teste apaga to
   assert.equal(arm.runId, armazenamento.RODADA_PADRAO);
   assert.equal(v4Apagada, true);
 });
+
+test("A11: repetir o cenário cria rodada persistente própria com o cenário nos eventos", async () => {
+  const cenarios = require("../public/js/cenarios.js");
+  const agora = clock.interpretarRelogio("2026-12-02T10:00");
+  const backend = armazenamento.backendMemoria();
+  const arm = await armazenamento.criarArmazenamento({ backend, canal: null });
+  const relogio = { agoraMs: () => agora, estado: () => null };
+  const sessao = store.criarStore({ relogio, config, armazenamento: arm, carregado: await arm.carregar() });
+  const montar = () => cenarios.montar("profissional_recebido", { config, agoraReal: agora, rodada: { ambiente: "SC", participante: "ia", modo: "moderado" } }).sessao;
+  const primeira = montar();
+  const segunda = montar();
+  assert.notEqual(primeira.rodada.runId, segunda.rodada.runId);
+  assert.equal(segunda.rodada.ambiente, "SC");
+  assert.equal(segunda.rodada.participante, "ia");
+  assert.ok(segunda.eventos.length > 0 && segunda.eventos.every(e => e.runId === segunda.rodada.runId && e.scenarioId === "profissional_recebido"));
+  await sessao.carregar(primeira);
+  await sessao.carregar(segunda);
+  assert.ok((await arm.rodadas()).includes(primeira.rodada.runId));
+  assert.equal((await arm.reler()).rodada.runId, segunda.rodada.runId);
+});

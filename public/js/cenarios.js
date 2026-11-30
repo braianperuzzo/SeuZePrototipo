@@ -15,6 +15,7 @@
     return SeuZe[nome] || (typeof require === "function" ? require(caminho) : undefined);
   }
   const clock = dep("clock", "./clock.js");
+  const eventos = dep("eventos", "./negocio/eventos.js");
   const dialog = dep("dialog", "./dialog.js");
   const contas = dep("contas", "./contas.js");
   const contasDemo = dep("contasDemo", "./data/contas-demo.js");
@@ -147,6 +148,7 @@
     // V5 (D7): sessões seguem o relógio real, mesmo quando o cenário fixa o relógio da demonstração.
     // A interface passa o relógio real; sem ele (testes sem navegador), vale o instante do próprio cenário.
     const real = typeof contexto.agoraRealSessao === "number" ? contexto.agoraRealSessao : fim;
+    sessao.rodada = eventos.novaRodada(cenario.id, real, contexto.rodada);
     const opcoes = { config: contexto.config, aleatorio: () => 0.3712, agoraReal: real, origemEventos: "seed" };
     sessao = dialog.responder(sessao, { tipo: "sistema", acao: "iniciar" }, { ...opcoes, agora: instante }).sessao;
     for (const passo of cenario.passos) {
@@ -177,6 +179,8 @@
     }
     if (cenario.perspectiva) sessao.aparelho.perspectiva = cenario.perspectiva;
     sessao = dialog.responder(sessao, { tipo: "sistema", acao: "perspectiva", perspectiva: sessao.aparelho.perspectiva }, { ...opcoes, agora: fim }).sessao;
+    for (const evento of sessao.eventos || []) evento.origem = "seed";
+    sessao.aparelho.modo = sessao.rodada.modo;
     for (const mensagem of sessao.mensagens) {
       mensagem.exibida = true;
       if (mensagem.autor !== "ze" && mensagem.autor !== "sistema") mensagem.status = "lida";
