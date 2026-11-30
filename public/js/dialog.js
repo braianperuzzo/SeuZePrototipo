@@ -37,6 +37,7 @@
   const conversaPro = dep("conversaPro", "./conversa/pro.js");
   const avaliacoesV5 = dep("avaliacoes", "./negocio/avaliacoes.js");
   const eventosV5 = dep("eventos", "./negocio/eventos.js");
+  const ocorrenciasV5 = dep("ocorrencias", "./negocio/ocorrencias.js");
   const propostasV5 = dep("propostas", "./negocio/propostas.js");
   const financeiroV5 = dep("financeiro", "./negocio/financeiro.js");
 
@@ -693,9 +694,9 @@
     });
   }
 
-  function abrirCadastroProfissional(ctx) {
+  function abrirCadastroProfissional(ctx, sugestao = {}) {
     abrirFlow(ctx, "profissional", "cadastro_profissional", "Que bom! São 4 telas rápidas: seus dados, o que você faz, onde e quando, e valor.", "Fazer cadastro", {
-      whatsapp: contasDemo.whatsappFicticio(ctx.s.proMontado), nome: contasDemo.perfis[ctx.s.proMontado].nomePerfil,
+      whatsapp: contasDemo.whatsappFicticio(ctx.s.proMontado), nome: contasDemo.perfis[ctx.s.proMontado].nomePerfil, ...sugestao,
     });
   }
 
@@ -1884,9 +1885,91 @@
     return pedido.estado;
   }
 
+  function assuntoDoPedido(normal) {
+    if (/\b(contest\w*|de onde vieram|cobrou .+ mas)\b/.test(normal)) return "contestar";
+    if (/\b(reclamacao|ocorrencia|protocolo)\b/.test(normal)) return "ocorrencias";
+    if (/\b(nao veio|nem veio|nao apareceu|nem apareceu|nao chegou|nem chegou)\b/.test(normal)) return "falta";
+    if (/\b(recibo|comprovante|ja paguei|pix expirou|pix venceu|status do pagamento)\b/.test(normal)) return "pagamento";
+    return null;
+  }
+
+  function consultarPedidoV5(ctx, comando) {
+    const { assunto, pedidoId, profissionalId, dia } = comando;
+    const semPedido = {
+      pagamento: "Não encontrei pagamento ou recibo para esse atendimento.",
+      contestar: "Não encontrei uma cobrança ou um pedido para conferir esse valor.",
+      falta: "Não encontrei um atendimento marcado para registrar a falta.",
+      ocorrencias: "Não encontrei ocorrência ou protocolo para esse atendimento.",
+    }[assunto];
+    if (!semPedido) return;
+    if (!contaCliente(ctx)) {
+      ze(ctx, semPedido);
+      return;
+    }
+    const operacao = assunto === "ocorrencias" ? "ver_ocorrencias" : "ver_historico";
+    if (!exigir(ctx, operacao, comando)) return;
+    const titular = contaIdCliente(ctx);
+    const casos = ocorrenciasV5.doTitular(ctx.s, titular);
+    if (assunto === "ocorrencias") {
+      const lista = pedidoId ? casos.filter((caso) => caso.pedidoId === pedidoId) : casos;
+      const linhas = lista.slice(0, 5).map((caso) => `${caso.protocolo} · ${ocorrenciasV5.MOTIVOS[caso.motivo]} · ${ocorrenciasV5.STATUS[caso.status]}`);
+      ze(ctx, linhas.length ? linhas.join("\n") : semPedido);
+      return;
+    }
+    const estados = assunto === "falta" ? ["reserved", "cancelled"] : ["reserved", "completed"];
+    const candidatos = meus(ctx).filter((pedido) => pedido.vaga && estados.includes(pedido.estado)
+      && (!pedidoId || pedido.id === pedidoId)
+      && (!profissionalId || pedido.profissionalId === profissionalId)
+      && (!dia || pedido.vaga.dia === dia));
+    if (!candidatos.length) {
+      ze(ctx, semPedido);
+      return;
+    }
+    if (candidatos.length > 1) {
+      const linhas = candidatos.slice(-10).reverse().map((pedido) => ({
+        titulo: `${pessoa(ctx, pedido.profissionalId).nome} · ${clock.rotuloDia(pedido.vaga.dia, ctx.agora)}`,
+        descricao: problemaCurto(ctx, pedido), comando: { tipo: "consultar_pedido_v5", assunto, pedidoId: pedido.id },
+      }));
+      zeLista(ctx, "De qual atendimento você quer falar?", "Escolher atendimento", [{ titulo: "Seus atendimentos", linhas }]);
+      return;
+    }
+    const [pedido] = candidatos;
+    if (assunto === "falta") {
+      const item = pessoa(ctx, pedido.profissionalId);
+      const aberta = ocorrenciasV5.abrir(ctx.s, {
+        pedidoId: pedido.id, autorId: titular, autorPapel: "cliente",
+        partes: [contasDemo.contaIdDe(contasDemo.perfilDoProfissional(item.id))],
+        motivo: "falta_profissional", acaoEsperada: "contato", em: ctx.agora,
+      });
+      if (!aberta.existente) {
+        registrarEvento(ctx, "ocorrencia_aberta", pedido, { papel: "cliente" });
+        proMsg(ctx, item.id, `O cliente informou que a visita não aconteceu. A equipe vai verificar o protocolo ${aberta.ocorrencia.protocolo}.`);
+      }
+      ze(ctx, `Registrei a falta no protocolo ${aberta.ocorrencia.protocolo}. A equipe da ZeTech vai conferir e te responder por aqui.`);
+      return;
+    }
+    const financeiro = financeiroV5.garantir(ctx.s);
+    const fechamento = financeiroV5.fechamentoVigente(financeiro, pedido.id);
+    if (assunto === "contestar") {
+      const acordado = fechamento?.acordado ?? Math.round(pedido.estimativa * 100);
+      const valor = `A estimativa de mão de obra era ${financeiroV5.formatar(acordado)}.`;
+      if (fechamento?.estado === "declarado") {
+        ze(ctx, `${valor} O valor informado no fechamento foi ${financeiroV5.formatar(fechamento.composicao.total)}.`);
+        comandoCliente(ctx, { tipo: "contestar_valor", pedidoId: pedido.id, fechamentoId: fechamento.id });
+        return;
+      }
+      ze(ctx, `${valor} ${pag().frasePagamento(ctx, pedido) || "Ainda não há valor final para contestar. Se precisar, chame a equipe da ZeTech."}`);
+      return;
+    }
+    const cobranca = financeiroV5.cobrancaVigente(financeiro, pedido.id);
+    const status = pag().frasePagamento(ctx, pedido) || "Ainda não há pagamento ou recibo para esse atendimento. O valor final precisa ser informado e aprovado.";
+    if (cobranca && ["pendente", "confirmada", "liquidada"].includes(cobranca.estado)) pag().mostrarCobranca(ctx, pedido, cobranca, status);
+    else ze(ctx, status);
+  }
+
   function textoCliente(ctx, texto, opcoes = {}) {
     if (!opcoes.semEco) eco(ctx, "cliente", texto);
-    const analise = analisar(ctx, texto, "cliente");
+    let analise = analisar(ctx, texto, "cliente");
     const intencao = analise.intencao.nome;
     if (intencao === "emergencia") {
       ctx.s.iniciada = true;
@@ -1902,10 +1985,46 @@
       }
       return;
     }
+    const normal = analise.corrigido;
+    const assunto = assuntoDoPedido(normal);
+    if (assunto && !ctx.s.aguardandoRelato) {
+      const profissionalId = nlu.nomesCitados(normal, ctx.lista)[0] || null;
+      const dia = /\bontem\b/.test(normal) ? clock.somarDias(clock.chaveDia(ctx.agora), -1) : null;
+      comandoCliente(ctx, { tipo: "consultar_pedido_v5", assunto, profissionalId, dia });
+      return;
+    }
+    if (/\baudios?\b/.test(normal) && /\b(gravei|gravar|barulhento)\b/.test(normal)) {
+      ze(ctx, "Você pode gravar pelo microfone ou escrever o que precisa. Qual fica mais fácil?");
+      return;
+    }
+    if (intencao === "cancelar" && (!atual(ctx) || !enviadoAoProfissional(atual(ctx)))) {
+      const correcao = /\besquece\s+(?:e|quis dizer)\s+(.+)$/.exec(normal);
+      if (correcao) {
+        analise = analisar(ctx, correcao[1], "cliente");
+        if (analise.campos.problemaId) ze(ctx, `Entendi, é ${NOME_CURTO[analise.campos.problemaId] || "esse reparo"}.`);
+      }
+    }
     // V5: valor proposto ("consigo 150") para o pedido enviado ou aceito vira proposta versionada.
     const atualNeg = atual(ctx);
-    const proposto = atualNeg && ["pending", "accepted"].includes(atualNeg.estado) ? conversaNegociacao.valorProposto(analise.corrigido) : null;
-    if (proposto && !ctx.s.aguardandoRelato) {
+    const proposto = conversaNegociacao.valorProposto(analise.corrigido);
+    const negociavel = atualNeg && ["pending", "accepted"].includes(atualNeg.estado);
+    if (!negociavel && !ctx.s.aguardandoRelato) {
+      const alternativas = /\b(\d{2,4}) (?:com|sem) .+? ou (\d{2,4})\b/.exec(normal);
+      const valorCondicional = /\bse (?:eu topar|ele nao aceitar|ela nao aceitar) (?:os )?(\d{2,4})\b/.exec(normal);
+      if (alternativas) {
+        ze(ctx, `Você prefere propor R$ ${alternativas[1]} ou R$ ${alternativas[2]}? Primeiro me diga qual serviço você quer pedir.`);
+        return;
+      }
+      if (proposto || valorCondicional) {
+        ze(ctx, `Entendi o valor de R$ ${proposto || valorCondicional[1]}. Ainda não há um pedido aberto para enviar essa condição. Me conta qual serviço você precisa.`);
+        return;
+      }
+      if (/\b(muda|mudar) so o dia\b/.test(normal) && /\bpreco\b/.test(normal)) {
+        ze(ctx, "Ainda não há proposta ou pedido para mudar o dia. Me conta qual serviço você precisa.");
+        return;
+      }
+    }
+    if (negociavel && proposto && !ctx.s.aguardandoRelato) {
       const preferencia = nlu.extrairPreferencia(analise.corrigido, ctx.agora, ctx.config);
       if (/^(se |.*\bou\b)/.test(analise.corrigido) || (preferencia.alternativas || []).length) {
         ze(ctx, "Qual valor e horário você quer propor? Escreva uma condição por vez. O pedido continua como está.");
@@ -2305,9 +2424,19 @@
         comandoCliente(ctx, { tipo: "deu_certo" });
         return true;
       }
-      case "cadastro_profissional":
-        ze(ctx, `${prefixo}Para se cadastrar como profissional, abra a conversa do lado Profissional.`);
+      case "cadastro_profissional": {
+        const sugestao = sugestaoCadastroPro(ctx, analise);
+        const cidade = sugestao.regioes[0] ? ctx.catalogo.regioes[sugestao.regioes[0]].nome : null;
+        if (!cidade || ctx.s.aparelho.modo === "individual") {
+          ze(ctx, `${prefixo}Para se cadastrar como profissional, abra a conversa do lado Profissional.`);
+          return true;
+        }
+        const periodo = sugestao.periodos[0] === "manha" ? " de manhã" : sugestao.periodos[0] === "tarde" ? " à tarde" : "";
+        zeBotoes(ctx, `Você quer atender em ${cidade}${periodo}. Posso abrir o perfil de cadastro para você conferir esses dados.`, [
+          { titulo: "Abrir cadastro profissional", comando: { tipo: "ir_cadastro_profissional", sugestao } },
+        ]);
         return true;
+      }
       case "saudacao": {
         const pedido = atual(ctx);
         if (pedido && pedido.estado === "draft" && pedidoComDados(pedido)) {
@@ -2411,7 +2540,7 @@
     ze(ctx, "Vou chamar a equipe da ZeTech.");
     const texto = {
       geral: "Oi! Aqui é da equipe ZeTech. O Seu Zé me chamou. Me conta em uma frase o que precisa consertar e em qual região, que eu ajudo a seguir com o pedido.",
-      problema: `Oi, ${primeiroNomeCliente(ctx)}. Sinto muito pelo problema. Já registramos e vamos falar com o profissional; te respondemos por aqui até amanhã.`,
+      problema: `Oi, ${primeiroNomeCliente(ctx)}. Sinto muito pelo problema. Vamos conferir o que aconteceu e responder por aqui.`,
     }[motivo];
     ze(ctx, `*Equipe ZeTech*\n${texto}`, { equipe: true });
   }
@@ -3327,6 +3456,14 @@
       case "confirmacao":
         resolverConfirmacao(ctx, comando.aceitar);
         return;
+      case "ir_cadastro_profissional":
+        if (ctx.s.aparelho.modo === "individual") return;
+        sistema(ctx, { acao: "perfil", perfil: "carlos" });
+        iniciarCadastroProfissional(ctx, comando.sugestao);
+        return;
+      case "consultar_pedido_v5":
+        consultarPedidoV5(ctx, comando);
+        return;
       case "propor_valor_texto":
         if (!pedido || pedido.id !== comando.pedidoId || !exigir(ctx, "propor_valor_cliente", comando, pedido)) return;
         neg().clientePropoe(ctx, pedido, comando);
@@ -3706,6 +3843,17 @@
         if (!exigirPro(ctx, "editar_agenda", comando)) return;
         abrirFlow(ctx, "profissional", "conta_profissional", "Sua agenda: marque os dias e períodos em que você atende.", "Abrir agenda", {}, null, { telaInicial: "agenda" });
         return;
+      case "pro_repasses": {
+        if (!exigirPro(ctx, "ver_extrato", comando)) return;
+        const inicio = `${clock.chaveDia(ctx.agora).slice(0, 7)}-01`;
+        const mes = (comando.mesAnterior ? clock.somarDias(inicio, -1) : inicio).slice(0, 7);
+        const extrato = financeiroV5.extrato(financeiroV5.garantir(ctx.s), { profissionalId: proId, base: "repasse", mes });
+        const periodo = comando.mesAnterior ? "No mês passado" : "Neste mês";
+        proMsg(ctx, proId, extrato.repassado
+          ? `${periodo}, seus repasses confirmados somaram ${financeiroV5.formatar(extrato.repassado)}.`
+          : `${periodo}, você ainda não tem repasse confirmado.`);
+        return;
+      }
       case "pro_ganhos":
         if (!exigirPro(ctx, "ver_ganhos", comando)) return;
         responderGanhos(ctx);
@@ -3756,7 +3904,20 @@
     return exigir(ctx, operacao, comando, null);
   }
 
-  function iniciarCadastroProfissional(ctx) {
+  function sugestaoCadastroPro(ctx, analise) {
+    const { regiao, categoria, preferencia } = analise.campos;
+    const cidade = regiao ? ctx.catalogo.regioes[regiao] : null;
+    const dia = preferencia.dia ? clock.diaDaSemana(preferencia.dia) : null;
+    return {
+      recorte: cidade?.recorte || "",
+      regioes: cidade ? [regiao] : [],
+      areas: categoria ? [categoria] : [],
+      dias: dia ? [String(dia)] : [],
+      periodos: ["manha", "tarde"].includes(preferencia.periodo) ? [preferencia.periodo] : [],
+    };
+  }
+
+  function iniciarCadastroProfissional(ctx, sugestao = {}) {
     const conta = contaPro(ctx);
     if (conta && conta.profissional && conta.profissional.situacao === "em_analise") {
       proMsg(ctx, ctx.s.proAtivo, "Seu cadastro está em análise. Assim que a equipe da ZeTech conferir, você começa a receber pedidos. Para testar, abra Operação nos controles e habilite o cadastro.");
@@ -3766,7 +3927,7 @@
       proMsg(ctx, ctx.s.proAtivo, "Você já tem cadastro aprovado. Quando chegar um pedido compatível, eu aviso aqui.");
       return;
     }
-    abrirCadastroProfissional(ctx);
+    abrirCadastroProfissional(ctx, sugestao);
   }
 
   function responderGanhos(ctx) {
@@ -3857,8 +4018,10 @@
     const primeira = !ctx.s.proIniciada;
     ctx.s.proIniciada = true;
     const conta = contaPro(ctx);
-    if (analise.tipos.includes("cadastro_profissional")) {
-      iniciarCadastroProfissional(ctx);
+    if (analise.tipos.includes("cadastro_profissional") || (!conta && /\btrabalho com\b/.test(normal) && analise.campos.regiao)) {
+      const sugestao = sugestaoCadastroPro(ctx, analise);
+      if (!conta && sugestao.regioes.length) proMsg(ctx, proId, `Separei ${ctx.catalogo.regioes[sugestao.regioes[0]].nome} para você conferir no cadastro.`);
+      iniciarCadastroProfissional(ctx, sugestao);
       return;
     }
     if (intencao === "comissao" || (PRO.pagamento.test(normal) && !conta)) {
@@ -3873,6 +4036,10 @@
     }
     if (intencao === "como_funciona") {
       proMsg(ctx, proId, "Quando um cliente da sua região pede um serviço que você faz, eu te mando o pedido aqui. Você aceita, propõe outro horário ou recusa; o cliente confirma e o endereço chega depois da confirmação.");
+      return;
+    }
+    if (/\b(repasse|repasses|quanto caiu)\b/.test(normal) && /\b(mes passado|este mes|neste mes|pendente)\b/.test(normal)) {
+      comandoProfissional(ctx, { tipo: "pro_repasses", mesAnterior: /\bmes passado\b/.test(normal) });
       return;
     }
     if (intencao === "ganhos" || analise.tipos.includes("ganhos")) {
@@ -4254,7 +4421,7 @@
         delete ctx.s.aparelho.pendentes[contaId];
         const area = resposta.areas.map((id) => ctx.catalogo.categorias[id].nome).join(", ");
         respostaDeFlow(ctx, "profissional", "Cadastro enviado ✓", `${resposta.nome} · ${area}`);
-        proMsg(ctx, ctx.s.proAtivo, `Cadastro recebido, ${resposta.nome.split(" ")[0]}. Antes de liberar pedidos, a equipe da ZeTech confere seus documentos e te avisa por aqui.`);
+        proMsg(ctx, ctx.s.proAtivo, `Cadastro recebido, ${resposta.nome.split(" ")[0]}. A equipe da ZeTech vai revisar o cadastro e te avisar por aqui. Não envie documentos.`);
         return { ok: true, fechar: true, aplicado: true };
       }
       case "conta_cliente":
