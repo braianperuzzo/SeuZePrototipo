@@ -121,7 +121,7 @@
             `Urgência: ${pedido.urgencia === "urgente" ? "sim" : "não"}`,
             `Situação: ${ESTADO[pedido.estado]}`,
             `Estimativa de mão de obra: ${model.formatarMoeda(pedido.estimativa)}`,
-            pedido.fotos ? `${pedido.fotos === 1 ? "1 foto enviada" : `${pedido.fotos} fotos enviadas`}, não guardada nesta demonstração` : "Sem fotos",
+            pedido.fotos ? `${pedido.fotos === 1 ? "1 foto enviada" : `${pedido.fotos} fotos enviadas`}, não guardada no navegador` : "Sem fotos",
           ],
           acoes: acoesDoPedido(pedido, profissional.split(" ")[0]),
         };

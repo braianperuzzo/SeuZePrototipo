@@ -476,7 +476,7 @@ test("retomada depois de recarregar em cada estado do pedido", async () => {
       if (depois) await depois();
       await recarregar(pagina);
       await esperarRespostas(pagina);
-      await verTexto(pagina, "Nesta demonstração, as mensagens não ficam guardadas. O Seu Zé retomou seus pedidos.");
+      await verTexto(pagina, "As mensagens não ficam guardadas neste navegador. Retomei seus pedidos.");
       await verTexto(pagina, padrao);
     }
     await controleDemo(pagina, "Expirar sessão agora");

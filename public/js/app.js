@@ -188,7 +188,8 @@
     const botao = document.createElement("button");
     botao.type = "button";
     botao.className = "aviso-demo";
-    botao.textContent = "Esta é uma demonstração acadêmica. Profissionais, valores e avaliações são fictícios. Toque para saber mais.";
+    // V5: orientação inicial única; a conversa não repete o aviso.
+    botao.textContent = "Ambiente de avaliação. Use dados inventados. Aqui não há contratação nem pagamento real. Toque para saber mais.";
     botao.addEventListener("click", () => abrirPerfil(botao));
     linha.appendChild(botao);
     return linha;
