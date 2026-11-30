@@ -847,12 +847,12 @@
     return null;
   }
 
-  // Número inteiro digitado ("R$ 200", "200 reais").
+  // Valor em reais, com até dois centavos decimais ("R$ 200", "200 reais").
   function lerValor(original) {
     const texto = String(original ?? "").replace(/\s/g, "");
-    const partes = /^(?:r\$)?(\d{1,3}(?:\.\d{3})+|\d+)(?:,00)?(?:reais|real)?$/i.exec(texto);
+    const partes = /^(?:r\$)?(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{1,2}))?(?:reais|real)?$/i.exec(texto);
     if (!partes) return null;
-    return Number(partes[1].replace(/\./g, ""));
+    return Number(`${partes[1].replace(/\./g, "")}.${partes[2] || "0"}`);
   }
 
   // Nota de 1 a 5 ("5", "nota 4", "cinco estrelas").

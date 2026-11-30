@@ -116,7 +116,7 @@
 
   function semProfissional(extra = {}) {
     return {
-      estado: "draft", profissionalId: null, vaga: null, vagaProposta: null, estimativa: null, remarcacao: false, reservaAnterior: null, ...extra,
+      estado: "draft", acordoId: null, valorAcordado: null, profissionalId: null, vaga: null, vagaProposta: null, estimativa: null, remarcacao: false, reservaAnterior: null, ...extra,
     };
   }
 
@@ -165,7 +165,7 @@
       return {
         pedido: copiar(proposto, {
           versao, estado: "pending", vaga: vagaMesmoProfissional, vagaProposta: null, remarcacao: true,
-          reservaAnterior: { vaga: pedido.vaga, preferencia: pedido.preferencia, estimativa: pedido.estimativa, valorAcordado: pedido.valorAcordado ?? null },
+          reservaAnterior: { acordoId: pedido.acordoId || null, vaga: pedido.vaga, preferencia: pedido.preferencia, estimativa: pedido.estimativa, valorAcordado: pedido.valorAcordado ?? null },
         }),
         efeito: "remarcacao",
         campos: materiais,
@@ -245,7 +245,7 @@
   }
 
   function valorValido(valor) {
-    return Number.isInteger(valor) && valor >= 50 && valor <= 2000;
+    return Number.isFinite(valor) && Math.round(valor * 100) / 100 === valor && valor >= 50 && valor <= 2000;
   }
 
   function concluir(pedido, valorFinal) {

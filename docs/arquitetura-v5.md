@@ -14,6 +14,29 @@ A página carrega assets locais de `public/`. `app.js` e `ui/` recebem a ação.
 | Localização e mídia | `data/municipios.js` inclui fonte, versão e atribuição do IBGE. `negocio/localizacao.js` usa a malha local. `app.js` mantém os arquivos em memória, valida o áudio e inicia microfone só por ação do usuário. |
 | Evidência | `negocio/eventos.js` mantém origens e participantes, exporta CSV por lista positiva e agrega pedidos distintos. Cada cenário iniciado cria um novo identificador, preserva a configuração de participante e registra seu estado inicial como seed. Eventos de IA, script, preparação, coordenação e automação ficam fora do funil humano por padrão. |
 
+## Recuperação e concorrência
+
+Cada gravação compara a revisão lida com a que está no IndexedDB. Se outra aba gravou primeiro, a ação perdedora recebe o estado confirmado e precisa rever a opção. As seleções de conta e perspectiva sobrevivem à recarga da própria aba. Uma migração da V4 abortada conserva a origem até que uma nova carga grave e confira a cópia. Nesse intervalo a demonstração funciona em memória.
+
+O provedor local só avança depois da gravação da etapa anterior. Confirmação, liquidação, repasse e estorno têm identificadores próprios. Na recarga, o simulador consulta as obrigações pendentes. Em **Demo → Mostrar opções de teste → Provedor de teste** é possível pausar as confirmações ou exercitar falha de pagamento e repasse. A Operação pode reenviar um repasse que falhou. Uma devolução posterior ao repasse abre conciliação e conserva o lançamento original.
+
+A proposta guarda a revisão anterior, as partes, o valor em centavos, o intervalo e as rubricas. O fechamento recupera os termos do acordo. A agenda em lote aplica o padrão ao intervalo de 28 dias a partir da confirmação e preserva as reservas. Ao fim do intervalo volta a valer a agenda básica.
+
+## Amostra local de CEP
+
+Os exemplos foram conferidos em 30/11/2026. A aplicação consulta apenas a tabela embarcada. Um CEP ausente pode ser informado pela escolha manual do município.
+
+| CEP | Município | Código IBGE | Fonte |
+| --- | --- | --- | --- |
+| 95020-380 | Caxias do Sul, RS | 4305108 | [ViaCEP](https://viacep.com.br/ws/95020380/json/) |
+| 89010-000 | Blumenau, SC | 4202404 | [ViaCEP](https://viacep.com.br/ws/89010000/json/) |
+| 80010-000 | Curitiba, PR | 4106902 | [ViaCEP](https://viacep.com.br/ws/80010000/json/) |
+| 01001-000 | São Paulo, SP, fora do recorte | 3550308 | [ViaCEP](https://viacep.com.br/ws/01001000/json/) |
+
+## Leitura da rodada
+
+O CSV contém o build, a rodada, o cenário, o pseudônimo de pedido, o perfil fictício, o tipo de participante, a origem, o método e os relógios real e simulado. A duração até a oferta e a reserva parte do evento de criação do pedido e usa o relógio monotônico do navegador. O tempo de Operação considera apenas os intervalos em que essa perspectiva fica visível. Os controles registram ajuda, objeção e motivo de abandono sem texto livre. O coordenador define o recorte de inclusão antes de observar os participantes.
+
 ## Limites das decisões
 
 | Decisão | Regra que o código exercita |

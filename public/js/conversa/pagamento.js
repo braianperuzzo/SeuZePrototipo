@@ -53,7 +53,7 @@
   function dadosPagamento(sessao, cobrancaId, clienteId) {
     const fin = sessao.financeiro;
     const cobranca = fin && fin.cobrancas[cobrancaId];
-    if (!cobranca || (clienteId && cobranca.pagadorId !== clienteId)) return null;
+    if (!cobranca || !clienteId || cobranca.pagadorId !== clienteId) return null;
     const fechamento = cobranca.fechamentoId ? fin.fechamentos[cobranca.fechamentoId] : null;
     const pedido = (sessao.pedidos || []).find((item) => item.id === cobranca.objetoId) || null;
     return {
@@ -82,14 +82,20 @@
     const pedir = (ctx, pedidoAoProvedor) => ctx.provedor.push(pedidoAoProvedor);
 
     /*
-     * Profissional declara o término e a composição, em reais inteiros
+     * Profissional declara o término e a composição, em reais
      * ({ maoDeObra, materiais }). Revisão anterior não aprovada é substituída.
      */
     function declarar(ctx, pedido, { maoDeObra, materiais = 0 }, origem = "participante") {
+      if (!model.valorValido(maoDeObra)) return false;
       const item = pessoa(ctx, pedido.profissionalId);
+      const itens = { ...(ctx.s.propostas?.[pedido.acordoId]?.termos?.itens || {}), maoDeObra: Math.round(maoDeObra * 100), materiais: Math.round(materiais * 100) };
+      if (itens.desconto > itens.maoDeObra) {
+        proMsg(ctx, pedido.profissionalId, "O desconto supera a mão de obra informada. Confira a composição.");
+        return false;
+      }
       const resultado = financeiro.declararFechamento(fin(ctx), {
         pedidoId: pedido.id, profissionalId: pedido.profissionalId, clienteId: pedido.clienteId,
-        itens: { maoDeObra: Math.round(maoDeObra * 100), materiais: Math.round(materiais * 100) },
+        itens,
         acordado: Number.isFinite(pedido.estimativa) ? Math.round(pedido.estimativa * 100) : null, em: ctx.agora,
       });
       if (!resultado.ok) {
@@ -132,9 +138,10 @@
         ze(ctx, frasePagamento(ctx, pedido));
         return true;
       }
-      if (cobranca && ["pendente", "expirada", "falhou", "cancelada"].includes(cobranca.estado)) {
+      if (cobranca) {
         const texto = frasePagamento(ctx, pedido) || "A cobrança de teste não foi confirmada. Você pode conferir e tentar de novo.";
         mostrarCobranca(ctx, pedido, cobranca, texto);
+        if (["confirmada", "liquidada"].includes(cobranca.estado)) pedirAvaliacao(ctx, pedido, pessoa(ctx, pedido.profissionalId));
         return true;
       }
       return false;
@@ -278,15 +285,25 @@
             registrar(ctx, "repasse", pedido, { origem: "provedor", valor: efeito.repasse.valor });
             if (item) proMsg(ctx, item.id, `Repasse de ${formatar(efeito.repasse.valor)} confirmado ✅ Comprovante de teste RP-${efeito.repasse.id}, sem movimentação de dinheiro.`);
             break;
+          case "repasse_falhou":
+            registrar(ctx, "repasse_falhou", pedido, { origem: "provedor", valor: efeito.repasse.valor });
+            if (item) proMsg(ctx, item.id, "O repasse de teste falhou. A equipe pode conferir e reenviar pela Operação.");
+            break;
           case "pagamento_falhou":
             naConversaDe(ctx, pedido, () => {
               ze(ctx, "O pagamento de teste não foi confirmado. Nada foi cobrado.");
               mostrarCobranca(ctx, pedido, cobranca, "Quer tentar de novo? O valor é o mesmo.");
             });
             break;
+          case "estornado":
+          case "estorno_pos_repasse":
+            registrar(ctx, "estorno", pedido, { origem: "provedor", valor: efeito.estorno.valor });
+            naConversaDe(ctx, pedido, () => ze(ctx, `Devolução de teste confirmada: ${formatar(efeito.estorno.valor)}.`));
+            proMsg(ctx, pedido.profissionalId, efeito.tipo === "estornado" ? "O pagamento foi estornado e o repasse deste pedido foi cancelado." : "A devolução está com a equipe. O repasse já feito continua registrado.");
+            break;
           case "divergencia":
             // Confirmação inesperada, atrasada ou de valor diferente: vai para a conciliação da equipe, sem duplicar recebimento.
-            registrar(ctx, "pagamento_confirmado", pedido, { origem: "provedor", de: "divergencia" });
+            registrar(ctx, "divergencia_financeira", pedido, { origem: "provedor", valor: efeito.divergencia.valor });
             break;
           default:
             break;

@@ -25,6 +25,7 @@
   const contasDemo = dep("contasDemo", "../data/contas-demo.js");
   const clock = dep("clock", "../clock.js");
 
+  const repositorio = dep("pedidos", "../pedidos.js");
   const MINUTO = 60 * 1000;
   const formatar = (centavos) => financeiro.formatar(centavos);
 
@@ -50,7 +51,7 @@
     const estado = (ctx) => assinaturas.garantir(ctx.s);
 
     function registrar(ctx, tipo, valor) {
-      eventos.registrar(ctx.s, { tipo, papel: "profissional", origem: "participante", emReal: ctx.agoraReal, emDemo: ctx.agora, valor: Number.isInteger(valor) ? valor : null });
+      eventos.registrar(ctx.s, { tipo, papel: "profissional", origem: ["pro_ativacao", "pro_renovacao"].includes(tipo) ? "provedor" : tipo === "pro_expiracao" ? "automacao" : "participante", emReal: ctx.agoraReal, emDemo: ctx.agora, valor: Number.isInteger(valor) ? valor : null });
     }
 
     function dia(instante) {
@@ -61,13 +62,13 @@
     // Avisa uma vez quando o período venceu; a conta segue no gratuito.
     function conferirVencimento(ctx, proId) {
       for (const item of assinaturas.atualizar(estado(ctx), ctx.agora)) {
-        if (item.profissionalId !== proId) continue;
         registrar(ctx, "pro_expiracao");
-        proMsg(ctx, proId, `Seu Plano Pro terminou em ${dia(item.fim)}. Sua conta segue no gratuito: pedidos, agenda, ganhos e suporte continuam iguais.`);
+        proMsg(ctx, item.profissionalId, `Seu Plano Pro terminou em ${dia(item.fim)}. Sua conta segue no gratuito: pedidos, agenda, ganhos e suporte continuam iguais.`);
       }
     }
 
     function apresentar(ctx, proId) {
+      conferirVencimento(ctx, proId);
       const situacao = assinaturas.situacao(estado(ctx), proId, ctx.agora);
       const atual = assinaturas.atual(estado(ctx), proId);
       if (situacao === "ativa") {
@@ -99,6 +100,7 @@
       }
       const assinatura = resultado.assinatura;
       const fin = financeiro.garantir(ctx.s);
+      financeiro.expirarCobrancas(fin, ctx.agora);
       const cobranca = financeiro.criarCobranca(fin, {
         finalidade: "assinatura", objetoId: assinatura.id, valor: assinatura.valor, pagadorId: contaDe(proId), em: ctx.agora,
         venceEm: ctx.agora + ctx.config.PRAZOS.COBRANCA_MIN * MINUTO,
@@ -121,6 +123,7 @@
         const assinatura = estado(ctx).lista[cobranca.objetoId];
         if (!assinatura) continue;
         if (efeito.tipo === "pagamento_confirmado") {
+          ctx.provedor.push({ tipo: "liquidar", cobrancaId: cobranca.id });
           const renovacao = assinatura.ciclo > 1;
           assinaturas.ativar(estado(ctx), { assinaturaId: assinatura.id, em: ctx.agora });
           registrar(ctx, renovacao ? "pro_renovacao" : "pro_ativacao", cobranca.valor);
@@ -158,7 +161,7 @@
       const anterior = financeiro.competencia(new Date(agora.getFullYear(), agora.getMonth() - 1, 15).getTime());
       const contar = (competencia) => {
         const pedidos = pedidosDoProfissional(ctx, proId).filter((item) => item.criadoEm && financeiro.competencia(item.criadoEm) === competencia);
-        const concluidos = pedidosDoProfissional(ctx, proId).filter((item) => item.estado === "completed" && item.atualizadoEm && financeiro.competencia(item.atualizadoEm) === competencia);
+        const concluidos = pedidosDoProfissional(ctx, proId).filter((item) => item.estado === "completed" && repositorio.concluidoEm(item) != null && financeiro.competencia(repositorio.concluidoEm(item)) === competencia);
         const extrato = financeiro.extrato(financeiro.garantir(ctx.s), { profissionalId: proId, base: "conclusao", mes: competencia });
         return { recebidos: pedidos.length, aceitos: pedidos.filter((item) => item.eventos.some((evento) => evento.tipo === "accepted")).length, concluidos: concluidos.length, liquido: extrato.liquido };
       };
@@ -207,23 +210,14 @@
       }
     }
 
-    // Texto do profissional: devolve true se era sobre o Pro.
-    function texto(ctx, proId, normal) {
-      const achado = PEDIDOS.find(([, padrao]) => padrao.test(normal));
-      if (!achado) return false;
-      const acao = achado[0] === "renovar" ? "assinar" : achado[0];
-      agir(ctx, proId, { acao });
-      return true;
-    }
-
     // Perfil ampliado (benefício do Pro): linha extra nos detalhes que o cliente abre.
     function apresentacao(ctx, item) {
       if (!assinaturas.temBeneficio(estado(ctx), item.id, ctx.agora)) return null;
       const cidades = item.regioes.map((id) => (ctx.catalogo.regioes[id] ? ctx.catalogo.regioes[id].nome : id)).join(", ");
-      return `Perfil Pro: ${item.anosExperiencia} anos de experiência, especialidades ${item.especialidades.map((id) => ctx.catalogo.especialidades[id] || id).join(", ")}; atende ${cidades}.`;
+      return `Perfil Pro: ${item.anosExperiencia ? `${item.anosExperiencia} anos de experiência, ` : ""}especialidades ${item.especialidades.map((id) => ctx.catalogo.especialidades[id] || id).join(", ")}; atende ${cidades}.`;
     }
 
-    return { agir, texto, aposEvento, apresentacao, conferirVencimento, PADROES };
+    return { agir, aposEvento, apresentacao, conferirVencimento, PADROES };
   }
 
   const pro = { criar, PEDIDOS };

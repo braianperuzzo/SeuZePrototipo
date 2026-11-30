@@ -69,7 +69,7 @@
   }
 
   // No celular, toda ação (menos o tema) fecha a folha, para a pessoa ver o resultado na conversa.
-  const MANTEM_ABERTO = new Set(["tema", "modo", "ambiente", "participante"]);
+  const MANTEM_ABERTO = new Set(["tema", "modo", "ambiente", "participante", "provedor"]);
 
   function executar(acao, valor, origem) {
     if (!acoes || !acoes[acao]) return;
@@ -103,7 +103,7 @@
       botoes.appendChild(botao("Avançar para depois do serviço", "avancar", { valor: atual.id, desabilitado: !atual.podeAvancar }));
       cartao.appendChild(botoes);
       if (estado.perspectiva === "cliente" && estado.modo === "individual") {
-        cartao.appendChild(el("span", "demo-explica", "Modo individual: a outra parte responde sozinha, por regras simples. Você nunca é respondido no lugar."));
+        cartao.appendChild(el("span", "demo-explica", "Modo individual: a outra parte responde sozinha, por regras simples. Você responde pelo seu perfil."));
       } else if (estado.perspectiva === "cliente" && !atual.podeSimular) {
         cartao.appendChild(el("span", "demo-explica", atual.estado === "reserved" ? "Simular a conclusão fica disponível depois do horário do serviço." : "Simular fica disponível enquanto o pedido espera a resposta do profissional."));
       }
@@ -260,7 +260,7 @@
     caixa.appendChild(modos);
     caixa.appendChild(el("p", "painel-nota", estado.modo === "individual"
       ? "Individual: você usa um lado e a outra parte responde sozinha, por regras simples."
-      : "Moderado: cada lado (cliente, profissional e operação) é controlado à mão; nada responde sozinho."));
+      : "Moderado: cada lado (cliente, profissional e operação) é controlado por uma pessoa. O provedor simula as confirmações de pagamento."));
     caixa.appendChild(el("h4", "painel-subtitulo", "Ambiente"));
     const ambientes = el("div", "demo-segmentos");
     for (const [id, rotulo] of [["RS", "RS · Braian"], ["SC", "SC · Tafarel"], ["PR", "PR · Victor"]]) {
@@ -274,6 +274,9 @@
     }
     caixa.appendChild(participantes);
     const linha = el("div", "painel-botoes");
+    for (const [valor, rotulo] of [["assistencia", "Registrar ajuda"], ["objecao", "Registrar objeção"], ["abandono-dificuldade", "Abandono por dificuldade"], ["abandono-tempo", "Abandono por tempo"], ["abandono-outro", "Abandono por outro motivo"]]) {
+      linha.appendChild(botao(rotulo, "observacao", { valor }));
+    }
     linha.appendChild(botao("Exportar eventos (CSV)", "exportar"));
     caixa.appendChild(linha);
     return caixa;
@@ -281,7 +284,7 @@
 
   function grupoCenarios() {
     const caixa = grupo("Cenários");
-    caixa.appendChild(el("p", "painel-nota", "Abrir um cenário substitui os dados desta demonstração."));
+    caixa.appendChild(el("p", "painel-nota", "Cada cenário abre uma nova rodada neste navegador."));
     const lista = el("div", "lista-cenarios");
     for (const cenario of SeuZe.cenarios.principais) lista.appendChild(botaoCenario(cenario));
     caixa.appendChild(lista);
@@ -305,6 +308,12 @@
     const linhaSessao = el("div", "painel-botoes");
     sessao.forEach((item) => linhaSessao.appendChild(item));
     caixa.appendChild(linhaSessao);
+    caixa.appendChild(el("h4", "painel-subtitulo", "Provedor de teste"));
+    const modos = el("div", "painel-botoes");
+    for (const [valor, titulo] of [["automatico", "Confirmar normalmente"], ["pausado", "Pausar confirmações"], ["falhar_pagamento", "Falhar pagamento"], ["falhar_repasse", "Falhar repasse"]]) {
+      modos.appendChild(botao(titulo, "provedor", { valor, pressionado: (estado.rodada?.provedor || "automatico") === valor }));
+    }
+    caixa.appendChild(modos);
     const profissionais = [];
     if (estado.podeAprovar) profissionais.push(botao("Aprovar cadastro (simulado)", "aprovar"));
     if (estado.podeOcupar) profissionais.push(botao("Ocupar o horário escolhido (simulado)", "ocupar"));

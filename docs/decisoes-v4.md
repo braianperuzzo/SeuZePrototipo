@@ -13,7 +13,7 @@ Registro da linha de base, das decisões (as da seção 2.2 com os ajustes do re
 
 ### Documentos que não estavam acessíveis
 
-- `PROMPT-CLAUDE-CODE-SEUZE-V3.md` não está no repositório (só a especificação da v4 está na raiz, e o commit `ae1b14f` apagou a da v2). A v3 foi implementada nesta mesma linha de trabalho, e o que ela decidiu está no código e em `docs/decisoes-v3.md`, que continuam valendo.
+- A V3 foi implementada nesta mesma linha de desenvolvimento. As decisões estão registradas em [Decisões da V3](decisoes-v3.md).
 - O relatório da auditoria, citado como fonte do roteiro de demonstração e do roteiro de validação, não estava disponível. Os dois documentos foram escritos a partir da especificação e dos textos finais do protótipo, sem inventar o conteúdo do relatório; cada um registra essa limitação no topo.
 
 ## Decisões da seção 2.2, com os ajustes do responsável

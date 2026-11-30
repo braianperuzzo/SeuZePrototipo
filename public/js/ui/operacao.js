@@ -73,16 +73,21 @@
         const rotulo = el("label", "operacao-campo", "Mão de obra corrigida (R$)");
         const campo = el("input");
         campo.type = "text";
-        campo.inputMode = "numeric";
-        campo.maxLength = 5;
-        campo.value = item.maoDeObra ? String(Math.round(item.maoDeObra)) : "";
+        campo.inputMode = "decimal";
+        campo.maxLength = 7;
+        campo.value = item.maoDeObra ? String(item.maoDeObra).replace(".", ",") : "";
         rotulo.appendChild(campo);
         botoes.push(rotulo);
         botoes.push(botao("Corrigir valor", { acao: "decidir", ocorrenciaId: item.id, decisao: "valor_corrigido", campo }));
+      } else if (item.motivo === "contestacao_avaliacao") {
+        botoes.push(botao("Manter avaliação", { acao: "decidir", ocorrenciaId: item.id, decisao: "nota_confirmada" }));
+        botoes.push(botao("Retirar por pedido incorreto", { acao: "decidir", ocorrenciaId: item.id, decisao: "nota_pedido_incorreto" }));
+      } else if (item.motivo === "devolucao" && !item.devolucaoDecidida) {
+        botoes.push(botao("Aprovar devolução", { acao: "decidir", ocorrenciaId: item.id, decisao: "estorno_integral" }));
       } else {
         botoes.push(botao("Contato feito", { acao: "decidir", ocorrenciaId: item.id, decisao: "contato_realizado" }));
       }
-      botoes.push(botao("Sem procedência", { acao: "decidir", ocorrenciaId: item.id, decisao: "sem_procedencia" }));
+      if (item.motivo !== "contestacao_avaliacao" && !item.devolucaoDecidida) botoes.push(botao("Sem procedência", { acao: "decidir", ocorrenciaId: item.id, decisao: "sem_procedencia" }));
     }
     const bloqueio = item.bloqueios && (item.bloqueios.cobranca || item.bloqueios.repasse) && item.status !== "resolvida" ? "Pagamento pausado" : null;
     return cartao([
@@ -105,7 +110,7 @@
     indicadores.appendChild(el("h3", "operacao-titulo", `Indicadores de ${ind.mes}`));
     for (const linha of [
       `Pedidos iniciados: ${ind.funil.iniciados}`, `Com oferta: ${pct(ind.funil.oferta)}`, `Reserva: ${pct(ind.funil.reserva)}`, `Conclusão com valor aprovado: ${pct(ind.funil.conclusao)}`,
-      `Comissão reconhecida: ${ind.comissaoReconhecida}`, `Recebido (teste): ${ind.recebido}`, `Repassado (teste): ${ind.repassado}`,
+      `Comissão reconhecida: ${ind.comissaoReconhecida}`, `Pagamentos recebidos (teste): ${ind.recebido}`, `Devoluções de teste: ${ind.devolvido}`, `Repassado (teste): ${ind.repassado}`,
       `Plano Pro ativo: ${ind.assinaturasAtivas} (mensalidades de teste: ${ind.mensalidades})`,
     ]) indicadores.appendChild(el("p", "operacao-cartao-linha", linha));
     indicadores.appendChild(el("p", "operacao-nota", "Funil de participantes humanos. Os dados de preparação e as ações automáticas ficam fora."));
@@ -114,11 +119,13 @@
       secao("Cadastros de profissionais", estado.cadastros.map(cadastro), "Nenhum cadastro novo."),
       secao("Ocorrências", estado.casos.map(caso), "Nenhuma ocorrência."),
       secao("Divergências de pagamento", estado.divergencias.map((item) => cartao([
-        `Pedido ${item.pedidoId}`, `Tipo: ${item.tipo === "confirmacao_inesperada" ? "confirmação diferente do esperado" : item.tipo}`, item.valor ? `Valor recebido: ${item.valor}` : null,
-      ], [botao("Marcar conciliada", { acao: "conciliar", divergenciaId: item.id })])), "Nada para conciliar."),
+        `Pedido ${item.pedidoId}`, `Tipo: ${({ confirmacao_inesperada: "confirmação diferente do esperado", estorno_pos_repasse: "devolução após repasse", valor_divergente: "valor divergente" })[item.tipo] || "conferência financeira"}`, item.valor ? `Valor recebido: ${item.valor}` : null,
+      ], [botao("Marcar conciliada", { acao: "conciliar", divergenciaId: item.id })])).concat(estado.repassesFalhos.map((r) => cartao([
+        `Pedido ${r.pedidoId} · Falha no repasse`,
+      ], [botao("Reenviar repasse", { acao: "reenviar_repasse", repasseId: r.id })]))), "Nada para conciliar."),
       secao("Pedidos sem resposta no prazo", estado.semResposta.map((item) => cartao([
-        `Pedido ${item.pedidoId}: ${item.cliente} para ${item.profissional}`, `Esperando há ${item.minutos} min`,
-      ], [botao("Avisar o cliente", { acao: "avisar_sem_resposta", pedidoId: item.pedidoId })])), "Nenhum pedido atrasado."),
+        `Pedido ${item.pedidoId}: ${item.cliente} para ${item.profissional}`, item.fechamentoId ? `Aguardando aprovação do cliente há ${item.minutos} min` : `Aguardando o profissional há ${item.minutos} min`, item.avisado ? "Lembrete enviado" : null,
+      ], item.avisado ? [] : [botao("Avisar o cliente", { acao: "avisar_sem_resposta", pedidoId: item.pedidoId, fechamentoId: item.fechamentoId })])), "Nenhum pedido atrasado."),
       indicadores,
     );
   }

@@ -33,7 +33,9 @@
     const vagas = [];
     for (let deslocamento = 0; deslocamento < config.DIAS_AGENDA; deslocamento += 1) {
       const dia = clock.somarDias(hoje, deslocamento);
-      const horarios = profissional.agenda[clock.diaDaSemana(dia)] || [];
+      const lote = profissional.lote;
+      const agendaDoDia = lote && dia >= lote.de && dia < lote.ate ? lote.agenda : profissional.agenda;
+      const horarios = agendaDoDia[clock.diaDaSemana(dia)] || [];
       for (const hora of horarios) {
         const inicio = clock.dataDaChave(dia, hora);
         if (inicio < limite || ocupada(ocupadas, profissional.id, inicio, duracao)) continue;
@@ -57,9 +59,11 @@
 
   function candidatos(pedido, contexto) {
     const excluir = contexto.excluir || [];
+    const especialidade = (contexto.catalogo || catalogoPadrao).problema(pedido.problemaId)?.especialidade;
     return contexto.profissionais.filter((pessoa) => pessoa.ativo
       && pessoa.categoria === pedido.categoria
       && pessoa.regioes.includes(pedido.regiao)
+      && (!especialidade || pessoa.especialidades.includes(especialidade))
       && !(pedido.recusas || []).includes(pessoa.id)
       && !excluir.includes(pessoa.id));
   }
@@ -69,11 +73,6 @@
     if (!horario) return vaga.inicio;
     const dias = clock.diferencaDias(clock.chaveDia(agora), vaga.dia);
     return dias * 1440 + Math.abs(clock.minutos(vaga.hora) - clock.minutos(horario));
-  }
-
-  function temEspecialidade(pessoa, pedido, catalogo) {
-    const problema = pedido.problemaId && catalogo.problema(pedido.problemaId);
-    return Boolean(problema && pessoa.especialidades.includes(problema.especialidade));
   }
 
   function periodoEm(periodo) {
@@ -118,13 +117,12 @@
   function buscar(pedido, contexto) {
     const { agora, config } = contexto;
     const catalogo = contexto.catalogo || catalogoPadrao;
-    const urgente = pedido.urgencia === "urgente";
     const opcoes = [];
     for (const pessoa of candidatos(pedido, contexto)) {
       const vagas = gerarVagas(pessoa, agora, config, contexto.ocupadas).filter((vaga) => vagaCompativel(vaga, pedido.preferencia));
       if (!vagas.length) continue;
       const vaga = vagas.reduce((melhor, atual) => (chaveVaga(atual, pedido, agora) < chaveVaga(melhor, pedido, agora) ? atual : melhor));
-      opcoes.push({ pessoa, vaga, chave: chaveVaga(vaga, pedido, agora), especialidade: temEspecialidade(pessoa, pedido, catalogo) });
+      opcoes.push({ pessoa, vaga, chave: chaveVaga(vaga, pedido, agora) });
     }
     opcoes.sort((a, b) => {
       if (contexto.preferir) {
@@ -135,7 +133,6 @@
       if (contexto.ordem === "preco") {
         return a.pessoa.precoReferencia - b.pessoa.precoReferencia || a.chave - b.chave || a.pessoa.id.localeCompare(b.pessoa.id);
       }
-      if (!urgente && a.especialidade !== b.especialidade) return a.especialidade ? -1 : 1;
       return a.chave - b.chave
         || b.pessoa.avaliacaoSimulada - a.pessoa.avaliacaoSimulada
         || a.pessoa.id.localeCompare(b.pessoa.id);
@@ -226,9 +223,10 @@
   }
 
   // A vaga ainda está livre e existe na agenda atual do profissional?
-  function vagaLivre(vaga, contexto) {
+  function vagaLivre(vaga, contexto, pedido) {
     if (!vaga) return false;
-    const pessoa = contexto.profissionais.find((item) => item.id === vaga.profissionalId);
+    const lista = pedido ? candidatos(pedido, contexto) : contexto.profissionais;
+    const pessoa = lista.find((item) => item.id === vaga.profissionalId);
     if (!pessoa || !pessoa.ativo) return false;
     return gerarVagas(pessoa, contexto.agora, contexto.config, contexto.ocupadas).some((item) => item.inicio === vaga.inicio);
   }
@@ -259,14 +257,17 @@
    * Cadastro em análise não aparece (D9).
    */
   function profissionaisEfetivos(base, contas = {}, ajustes = {}, config) {
+    const situacoes = new Map(Object.values(contas).filter((conta) => conta.profissional?.catalogo).map((conta) => [conta.profissional.id, conta.profissional.situacao]));
     const lista = base.map((pessoa) => {
+      if (situacoes.has(pessoa.id) && situacoes.get(pessoa.id) !== "aprovado") return { ...pessoa, ativo: false };
       const ajuste = ajustes[pessoa.id];
       if (!ajuste) return pessoa;
-      return Object.freeze({ ...pessoa, ativo: pessoa.ativo && !ajuste.inativo, agenda: filtrarAgenda(pessoa.agenda, ajuste, config) });
+      return Object.freeze({ ...pessoa, ativo: pessoa.ativo && !ajuste.inativo, agenda: filtrarAgenda(pessoa.agenda, ajuste, config),
+        lote: ajuste.lote && { ...ajuste.lote, agenda: filtrarAgenda(pessoa.agenda, ajuste.lote, config) } });
     });
     for (const conta of Object.values(contas)) {
       const p = conta.profissional;
-      if (!p || p.catalogo || p.situacao !== "aprovado") continue;
+      if (!p || p.catalogo || !["aprovado", "suspenso", "inativo"].includes(p.situacao)) continue;
       const categoria = (p.areas || [])[0];
       if (!categoria) continue;
       const ajuste = ajustes[p.id] || {};
@@ -276,7 +277,8 @@
         agenda: agendaDeCadastro(ajuste.dias || p.dias || [], ajuste.periodos || p.periodos || []),
         precoReferencia: p.valorBase, avaliacaoSimulada: null, servicosSimulados: 0, anosExperiencia: null,
         identidadeVerificada: p.identidadeVerificada === true, tempoRespostaSimulado: "poucos minutos", respostaSimulada: "aceita",
-        ativo: true, genero: /a$/.test(conta.nome.split(" ")[0]) ? "f" : "m", cor: "#4a5f8c", cadastrado: true,
+        lote: ajuste.lote && { ...ajuste.lote, agenda: agendaDeCadastro(ajuste.lote.dias, ajuste.lote.periodos) },
+        ativo: p.situacao === "aprovado" && !ajuste.inativo, genero: /a$/.test(conta.nome.split(" ")[0]) ? "f" : "m", cor: "#4a5f8c", cadastrado: true,
       }));
     }
     return lista;
@@ -288,7 +290,7 @@
    */
   function consequenciasAgenda(pedidos, pessoa, ajuste, contexto) {
     const nova = filtrarAgenda(pessoa.agenda, ajuste, contexto.config);
-    const continua = (vaga) => (nova[clock.diaDaSemana(vaga.dia)] || []).includes(vaga.hora);
+    const continua = (vaga) => (ajuste.de && (vaga.dia < ajuste.de || vaga.dia >= ajuste.ate)) || (nova[clock.diaDaSemana(vaga.dia)] || []).includes(vaga.hora);
     const bloqueios = [];
     const afetados = [];
     for (const pedido of pedidos) {

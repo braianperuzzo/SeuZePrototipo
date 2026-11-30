@@ -156,13 +156,12 @@ test("seleção: inativo nunca aparece e o máximo é 3", () => {
   assert.equal(agenda.buscar(pedido({ categoria: "hidraulica", regiao: RIO_DOS_CEDROS }), contexto(agora)).length, 0);
 });
 
-test("seleção: especialidade compatível vem primeiro", () => {
+test("A07: a busca exclui quem não atende à especialidade", () => {
   const agora = em("2026-12-02T10:00");
   const opcoes = agenda.buscar(pedido({ categoria: "hidraulica", regiao: CAXIAS, problemaId: "entupimento", preferencia: { dia: "2026-12-03", periodo: "tarde" } }), contexto(agora));
   const com = opcoes.map((opcao) => profissionais.porId(opcao.profissionalId).especialidades.includes("entupimentos"));
-  assert.deepEqual(com, [...com].sort((a, b) => Number(b) - Number(a)));
-  assert.ok(com[0]);
-  assert.ok(com.includes(false), "o cenário mistura quem tem e quem não tem a especialidade");
+  assert.ok(com.length > 0);
+  assert.ok(com.every(Boolean));
 });
 
 test("A07: urgência ordena horários disponíveis dentro da janela explícita", () => {
@@ -239,4 +238,27 @@ test("A03: intervalos sobrepostos bloqueiam o mesmo profissional e aceitam ponta
   const vagas = agenda.gerarVagas(profissional, agora, config, [ocupacao]).filter((vaga) => vaga.dia === dia);
   assert.deepEqual(vagas.map((vaga) => vaga.hora), ["12:00"]);
   assert.equal(vagas[0].fim, clock.dataDaChave(dia, "14:00"));
+});
+
+
+test("A06: o padrão em lote vale por 28 dias e a agenda básica volta no limite", () => {
+  const ajustes = { h4: { lote: { de: "2026-12-02", ate: "2026-12-30", dias: [1, 2, 3, 4, 5], periodos: ["manha"] } } };
+  const lia = agenda.profissionaisEfetivos(lista, {}, ajustes, config).find((p) => p.id === "h4");
+  const vagas = (dia) => agenda.gerarVagas(lia, em(dia + "T06:00"), config).filter((v) => v.dia === dia);
+  assert.ok(vagas("2026-12-29").length);
+  assert.ok(vagas("2026-12-29").every((v) => v.periodo === "manha"));
+  assert.ok(vagas("2026-12-30").some((v) => v.periodo === "tarde"));
+});
+
+test("A07: os três recortes têm a quantidade prevista de profissionais elegíveis", () => {
+  const quantidades = new Set();
+  for (const regiao of regioes) {
+    for (const categoria of categorias) {
+      const elegiveis = lista.filter((p) => p.ativo && p.categoria === categoria && p.regioes.includes(regiao));
+      const opcoes = agenda.buscar(pedido({ categoria, regiao }), contexto(em("2026-12-02T06:00")));
+      assert.equal(opcoes.length, Math.min(3, elegiveis.length), `${categoria} em ${regiao}`);
+      quantidades.add(opcoes.length);
+    }
+  }
+  assert.deepEqual([...quantidades].sort(), [0, 1, 2, 3]);
 });

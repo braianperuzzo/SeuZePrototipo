@@ -147,7 +147,9 @@ test("store: a saída só aparece depois da gravação; conflito carrega o estad
   assert.ok(resultado.gravado && typeof resultado.gravado.then === "function");
   assert.equal((await resultado.gravado).ok, true);
   storeB.entrada({ tipo: "sistema", acao: "tema", tema: "claro" });
-  await storeB.gravado();
+  const obsoleta = storeB.entrada({ tipo: "sistema", acao: "tema", tema: "auto" });
+  assert.equal((await obsoleta.gravado).conflito, true);
+  assert.equal((await a.reler()).aparelho.tema, "escuro");
   assert.equal(conflitos, 1);
   assert.equal(storeB.sessao().aparelho.tema, "escuro", "B passa a ver o que A gravou");
 });
