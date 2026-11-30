@@ -360,3 +360,25 @@ test("Pro não muda a ordem das indicações", () => {
   com.executar({ tipo: "texto", conversa: "cliente", texto: cenarios.REFERENCIA });
   assert.deepEqual(com.ultimas.find((item) => item.opcoes).acoes.map((acao) => acao.titulo), ordemSem);
 });
+
+// ---------- Áudio (percurso 6) ----------
+
+test("percurso 6: atendimento iniciado por áudio transcrito segue como texto e registra o método", () => {
+  const c = new Conversa();
+  c.executar({ tipo: "audio", conversa: "cliente", audio: { src: "blob:teste", duracao: 6 }, transcricao: cenarios.REFERENCIA, metodo: "local" });
+  const audio = c.sessao.mensagens.find((item) => item.tipo === "audio");
+  assert.equal(audio.audio.transcricao, cenarios.REFERENCIA);
+  assert.match(c.textos("cliente"), /^Entendi assim: “Oi, preciso de um encanador/);
+  assert.ok(c.ultimas.some((item) => item.opcoes), "segue para as opções como se fosse texto");
+  assert.ok(c.sessao.eventos.some((item) => item.metodo === "audio"));
+  const pedido = c.sessao.pedidos[c.sessao.pedidos.length - 1];
+  assert.equal(pedido.origemPedido, "audio");
+});
+
+test("áudio sem transcrição: o Seu Zé pede o texto e não inventa resposta", () => {
+  const c = new Conversa();
+  const antes = c.sessao.pedidos.length;
+  c.executar({ tipo: "audio", conversa: "cliente", audio: { src: "blob:teste", duracao: 4 }, transcricao: null });
+  assert.equal(c.textos("cliente"), "Recebi seu áudio, mas não consegui entender por aqui. Pode me escrever o que você disse?");
+  assert.equal(c.sessao.pedidos.length, antes, "nenhum pedido criado a partir de áudio não entendido");
+});
