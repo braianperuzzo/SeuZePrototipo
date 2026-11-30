@@ -180,3 +180,205 @@ test("pagamento só pela conta do cliente do pedido", () => {
   assert.equal(c.sessao.financeiro.cobrancas[cobranca.id].solicitadaEm, null, "outra conta não paga nem pede pagamento");
   assert.deepEqual(c.provedor, []);
 });
+
+// ---------- Operação ZeTech ----------
+
+test("percurso 3 até o fim: a equipe analisa, corrige o valor e o cliente aprova a nova composição", () => {
+  const c = new Conversa();
+  const pedido = c.ateOServico();
+  c.tocar("Concluí", "profissional");
+  c.tocar("Outro valor", "profissional");
+  c.executar({ tipo: "texto", conversa: "profissional", texto: "230" });
+  c.tocar("Só mão de obra", "profissional");
+  c.tocar("Tem algo errado", "cliente");
+  const caso = Object.values(c.sessao.ocorrencias)[0];
+  let painel = dialog.estadoOperacao(c.sessao, c.agora, config);
+  assert.equal(painel.casos[0].protocolo, caso.protocolo);
+  assert.equal(c.executar({ tipo: "operacao", acao: "analisar", ocorrenciaId: caso.id }).fluxo.ok, true);
+  assert.ok(c.sessao.mensagens.some((item) => item.conversa === "cliente" && /Estou conferindo o caso .* O pagamento desse pedido está pausado/.test(item.texto)));
+  assert.equal(c.executar({ tipo: "operacao", acao: "decidir", ocorrenciaId: caso.id, decisao: "valor_corrigido" }).fluxo.ok, false, "corrigir sem valor não decide");
+  c.executar({ tipo: "operacao", acao: "decidir", ocorrenciaId: caso.id, decisao: "valor_corrigido", maoDeObra: 190 });
+  assert.equal(c.sessao.ocorrencias[caso.id].status, "resolvida");
+  assert.equal(c.sessao.ocorrencias[caso.id].decisao.autor, "operador");
+  c.tocar("Está certo", "cliente");
+  assert.equal(c.pedido(pedido.id).estado, "completed");
+  assert.equal(Object.values(c.sessao.financeiro.cobrancas)[0].valor, 19000, "cobra o valor corrigido");
+  painel = dialog.estadoOperacao(c.sessao, c.agora, config);
+  assert.equal(painel.casos[0].status, "resolvida");
+});
+
+test("percurso 4: profissional novo se cadastra, a operação habilita e ele recebe pedido", () => {
+  const c = new Conversa("carlos");
+  c.executar({ tipo: "texto", conversa: "profissional", texto: "quero trabalhar com vocês" });
+  const flow = [...c.sessao.mensagens].reverse().find((item) => item.tipo === "flow");
+  c.executar({ tipo: "flow_concluir", flowToken: flow.flow.token, resposta: {
+    nome: "Carlos Mendes", email: "carlos.teste@exemplo.test", credencial: { versao: 1, iteracoes: 1, sal: "c2FsLWRlLXRlc3Rl", verificador: "dmVyaWZpY2Fkb3ItdGVzdGU=" },
+    areas: ["eletricidade"], especialidades: ["tomadas"], regioes: ["4305108"], dias: ["1", "2", "3", "4", "5", "6"], periodos: ["manha", "tarde"], valorBase: 150, termos: true,
+  } });
+  const painel = dialog.estadoOperacao(c.sessao, c.agora, config);
+  const cadastro = painel.cadastros.find((item) => item.nome === "Carlos Mendes");
+  assert.equal(cadastro.situacao, "em_analise");
+  assert.deepEqual(cadastro.cidades, ["Caxias do Sul"]);
+  c.executar({ tipo: "operacao", acao: "habilitar", contaId: cadastro.contaId });
+  assert.ok(c.sessao.mensagens.some((item) => item.conversa === "profissional" && /^\*Equipe ZeTech\*\nOi, Carlos! Conferimos seu cadastro e ele foi aprovado/.test(item.texto)));
+  assert.ok(c.sessao.eventos.some((item) => item.tipo === "habilitacao" && item.origem === "operador"));
+  c.executar({ tipo: "sistema", acao: "perfil", perfil: "mariana" });
+  c.executar({ tipo: "texto", conversa: "cliente", texto: "Minha tomada da cozinha não funciona, só nesse ponto, sexta de manhã, no Centro de Caxias do Sul" });
+  assert.ok(c.ultimas.some((item) => item.opcoes && item.acoes.some((acao) => acao.titulo === "Pedir ao Carlos")), "habilitado aparece nas buscas");
+  c.executar({ tipo: "operacao", acao: "suspender", contaId: cadastro.contaId });
+  c.executar({ tipo: "texto", conversa: "cliente", texto: "Minha tomada da sala não funciona, só nesse ponto, sábado de manhã, no Centro de Caxias do Sul" });
+  assert.ok(!JSON.stringify(c.ultimas).includes("Pedir ao Carlos"), "suspenso não recebe pedidos novos");
+});
+
+test("operação: pedido sem resposta no prazo aparece na fila e o cliente é avisado", () => {
+  const c = new Conversa();
+  c.executar({ tipo: "texto", conversa: "cliente", texto: cenarios.REFERENCIA });
+  c.tocar("Pedir à Lia", "cliente");
+  c.agora += (config.PRAZOS.RESPOSTA_PEDIDO_MIN + 5) * clock.MINUTO;
+  const painel = dialog.estadoOperacao(c.sessao, c.agora, config);
+  assert.equal(painel.semResposta.length, 1);
+  c.executar({ tipo: "operacao", acao: "avisar_sem_resposta", pedidoId: painel.semResposta[0].pedidoId });
+  assert.ok(c.sessao.mensagens.some((item) => item.conversa === "cliente" && /ainda não respondeu/.test(item.texto)));
+});
+
+// ---------- Negociação (percurso 2) ----------
+
+function ateOEnvio(c) {
+  c.executar({ tipo: "texto", conversa: "cliente", texto: cenarios.REFERENCIA });
+  c.tocar("Pedir à Lia", "cliente");
+  return c.sessao.pedidos.find((item) => item.estado === "pending");
+}
+
+test("percurso 2: cliente propõe, profissional contrapõe, cliente aceita e o valor combinado vai para o fechamento", () => {
+  const c = new Conversa();
+  const pedido = ateOEnvio(c);
+  c.executar({ tipo: "texto", conversa: "cliente", texto: "consigo 150" });
+  assert.match(c.textos("cliente"), /Mandei sua proposta para a Lia: mão de obra de R\$ 150 \(a estimativa era R\$ 190\)\. Vale por 15 minutos/);
+  assert.match(c.textos("profissional"), /propôs R\$ 150 de mão de obra/);
+  c.tocar("Contrapropor", "profissional");
+  c.executar({ tipo: "texto", conversa: "profissional", texto: "170" });
+  assert.match(c.textos("cliente"), /A Lia propôs R\$ 170 de mão de obra/);
+  const lista = Object.values(c.sessao.propostas).sort((a, b) => a.rev - b.rev);
+  assert.deepEqual(lista.map((item) => [item.rev, item.estado, item.autorPapel]), [[0, "substituida", "cliente"], [1, "enviada", "profissional"]]);
+  c.tocar("Aceitar R$ 170", "cliente");
+  const combinado = c.pedido(pedido.id);
+  assert.equal(combinado.estado, "accepted", "aceitar a contraproposta aceita o pedido");
+  assert.equal(combinado.estimativa, 170);
+  c.tocar("Confirmar", "cliente");
+  c.agora = combinado.vaga.inicio + 2 * 3600 * 1000;
+  c.executar({ tipo: "demo", acao: "avancar_servico", pedidoId: pedido.id });
+  c.tocar("Concluí", "profissional");
+  c.tocar("Manter R$ 170", "profissional");
+  c.tocar("Só mão de obra", "profissional");
+  c.tocar("Está certo", "cliente");
+  assert.equal(Object.values(c.sessao.financeiro.cobrancas)[0].valor, 17000);
+});
+
+test("negociação: a política responde pelo profissional ausente e nunca pelo perfil ativo", () => {
+  const c = new Conversa();
+  const pedido = ateOEnvio(c);
+  c.executar({ tipo: "texto", conversa: "cliente", texto: "faz por 150?" });
+  c.executar({ tipo: "demo", acao: "simular_resposta", pedidoId: pedido.id });
+  const contra = Object.values(c.sessao.propostas).find((item) => item.autorPapel === "profissional");
+  assert.equal(contra.maoDeObra, 17000, "de 70% a 90% da referência: contrapõe a média");
+  assert.equal(contra.origem, "automacao");
+  assert.equal(c.pedido(pedido.id).estado, "pending", "a resposta do cliente ativo continua com ele");
+  assert.ok(c.sessao.eventos.some((item) => item.tipo === "proposta_enviada" && item.origem === "automacao"));
+  const d = new Conversa();
+  const outro = ateOEnvio(d);
+  d.executar({ tipo: "texto", conversa: "cliente", texto: "pode ser 180" });
+  d.executar({ tipo: "demo", acao: "simular_resposta", pedidoId: outro.id });
+  assert.equal(d.pedido(outro.id).estado, "accepted");
+  assert.equal(d.pedido(outro.id).estimativa, 180);
+});
+
+test("negociação: proposta vencida não confirma nada e o limite de revisões é respeitado", () => {
+  const c = new Conversa();
+  const pedido = ateOEnvio(c);
+  c.executar({ tipo: "texto", conversa: "cliente", texto: "consigo 160" });
+  c.agora += (config.PRAZOS.PROPOSTA_MIN + 1) * clock.MINUTO;
+  c.tocar("Aceitar R$ 160", "profissional");
+  assert.match(c.textos("profissional"), /Essa proposta venceu/);
+  assert.equal(c.pedido(pedido.id).estimativa, 190);
+  for (const valor of [150, 155, 160]) c.executar({ tipo: "texto", conversa: "cliente", texto: `consigo ${valor}` });
+  c.executar({ tipo: "texto", conversa: "cliente", texto: "consigo 165" });
+  assert.match(c.textos("cliente"), /Chegamos ao limite de propostas/);
+});
+
+// ---------- Plano Pro (percurso 5) ----------
+
+test("percurso 5: Pro apresentado, pago no teste, ativo só depois do provedor, benefícios e cancelamento ao fim do período", () => {
+  const c = new Conversa("lia");
+  c.executar({ tipo: "sistema", acao: "perspectiva", perspectiva: "profissional" });
+  c.executar({ tipo: "texto", conversa: "profissional", texto: "meus indicadores" });
+  assert.match(c.textos("profissional"), /O relatório do mês faz parte do Plano Pro/);
+  c.executar({ tipo: "texto", conversa: "profissional", texto: "quero saber do plano pro" });
+  assert.match(c.textos("profissional"), /R\$ 39,90 por mês, com renovação manual[\s\S]*O Pro não muda a ordem em que você aparece/);
+  c.tocar("Assinar", "profissional");
+  const cobranca = Object.values(c.sessao.financeiro.cobrancas).find((item) => item.finalidade === "assinatura");
+  assert.equal(cobranca.valor, 3990);
+  const assinatura = Object.values(c.sessao.assinaturas.lista)[0];
+  assert.equal(assinatura.estado, "aguardando_pagamento", "sem pagamento, nada ativa");
+  c.executar({ tipo: "pagamento", acao: "pagar", cobrancaId: cobranca.id });
+  assert.equal(c.sessao.assinaturas.lista[assinatura.id].estado, "aguardando_pagamento");
+  c.atenderProvedor();
+  const ativa = c.sessao.assinaturas.lista[assinatura.id];
+  assert.equal(ativa.estado, "ativa");
+  assert.ok(c.sessao.financeiro.lancamentos.some((item) => item.tipo === "mensalidade_recebida" && item.valor === 3990));
+  assert.ok(!c.sessao.financeiro.lancamentos.some((item) => item.tipo === "comissao_reconhecida"), "mensalidade não entra em comissão");
+  c.executar({ tipo: "texto", conversa: "profissional", texto: "meus indicadores" });
+  assert.match(c.textos("profissional"), /Seu mês \(\d{4}-\d{2}\): \d+ pedidos recebidos/);
+  c.executar({ tipo: "texto", conversa: "profissional", texto: "agenda em lote" });
+  c.tocar("Manhãs, seg a sex", "profissional");
+  assert.match(c.textos("profissional"), /Prévia: Manhãs, seg a sex nas próximas 4 semanas/);
+  c.tocar("Aplicar", "profissional");
+  assert.equal(c.sessao.agenda.ajustes.h4.emLote, true);
+  c.executar({ tipo: "texto", conversa: "profissional", texto: "cancelar o plano" });
+  assert.equal(c.sessao.assinaturas.lista[assinatura.id].estado, "cancelamento_agendado");
+  assert.match(c.textos("profissional"), /Os extras do Pro ficam até/);
+  c.agora = ativa.fim + clock.MINUTO;
+  c.executar({ tipo: "texto", conversa: "profissional", texto: "meus indicadores" });
+  assert.equal(c.sessao.assinaturas.lista[assinatura.id].estado, "expirada");
+  assert.match(c.sessao.mensagens.filter((item) => item.conversa === "profissional").map((item) => item.texto).join("\n"), /Seu Plano Pro terminou em/);
+  const tipos = c.sessao.eventos.map((item) => item.tipo);
+  for (const tipo of ["pro_adesao", "pro_ativacao", "pro_cancelamento", "pro_expiracao"]) assert.ok(tipos.includes(tipo), tipo);
+});
+
+test("Pro não muda a ordem das indicações", () => {
+  const sem = new Conversa();
+  sem.executar({ tipo: "texto", conversa: "cliente", texto: cenarios.REFERENCIA });
+  const ordemSem = sem.ultimas.find((item) => item.opcoes).acoes.map((acao) => acao.titulo);
+  const com = new Conversa("lia");
+  com.executar({ tipo: "sistema", acao: "perspectiva", perspectiva: "profissional" });
+  com.executar({ tipo: "texto", conversa: "profissional", texto: "plano pro" });
+  com.tocar("Assinar", "profissional");
+  const cobranca = Object.values(com.sessao.financeiro.cobrancas)[0];
+  com.executar({ tipo: "pagamento", acao: "pagar", cobrancaId: cobranca.id });
+  com.atenderProvedor();
+  com.executar({ tipo: "sistema", acao: "perspectiva", perspectiva: "cliente" });
+  com.executar({ tipo: "sistema", acao: "perfil", perfil: "mariana" });
+  com.executar({ tipo: "texto", conversa: "cliente", texto: cenarios.REFERENCIA });
+  assert.deepEqual(com.ultimas.find((item) => item.opcoes).acoes.map((acao) => acao.titulo), ordemSem);
+});
+
+// ---------- Áudio (percurso 6) ----------
+
+test("percurso 6: atendimento iniciado por áudio transcrito segue como texto e registra o método", () => {
+  const c = new Conversa();
+  c.executar({ tipo: "audio", conversa: "cliente", audio: { src: "blob:teste", duracao: 6 }, transcricao: cenarios.REFERENCIA, metodo: "local" });
+  const audio = c.sessao.mensagens.find((item) => item.tipo === "audio");
+  assert.equal(audio.audio.transcricao, cenarios.REFERENCIA);
+  assert.match(c.textos("cliente"), /^Entendi assim: “Oi, preciso de um encanador/);
+  assert.ok(c.ultimas.some((item) => item.opcoes), "segue para as opções como se fosse texto");
+  assert.ok(c.sessao.eventos.some((item) => item.metodo === "audio"));
+  const pedido = c.sessao.pedidos[c.sessao.pedidos.length - 1];
+  assert.equal(pedido.origemPedido, "audio");
+});
+
+test("áudio sem transcrição: o Seu Zé pede o texto e não inventa resposta", () => {
+  const c = new Conversa();
+  const antes = c.sessao.pedidos.length;
+  c.executar({ tipo: "audio", conversa: "cliente", audio: { src: "blob:teste", duracao: 4 }, transcricao: null });
+  assert.equal(c.textos("cliente"), "Recebi seu áudio, mas não consegui entender por aqui. Pode me escrever o que você disse?");
+  assert.equal(c.sessao.pedidos.length, antes, "nenhum pedido criado a partir de áudio não entendido");
+});

@@ -120,6 +120,23 @@
       balao.appendChild(botao);
     }
 
+    // V5: áudio gravado no aparelho (só na memória da aba), com a transcrição quando houver.
+    if (mensagem.tipo === "audio" && mensagem.audio) {
+      const caixa = el("div", "audio-mensagem");
+      if (mensagem.audio.src) {
+        const player = el("audio");
+        player.controls = true;
+        player.preload = "metadata";
+        player.src = mensagem.audio.src;
+        player.setAttribute("aria-label", `Mensagem de voz de ${mensagem.audio.duracao || 0} segundos`);
+        caixa.appendChild(player);
+      } else {
+        caixa.appendChild(el("span", "audio-indisponivel", "Áudio enviado (não fica guardado ao recarregar)"));
+      }
+      if (mensagem.audio.transcricao) caixa.appendChild(el("p", "audio-transcricao", mensagem.audio.transcricao));
+      balao.appendChild(caixa);
+    }
+
     if (mensagem.tipo === "localizacao" && mensagem.local) {
       const local = el("div", "local");
       const mapa = el("div", "local-mapa");

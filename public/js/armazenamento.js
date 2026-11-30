@@ -117,6 +117,7 @@
       vaga: limparVaga(pedido.vaga),
       vagaProposta: limparVaga(pedido.vagaProposta),
       estimativa: num(pedido.estimativa),
+      valorAcordado: ehInteiro(pedido.valorAcordado) ? pedido.valorAcordado : null,
       valorFinal: num(pedido.valorFinal),
       fotos: ehInteiro(pedido.fotos) && pedido.fotos >= 0 ? Math.min(pedido.fotos, 3) : 0,
       audios: ehInteiro(pedido.audios) && pedido.audios >= 0 ? Math.min(pedido.audios, 10) : 0,
@@ -241,7 +242,7 @@
   function limparAparelho(aparelho) {
     const resultado = {
       perfilCliente: "bruno", perfilProfissional: "lia", perspectiva: "cliente", relogio: null, pendentes: {}, materializados: [], seq: { pedido: 0 },
-      tema: "auto", atendimentoId: null, modo: "individual", automacao: true,
+      tema: "auto", atendimentoId: null, modo: "moderado", automacao: true,
     };
     if (!aparelho || typeof aparelho !== "object") return resultado;
     if (contasDemo.perfis[aparelho.perfilCliente] && contasDemo.perfis[aparelho.perfilCliente].tipo === "cliente") resultado.perfilCliente = aparelho.perfilCliente;
@@ -256,7 +257,7 @@
     if (aparelho.seq && ehInteiro(aparelho.seq.pedido) && aparelho.seq.pedido >= 0) resultado.seq.pedido = aparelho.seq.pedido;
     resultado.tema = entre(aparelho.tema, TEMAS, "auto");
     resultado.atendimentoId = cod(aparelho.atendimentoId);
-    resultado.modo = entre(aparelho.modo, ["individual", "moderado"], "individual");
+    resultado.modo = entre(aparelho.modo, ["individual", "moderado"], "moderado");
     if (typeof aparelho.automacao === "boolean") resultado.automacao = aparelho.automacao;
     return resultado;
   }
@@ -397,11 +398,11 @@
   }
 
   function limparRodada(rodada) {
-    const base = { runId: RODADA_PADRAO, scenarioId: "livre", participante: "humano", modo: "individual", ambiente: null, criadaEm: null };
+    const base = { runId: RODADA_PADRAO, scenarioId: "livre", participante: "humano", modo: "moderado", ambiente: null, criadaEm: null };
     if (!rodada || typeof rodada !== "object") return base;
     return {
       runId: cod(rodada.runId) || base.runId, scenarioId: cod(rodada.scenarioId) || base.scenarioId,
-      participante: entre(rodada.participante, ["humano", "ia", "script"], "humano"), modo: entre(rodada.modo, ["individual", "moderado"], "individual"),
+      participante: entre(rodada.participante, ["humano", "ia", "script"], "humano"), modo: entre(rodada.modo, ["individual", "moderado"], "moderado"),
       ambiente: entre(rodada.ambiente, ["RS", "SC", "PR"], null), criadaEm: num(rodada.criadaEm),
     };
   }

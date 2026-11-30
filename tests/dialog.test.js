@@ -361,7 +361,7 @@ test("retomada depois de recarregar, para cada estado, com sessão ativa e expir
     assert.equal(c.sessao.mensagens.length, 0, "mensagens não voltam");
     c.executar({ tipo: "retomar", conversa: "cliente" });
     if (estado === "selected") continue;
-    assert.equal(c.ultimas[0].texto, "Nesta demonstração, as mensagens não ficam guardadas. O Seu Zé retomou seus pedidos.", estado);
+    assert.equal(c.ultimas[0].texto, "As mensagens não ficam guardadas neste navegador. Retomei seus pedidos.", estado);
     assert.match(c.textos().join(" "), padrao, estado);
     const expirada = new Conversa(QUARTA, "mariana");
     preparar(expirada);
@@ -497,7 +497,7 @@ test("fotos: em qualquer etapa, sem análise do conteúdo; pedem descrição qua
   assert.match(d.textos()[0], /Recebi a foto e mostrei para a Lia/);
   d.recarregar();
   d.executar({ tipo: "retomar", conversa: "cliente" });
-  assert.match(d.textos().join(" "), /1 foto enviada, não guardada nesta demonstração/);
+  assert.match(d.textos().join(" "), /1 foto enviada, não guardada no navegador/);
 });
 
 test("excluir meus dados cancela antes, avisa a outra parte e marca cliente removido", () => {
