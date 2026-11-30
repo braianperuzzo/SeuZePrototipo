@@ -229,3 +229,14 @@ test("dias com vaga para a lista Escolher dia", () => {
   assert.ok(!dias.some((item) => clock.diaDaSemana(item.dia) === 0), "domingo não aparece");
   assert.ok(dias.every((item) => item.periodos.length >= 1));
 });
+
+test("A03: intervalos sobrepostos bloqueiam o mesmo profissional e aceitam ponta com ponta", () => {
+  const agora = clock.interpretarRelogio("2026-12-02T08:00");
+  const profissional = { id: "teste", agenda: { 3: ["10:00", "11:00", "12:00"] } };
+  const dia = clock.chaveDia(agora);
+  const inicio = clock.dataDaChave(dia, "10:00");
+  const ocupacao = { profissionalId: profissional.id, inicio };
+  const vagas = agenda.gerarVagas(profissional, agora, config, [ocupacao]).filter((vaga) => vaga.dia === dia);
+  assert.deepEqual(vagas.map((vaga) => vaga.hora), ["12:00"]);
+  assert.equal(vagas[0].fim, clock.dataDaChave(dia, "14:00"));
+});

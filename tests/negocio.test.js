@@ -250,6 +250,8 @@ test("R37: funil por pedidos distintos com denominadores explícitos; seed e coo
   for (let i = 1; i <= 3; i += 1) eventos.registrar(sessao, { tipo: "valor_aprovado", pedidoId: `P${i}` });
   eventos.registrar(sessao, { tipo: "pedido_criado", pedidoId: "S1", origem: "seed" });
   eventos.registrar(sessao, { tipo: "reserva", pedidoId: "S1", origem: "coordenador" });
+  eventos.registrar(sessao, { tipo: "pedido_criado", pedidoId: "IA1", participante: "ia" });
+  eventos.registrar(sessao, { tipo: "pedido_criado", pedidoId: "T1", participante: "script" });
   const funil = eventos.funil(sessao);
   assert.equal(funil.iniciados, 10);
   assert.equal(funil.semOferta, 3);
