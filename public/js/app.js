@@ -1015,7 +1015,7 @@
     zerar();
     const sessao = store.sessao();
     const tema = sessao.aparelho.tema;
-    const montado = cenarios.montar(id, { config, agoraReal: clock.agoraMs(), agoraRealSessao: relogio.realMs(), perfis: { ...sessao.aparelho } });
+    const montado = cenarios.montar(id, { config, agoraReal: clock.agoraMs(), agoraRealSessao: relogio.realMs(), perfis: sessao.aparelho, rodada: sessao.rodada });
     montado.sessao.aparelho.tema = tema;
     if (montado.relogio === null) relogio.reiniciar();
     else relogio.definirCenario(montado.relogio);

@@ -27,6 +27,16 @@
     "municipio", "estadoAnterior", "estadoNovo", "horaReal", "horaSimulada", "centavos",
   ]);
 
+  function novaRodada(scenarioId, criadaEm, anterior = {}) {
+    const aleatorio = root.crypto?.randomUUID?.().replaceAll("-", "").slice(0, 16)
+      || Math.random().toString(36).slice(2, 14);
+    return {
+      runId: `R-${aleatorio.toUpperCase()}`,
+      scenarioId, criadaEm, participante: anterior.participante || "humano",
+      modo: anterior.modo || "moderado", ambiente: anterior.ambiente || null,
+    };
+  }
+
   function garantir(sessao) {
     if (!sessao.eventos) sessao.eventos = [];
     if (!sessao.rodada) sessao.rodada = { runId: "R0001", scenarioId: "livre", participante: "humano", modo: "moderado", criadaEm: null };
@@ -107,7 +117,7 @@
     };
   }
 
-  const eventos = { TIPOS, ORIGENS, FORA_DOS_INDICADORES, COLUNAS, garantir, registrar, pseudonimo, celula, exportarCsv, funil };
+  const eventos = { TIPOS, ORIGENS, FORA_DOS_INDICADORES, COLUNAS, novaRodada, garantir, registrar, pseudonimo, celula, exportarCsv, funil };
   SeuZe.eventos = eventos;
   if (typeof module === "object" && module.exports) module.exports = eventos;
 })(globalThis);
