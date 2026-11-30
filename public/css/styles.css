@@ -1096,7 +1096,16 @@ dialog::backdrop { background: rgba(11, 20, 26, 0.45); }
 /* ---------- V5: áudio ---------- */
 .audio-mensagem { display: flex; flex-direction: column; gap: 4px; min-width: 220px; }
 .audio-mensagem audio, .folha-corpo audio { width: 100%; max-width: 280px; }
-.audio-transcricao { margin: 4px 0 0; color: var(--wa-secundario); font-size: 14px; font-style: italic; }
+.audio-transcricao {
+  width: 100%;
+  min-height: 5rem;
+  margin: 4px 0 0;
+  padding: 10px;
+  background: var(--wa-fundo);
+  color: var(--wa-texto);
+  font: inherit;
+  resize: vertical;
+}
 .audio-indisponivel { color: var(--wa-secundario); font-size: 13px; }
 .gravacao-tempo { margin: 16px; text-align: center; font: 600 28px/1.2 ui-monospace, Consolas, monospace; color: var(--wa-texto); }
 

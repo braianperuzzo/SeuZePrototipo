@@ -363,8 +363,9 @@
     botoes.appendChild(cancelar);
     corpo.appendChild(botoes);
     corpo.appendChild(parar);
-    dialogo._aoCancelarGravacao = acoes.aoCancelar;
-    abrir(dialogo, caixa, origem);
+    abrir(dialogo, caixa, origem, parar);
+    dialogo._aoFechar = acoes.aoCancelar;
+    dialogo._pararGravacao = parar;
     const inicio = performance.now();
     const intervalo = window.setInterval(() => {
       if (!dialogo.open) {
@@ -376,6 +377,11 @@
     }, 250);
   }
 
+  function pararGravacao() {
+    const dialogo = folha();
+    if (dialogo.open) dialogo._pararGravacao?.click();
+  }
+
   function previaAudio(dados, acoes, origem) {
     const dialogo = folha();
     const { caixa, corpo } = estruturaFolha(dialogo, "Ouvir antes de enviar");
@@ -383,9 +389,15 @@
     player.controls = true;
     player.src = dados.src;
     corpo.appendChild(player);
+    let transcricao;
     if (dados.transcricao) {
-      corpo.appendChild(el("p", "pagamento-legenda", `Transcrição${dados.metodo === "externo" ? " (serviço de voz do navegador)" : ""}:`));
-      corpo.appendChild(el("p", "audio-transcricao", dados.transcricao));
+      const rotulo = el("label", "pagamento-legenda", "Confira a transcrição");
+      rotulo.htmlFor = "audio-transcricao";
+      transcricao = el("textarea", "audio-transcricao");
+      transcricao.id = rotulo.htmlFor;
+      transcricao.value = dados.transcricao;
+      transcricao.maxLength = 500;
+      corpo.append(rotulo, transcricao);
     } else {
       corpo.appendChild(el("p", "pagamento-legenda", dados.motivo || "Não deu para transcrever. Se enviar, o Seu Zé vai pedir que você escreva."));
     }
@@ -402,12 +414,13 @@
     enviar.type = "button";
     enviar.dataset.focoInicial = "";
     enviar.addEventListener("click", () => {
-      dialogo._aoFechar = acoes.aoEnviar;
+      dialogo._aoFechar = () => acoes.aoEnviar(transcricao?.value.trim() || "");
       dialogo._origem = null;
       dialogo.close();
     });
     corpo.appendChild(enviar);
     abrir(dialogo, caixa, origem);
+    dialogo._aoFechar = acoes.aoCancelar;
   }
 
   /*
@@ -514,6 +527,6 @@
 
   ui.folhas = {
     EMOJIS, iniciar, abrir, estruturaFolha, botaoFechar, abrirLista, abrirAnexos, abrirEmojis, abrirLocalizacao, abrirGaleria,
-    previa, visualizar, confirmar, codigoRecuperacao, pagamento, gravacao, previaAudio, aviso, fecharTudo, focar,
+    previa, visualizar, confirmar, codigoRecuperacao, pagamento, gravacao, pararGravacao, previaAudio, aviso, fecharTudo, focar,
   };
 })(globalThis);
