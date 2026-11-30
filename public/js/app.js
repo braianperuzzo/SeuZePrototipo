@@ -418,8 +418,9 @@
 
   function abrirPagamento(cobrancaId, origem) {
     const sessao = store.sessao();
-    const clienteId = contasDemo.contaIdDe(sessao.aparelho.perfilCliente);
-    const dados = SeuZe.conversaPagamento.dadosPagamento(sessao, cobrancaId, clienteId);
+    // Quem paga é a conta da perspectiva ativa: cliente (serviço) ou profissional (Plano Pro).
+    const pagadorId = contasDemo.contaIdDe(perspectiva() === "profissional" ? sessao.aparelho.perfilProfissional : sessao.aparelho.perfilCliente);
+    const dados = SeuZe.conversaPagamento.dadosPagamento(sessao, cobrancaId, pagadorId);
     if (!dados) {
       ui.folhas.aviso("Esse pagamento não é desta conta.");
       return;

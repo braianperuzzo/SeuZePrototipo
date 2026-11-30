@@ -34,6 +34,7 @@
   const conversaPagamento = dep("conversaPagamento", "./conversa/pagamento.js");
   const conversaOperacao = dep("conversaOperacao", "./conversa/operacao.js");
   const conversaNegociacao = dep("conversaNegociacao", "./conversa/negociacao.js");
+  const conversaPro = dep("conversaPro", "./conversa/pro.js");
   const avaliacoesV5 = dep("avaliacoes", "./negocio/avaliacoes.js");
   const eventosV5 = dep("eventos", "./negocio/eventos.js");
   const financeiroV5 = dep("financeiro", "./negocio/financeiro.js");
@@ -1269,6 +1270,9 @@
       `Faz: ${faz.length > 1 ? `${faz.slice(0, -1).join(", ")} e ${faz[faz.length - 1]}` : faz.join("")}`,
       `${item.anosExperiencia ? `${item.anosExperiencia} anos de experiência · ` : ""}${verificado(item) ? "identidade verificada pela equipe" : "identidade não verificada"}`,
     ];
+    // Perfil ampliado do Pro: só mais informação nos detalhes; nunca muda a ordem das opções.
+    const perfilPro = planoPro().apresentacao(ctx, item);
+    if (perfilPro) linhas.push(perfilPro);
     if (opcao) {
       linhas.push(`Para o seu pedido: ${vagaCurta(ctx, opcao.vaga)} · estimativa de ${moeda(opcao.estimativa)}`);
       linhas.push(`Por que indiquei: ${opcao.motivo}`);
@@ -3632,11 +3636,16 @@
         perguntarMateriais(ctx, pedido, comando.valor);
         return;
       case "pro_plano":
-        if (comando.saber) {
-          proMsg(ctx, proId, "A ideia é um perfil com fotos dos seus trabalhos e uma agenda que você mesmo atualiza. É só uma proposta em estudo; nesta demonstração nada é cobrado e não existe assinatura.");
-        } else {
+        if (!comando.saber) {
           proMsg(ctx, proId, "Tudo bem. Bom trabalho!");
+          return;
         }
+        if (!exigirPro(ctx, "consultar_plano_pro", comando)) return;
+        planoPro().agir(ctx, proId, { acao: "apresentar" });
+        return;
+      case "pro_plano_acao":
+        if (!exigirPro(ctx, comando.acao === "cancelar" ? "cancelar_pro" : "aderir_pro", comando)) return;
+        planoPro().agir(ctx, proId, comando);
         return;
       case "pro_quero_cadastro":
         iniciarCadastroProfissional(ctx);
@@ -3804,6 +3813,8 @@
       proMsg(ctx, proId, `A proposta em estudo é o Seu Zé ficar com ${Math.round(ctx.config.COMISSAO * 100)}% do valor de cada serviço concluído. Não há mensalidade obrigatória; nesta demonstração nada é cobrado.`);
       return;
     }
+    // V5 (D4): Plano Pro de verdade na demonstração (assinar, indicadores, agenda em lote, cancelar).
+    if (conta && planoPro().texto(ctx, proId, normal)) return;
     if (intencao === "plano_pro") {
       comandoProfissional(ctx, { tipo: "pro_plano", saber: true });
       return;
@@ -4871,6 +4882,30 @@
     };
   }
 
+  // Plano Pro (conversa/pro.js), criado na primeira vez em que é usado.
+  let proConversa = null;
+  function planoPro() {
+    if (!proConversa) {
+      proConversa = conversaPro.criar({
+        proMsg, proBotoes, emitir,
+        pedidosDoProfissional: (ctx, proId) => ctx.s.pedidos.filter((item) => item.profissionalId === proId),
+        consequenciasAgenda: (ctx, proId, padrao) => {
+          const base = pessoa(ctx, proId);
+          const original = ctx.base.find((item) => item.id === proId) || base;
+          const pessoaBase = original.cadastrado ? { ...original, agenda: agenda.agendaDeCadastro([1, 2, 3, 4, 5, 6], ["manha", "tarde"]) } : original;
+          return agenda.consequenciasAgenda(ctx.s.pedidos, pessoaBase, { dias: padrao.dias, periodos: padrao.periodos }, contextoAgenda(ctx));
+        },
+        // Agenda em lote: o mesmo caminho da agenda comum, marcado como aplicado em lote por 4 semanas.
+        aplicarAgendaEmLote: (ctx, proId, padrao) => {
+          aplicarAgenda(ctx, { dias: padrao.dias, periodos: padrao.periodos });
+          const ajuste = ctx.s.agenda.ajustes[proId];
+          if (ajuste) ctx.s.agenda.ajustes[proId] = { ...ajuste, emLote: true, semanas: 4 };
+        },
+      });
+    }
+    return proConversa;
+  }
+
   // Negociação de preço (conversa/negociacao.js), criada na primeira vez em que é usada.
   let negociacaoConversa = null;
   function neg() {
@@ -4957,6 +4992,19 @@
       // V5: "Pagar no teste" na folha de pagamento (só o pagador, com sessão).
       case "pagamento": {
         const cobranca = ctx.s.financeiro && ctx.s.financeiro.cobrancas[entrada.cobrancaId];
+        // Mensalidade do Pro: paga pelo próprio profissional, com sessão.
+        if (cobranca && cobranca.finalidade === "assinatura") {
+          const contaAtiva = contaPro(ctx);
+          if (!contaAtiva || contaAtiva.id !== cobranca.pagadorId || !exigirPro(ctx, "aderir_pro", { tipo: "pro_plano_acao", acao: "assinar" })) break;
+          const pedidoPagamento = financeiroV5.solicitarPagamento(ctx.s.financeiro, { cobrancaId: cobranca.id, pagadorId: contaAtiva.id, em: ctx.agora });
+          if (pedidoPagamento.ok && !pedidoPagamento.repetido) {
+            proMsg(ctx, ctx.s.proAtivo, "Pagamento de teste enviado. Te aviso quando confirmar.");
+            ctx.provedor.push({ tipo: "pagamento", cobrancaId: cobranca.id, valor: cobranca.valor });
+          } else if (!pedidoPagamento.ok && pedidoPagamento.motivo === "expirada") {
+            proMsg(ctx, ctx.s.proAtivo, "Esse código de teste venceu. Escreva plano pro para gerar outro.");
+          }
+          break;
+        }
         const pedido = cobranca && pedidoPorId(ctx, cobranca.objetoId);
         if (!pedido || pedido.clienteId !== contaIdCliente(ctx)) break;
         ctx.s.atualId = pedido.id;
@@ -4970,7 +5018,7 @@
         break;
       // V5: evento do provedor simulado (pagamento, liquidação, repasse). Idempotente pelo id.
       case "provedor":
-        if (entrada.evento && entrada.evento.id) pag().eventoProvedor(ctx, { ...entrada.evento, em: ctx.agora });
+        if (entrada.evento && entrada.evento.id) planoPro().aposEvento(ctx, pag().eventoProvedor(ctx, { ...entrada.evento, em: ctx.agora }));
         break;
       case "flow_concluir":
         ctx.fluxo = concluirFlow(ctx, entrada);
