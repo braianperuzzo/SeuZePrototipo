@@ -240,3 +240,67 @@ test("operação: pedido sem resposta no prazo aparece na fila e o cliente é av
   c.executar({ tipo: "operacao", acao: "avisar_sem_resposta", pedidoId: painel.semResposta[0].pedidoId });
   assert.ok(c.sessao.mensagens.some((item) => item.conversa === "cliente" && /ainda não respondeu/.test(item.texto)));
 });
+
+// ---------- Negociação (percurso 2) ----------
+
+function ateOEnvio(c) {
+  c.executar({ tipo: "texto", conversa: "cliente", texto: cenarios.REFERENCIA });
+  c.tocar("Pedir à Lia", "cliente");
+  return c.sessao.pedidos.find((item) => item.estado === "pending");
+}
+
+test("percurso 2: cliente propõe, profissional contrapõe, cliente aceita e o valor combinado vai para o fechamento", () => {
+  const c = new Conversa();
+  const pedido = ateOEnvio(c);
+  c.executar({ tipo: "texto", conversa: "cliente", texto: "consigo 150" });
+  assert.match(c.textos("cliente"), /Mandei sua proposta para a Lia: mão de obra de R\$ 150 \(a estimativa era R\$ 190\)\. Vale por 15 minutos/);
+  assert.match(c.textos("profissional"), /propôs R\$ 150 de mão de obra/);
+  c.tocar("Contrapropor", "profissional");
+  c.executar({ tipo: "texto", conversa: "profissional", texto: "170" });
+  assert.match(c.textos("cliente"), /A Lia propôs R\$ 170 de mão de obra/);
+  const lista = Object.values(c.sessao.propostas).sort((a, b) => a.rev - b.rev);
+  assert.deepEqual(lista.map((item) => [item.rev, item.estado, item.autorPapel]), [[0, "substituida", "cliente"], [1, "enviada", "profissional"]]);
+  c.tocar("Aceitar R$ 170", "cliente");
+  const combinado = c.pedido(pedido.id);
+  assert.equal(combinado.estado, "accepted", "aceitar a contraproposta aceita o pedido");
+  assert.equal(combinado.estimativa, 170);
+  c.tocar("Confirmar", "cliente");
+  c.agora = combinado.vaga.inicio + 2 * 3600 * 1000;
+  c.executar({ tipo: "demo", acao: "avancar_servico", pedidoId: pedido.id });
+  c.tocar("Concluí", "profissional");
+  c.tocar("Manter R$ 170", "profissional");
+  c.tocar("Só mão de obra", "profissional");
+  c.tocar("Está certo", "cliente");
+  assert.equal(Object.values(c.sessao.financeiro.cobrancas)[0].valor, 17000);
+});
+
+test("negociação: a política responde pelo profissional ausente e nunca pelo perfil ativo", () => {
+  const c = new Conversa();
+  const pedido = ateOEnvio(c);
+  c.executar({ tipo: "texto", conversa: "cliente", texto: "faz por 150?" });
+  c.executar({ tipo: "demo", acao: "simular_resposta", pedidoId: pedido.id });
+  const contra = Object.values(c.sessao.propostas).find((item) => item.autorPapel === "profissional");
+  assert.equal(contra.maoDeObra, 17000, "de 70% a 90% da referência: contrapõe a média");
+  assert.equal(contra.origem, "automacao");
+  assert.equal(c.pedido(pedido.id).estado, "pending", "a resposta do cliente ativo continua com ele");
+  assert.ok(c.sessao.eventos.some((item) => item.tipo === "proposta_enviada" && item.origem === "automacao"));
+  const d = new Conversa();
+  const outro = ateOEnvio(d);
+  d.executar({ tipo: "texto", conversa: "cliente", texto: "pode ser 180" });
+  d.executar({ tipo: "demo", acao: "simular_resposta", pedidoId: outro.id });
+  assert.equal(d.pedido(outro.id).estado, "accepted");
+  assert.equal(d.pedido(outro.id).estimativa, 180);
+});
+
+test("negociação: proposta vencida não confirma nada e o limite de revisões é respeitado", () => {
+  const c = new Conversa();
+  const pedido = ateOEnvio(c);
+  c.executar({ tipo: "texto", conversa: "cliente", texto: "consigo 160" });
+  c.agora += (config.PRAZOS.PROPOSTA_MIN + 1) * clock.MINUTO;
+  c.tocar("Aceitar R$ 160", "profissional");
+  assert.match(c.textos("profissional"), /Essa proposta venceu/);
+  assert.equal(c.pedido(pedido.id).estimativa, 190);
+  for (const valor of [150, 155, 160]) c.executar({ tipo: "texto", conversa: "cliente", texto: `consigo ${valor}` });
+  c.executar({ tipo: "texto", conversa: "cliente", texto: "consigo 165" });
+  assert.match(c.textos("cliente"), /Chegamos ao limite de propostas/);
+});

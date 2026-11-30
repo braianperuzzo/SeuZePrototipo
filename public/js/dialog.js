@@ -33,6 +33,7 @@
   const locais = dep("localizacao", "./negocio/localizacao.js");
   const conversaPagamento = dep("conversaPagamento", "./conversa/pagamento.js");
   const conversaOperacao = dep("conversaOperacao", "./conversa/operacao.js");
+  const conversaNegociacao = dep("conversaNegociacao", "./conversa/negociacao.js");
   const avaliacoesV5 = dep("avaliacoes", "./negocio/avaliacoes.js");
   const eventosV5 = dep("eventos", "./negocio/eventos.js");
   const financeiroV5 = dep("financeiro", "./negocio/financeiro.js");
@@ -48,14 +49,14 @@
 
   // Estado de cada conversa (por perfil). Mensagens e textos ficam só na memória.
   const CAMPOS_CLIENTE = Object.freeze(["atualId", "iniciada", "naoEntendidos", "emergencia", "confirmacao", "aguardandoRelato", "fila", "ultimoProfissional"]);
-  const CAMPOS_PRO = Object.freeze(["emergenciaPro", "aguardandoValor", "aguardandoMateriais", "planoProOferecido", "proIniciada"]);
+  const CAMPOS_PRO = Object.freeze(["emergenciaPro", "aguardandoValor", "aguardandoMateriais", "aguardandoContraproposta", "planoProOferecido", "proIniciada"]);
 
   function conversaClienteVazia() {
     return { atualId: null, iniciada: false, naoEntendidos: 0, emergencia: null, confirmacao: null, aguardandoRelato: null, fila: [], ultimoProfissional: null };
   }
 
   function conversaProVazia() {
-    return { emergenciaPro: null, aguardandoValor: null, aguardandoMateriais: null, planoProOferecido: false, proIniciada: false };
+    return { emergenciaPro: null, aguardandoValor: null, aguardandoMateriais: null, aguardandoContraproposta: null, planoProOferecido: false, proIniciada: false };
   }
 
   function criarSessao() {
@@ -1859,6 +1860,14 @@
       }
       return;
     }
+    // V5: valor proposto ("consigo 150") para o pedido enviado ou aceito vira proposta versionada.
+    const atualNeg = atual(ctx);
+    const proposto = atualNeg && ["pending", "accepted"].includes(atualNeg.estado) ? conversaNegociacao.valorProposto(analise.corrigido) : null;
+    if (proposto && !ctx.s.aguardandoRelato) {
+      if (!exigir(ctx, "propor_valor", { tipo: "propor_valor_texto", valor: proposto, pedidoId: atualNeg.id }, atualNeg)) return;
+      neg().clientePropoe(ctx, atualNeg, proposto);
+      return;
+    }
     if (ctx.s.aguardandoRelato) {
       const pedido = pedidoPorId(ctx, ctx.s.aguardandoRelato);
       ctx.s.aguardandoRelato = null;
@@ -3269,6 +3278,13 @@
       case "confirmacao":
         resolverConfirmacao(ctx, comando.aceitar);
         return;
+      case "proposta_cliente":
+        if (!pedido || !exigir(ctx, "propor_valor", { tipo: "proposta_cliente", propostaId: comando.propostaId, aceitar: comando.aceitar, pedidoId: pedido.id }, pedido)) return;
+        neg().clienteResponde(ctx, comando);
+        return;
+      case "seguir_estimativa":
+        ze(ctx, fraseStatus(ctx));
+        return;
       case "aprovar_valor":
         if (!pedido || !exigir(ctx, "aprovar_valor", { tipo: "aprovar_valor", fechamentoId: comando.fechamentoId, pedidoId: pedido.id }, pedido)) return;
         pag().aprovar(ctx, pedido, comando.fechamentoId);
@@ -3531,7 +3547,7 @@
 
   const OPERACAO_PRO = {
     pro_aceitar: "aceitar", pro_recusar: "recusar", pro_outro: "propor_horario", pro_propor: "propor_horario",
-    pro_concluir: "concluir", pro_valor_manter: "informar_valor", pro_valor_outro: "informar_valor",
+    pro_concluir: "concluir", pro_valor_manter: "informar_valor", pro_valor_outro: "informar_valor", pro_proposta: "propor_valor",
   };
 
   function comandoProfissional(ctx, comando, mensagem = {}) {
@@ -3591,6 +3607,9 @@
           return;
         }
         perguntarValor(ctx, pedido);
+        return;
+      case "pro_proposta":
+        neg().proResponde(ctx, comando);
         return;
       case "pro_valor_manter":
         perguntarMateriais(ctx, pedido, pedido.estimativa);
@@ -3824,6 +3843,16 @@
     const sobrePedido = PRO.endereco.test(normal) || PRO.regiao.test(normal) || PRO.urgente.test(normal) || PRO.foto.test(normal);
     if (!meu || (sobrePedido && !model.ativoOuReservado(pedido))) {
       proMsg(ctx, proId, "Você não tem pedido em andamento agora. Te aviso aqui quando chegar um novo.");
+      return;
+    }
+    if (ctx.s.aguardandoContraproposta && ctx.s.aguardandoContraproposta.pedidoId === pedido.id) {
+      const valor = nlu.lerValor(texto) ?? conversaNegociacao.valorProposto(`por ${normal}`);
+      if (!Number.isFinite(valor) || valor < 50 || valor > 2000) {
+        proMsg(ctx, proId, "Não entendi o valor. Digite só o número, entre 50 e 2000. Por exemplo: 170.");
+        return;
+      }
+      if (!exigir(ctx, "propor_valor", { tipo: "pro_contraproposta", valor, pedidoId: pedido.id }, pedido)) return;
+      neg().proContrapoe(ctx, pedido, valor);
       return;
     }
     if (ctx.s.aguardandoMateriais && ctx.s.aguardandoMateriais.pedidoId === pedido.id) {
@@ -4543,6 +4572,10 @@
   }
 
   function simularRespostaDe(ctx, escolhido) {
+    // V5: proposta aberta para o profissional ausente é respondida pela política do modo individual.
+    const negociando = escolhido && ["pending", "accepted"].includes(escolhido.estado) ? escolhido
+      : [...ctx.s.pedidos].reverse().find((item) => ["pending", "accepted"].includes(item.estado) && item.clienteId === contaIdCliente(ctx));
+    if (negociando && neg().simular(ctx, negociando)) return;
     const pendente = escolhido ? (escolhido.estado === "pending" ? escolhido : null) : pendenteMaisRecente(ctx);
     if (pendente) {
       const item = pessoa(ctx, pendente.profissionalId);
@@ -4836,6 +4869,18 @@
       fluxo: ctx.fluxo,
       provedor: ctx.provedor,
     };
+  }
+
+  // Negociação de preço (conversa/negociacao.js), criada na primeira vez em que é usada.
+  let negociacaoConversa = null;
+  function neg() {
+    if (!negociacaoConversa) {
+      negociacaoConversa = conversaNegociacao.criar({
+        ze, zeBotoes, proMsg, proBotoes, salvar, pessoa, pedidoPorId, naConversaDe, oNome, capitalizar, vinculoPedido, nomeClienteDoPedido, model,
+        aceitarPeloProfissional, mensagemAceite, ela,
+      });
+    }
+    return negociacaoConversa;
   }
 
   // Operação ZeTech (conversa/operacao.js), criada na primeira vez em que é usada.

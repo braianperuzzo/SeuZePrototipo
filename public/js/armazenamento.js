@@ -117,6 +117,7 @@
       vaga: limparVaga(pedido.vaga),
       vagaProposta: limparVaga(pedido.vagaProposta),
       estimativa: num(pedido.estimativa),
+      valorAcordado: ehInteiro(pedido.valorAcordado) ? pedido.valorAcordado : null,
       valorFinal: num(pedido.valorFinal),
       fotos: ehInteiro(pedido.fotos) && pedido.fotos >= 0 ? Math.min(pedido.fotos, 3) : 0,
       audios: ehInteiro(pedido.audios) && pedido.audios >= 0 ? Math.min(pedido.audios, 10) : 0,
