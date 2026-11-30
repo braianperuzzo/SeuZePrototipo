@@ -131,6 +131,8 @@
       // Relógio real (sessões de acesso). Sem ele (testes antigos), vale o relógio da demonstração.
       agoraReal: typeof contexto.agoraReal === "number" ? contexto.agoraReal : (typeof contexto.agora === "number" ? contexto.agora : contexto.agora.getTime()),
       abaId: contexto.abaId || null,
+      // Origem dos eventos de negócio: "seed" quando um cenário monta o estado.
+      origemEventos: contexto.origemEventos || null,
       config,
       catalogo,
       base,
@@ -405,9 +407,25 @@
   }
 
   // Grava o pedido na sessão; registra evento quando o estado muda.
+  /*
+   * Instrumentação (V5): transições do pedido viram eventos de negócio, com
+   * a origem certa (participante, automação do modo individual ou cenário).
+   */
+  const EVENTO_DO_ESTADO = Object.freeze({ pending: "pedido_enviado", accepted: "aceite", declined: "recusa", countered: "proposta_enviada", reserved: "reserva", cancelled: "cancelamento" });
+  function registrarEvento(ctx, tipo, pedido, extra = {}) {
+    eventosV5.registrar(ctx.s, {
+      tipo, pedidoId: pedido ? pedido.id : null, papel: extra.papel || null, origem: extra.origem || (ctx.simulado ? "automacao" : (ctx.origemEventos || "participante")),
+      categoria: pedido ? pedido.categoria : null, municipioId: pedido ? pedido.regiao : null, de: extra.de || null, para: extra.para || null,
+      metodo: extra.metodo || null, emReal: ctx.agoraReal, emDemo: ctx.agora, valor: Number.isInteger(extra.valor) ? extra.valor : null,
+    });
+  }
+
   function salvar(ctx, pedido, por = "sistema") {
     const anterior = pedidoPorId(ctx, pedido.id);
     let final = pedido;
+    if (anterior && anterior.estado !== pedido.estado && EVENTO_DO_ESTADO[pedido.estado]) {
+      registrarEvento(ctx, EVENTO_DO_ESTADO[pedido.estado], pedido, { papel: por === "profissional" ? "profissional" : por === "cliente" ? "cliente" : null, de: anterior.estado, para: pedido.estado });
+    }
     if (anterior && anterior.estado !== pedido.estado) final = model.comEvento(pedido, pedido.estado, ctx.agora, por);
     else if (anterior && anterior !== pedido) final = model.criarPedido(pedido.id, { ...pedido, atualizadoEm: ctx.agora });
     ctx.s.pedidos = ctx.s.pedidos.map((item) => (item.id === final.id ? final : item));
@@ -434,6 +452,7 @@
     ctx.s.pedidos.push(pedido);
     ctx.s.atualId = pedido.id;
     fluxo(ctx, pedido);
+    registrarEvento(ctx, "pedido_criado", pedido, { papel: "cliente" });
     return pedido;
   }
 
@@ -1178,6 +1197,7 @@
   }
 
   function mensagemOpcoes(ctx, pedido, opcoes, cabecalho) {
+    registrarEvento(ctx, "oferta_exibida", pedido, { papel: "cliente" });
     const botoes = opcoes.map((opcao) => ({
       titulo: botaoPedir(ctx, pessoa(ctx, opcao.profissionalId), opcoes),
       comando: { tipo: "escolher", profissionalId: opcao.profissionalId, vaga: opcao.vaga, estimativa: opcao.estimativa },
@@ -1225,6 +1245,7 @@
     const prefixo = opcoes.prefixo || "";
     if (!resultado.length) {
       estado.etapa = "sem_opcoes";
+      registrarEvento(ctx, "sem_oferta", pedido, { papel: "cliente" });
       const quando = quandoTexto(ctx, pedido);
       const alternativas = agenda.alternativas(pedido, contextoAgenda(ctx, { excluir: [...estado.excluir] }));
       const inicio = `${prefixo}${opcoes.intro ? `${opcoes.intro} ` : ""}Não encontrei ninguém livre ${quando}${pedido.regiao ? ` ${lugarDe(ctx, pedido)}` : ""}.`;
@@ -4699,7 +4720,10 @@
         return;
       }
       case "simular_resposta":
+        // A resposta é do motor pela outra parte: os eventos saem com origem "automacao".
+        ctx.simulado = true;
         simularResposta(ctx, entrada.pedidoId || null);
+        ctx.simulado = false;
         return;
       case "expirar_sessao": {
         const contaId = contasDemo.contaIdDe(ctx.s.aparelho.perspectiva === "profissional" ? ctx.s.proMontado : perfilCliente(ctx));
@@ -4844,6 +4868,22 @@
       case "tema":
         if (["claro", "escuro", "auto"].includes(entrada.tema)) aparelho.tema = entrada.tema;
         return;
+      // V5: modo individual (o motor responde pela outra parte) ou moderado (cada lado é controlado à mão).
+      case "modo":
+        if (["individual", "moderado"].includes(entrada.modo)) aparelho.modo = entrada.modo;
+        return;
+      // V5: dados da rodada de avaliação (ambiente, tipo de participante, cenário).
+      case "rodada": {
+        const rodada = { runId: "R0001", scenarioId: "livre", participante: "humano", ...(ctx.s.rodada || {}) };
+        if (["RS", "SC", "PR"].includes(entrada.ambiente)) rodada.ambiente = entrada.ambiente;
+        if (["humano", "ia", "script"].includes(entrada.participante)) rodada.participante = entrada.participante;
+        if (typeof entrada.runId === "string" && /^[A-Z0-9-]{3,24}$/.test(entrada.runId)) rodada.runId = entrada.runId;
+        if (typeof entrada.scenarioId === "string" && /^[a-z0-9_]{1,40}$/.test(entrada.scenarioId)) rodada.scenarioId = entrada.scenarioId;
+        rodada.modo = aparelho.modo || "moderado";
+        rodada.criadaEm = rodada.criadaEm || ctx.agoraReal;
+        ctx.s.rodada = rodada;
+        return;
+      }
       // Escolhe o atendimento a demonstrar e mostra o lado dele na perspectiva atual (sem mexer em sessões).
       case "atendimento": {
         const pedido = pedidoPorId(ctx, entrada.pedidoId);
@@ -5113,6 +5153,8 @@
       atendimento: atual,
       perfis,
       simular: Boolean(pendente || (reservado && ctx.agora >= reservado.vaga.inicio)),
+      modo: ctx.s.aparelho.modo || "moderado",
+      rodada: { ...(ctx.s.rodada || {}), eventos: (ctx.s.eventos || []).length },
       avancar: Boolean(reservado),
       reservado: reservado ? { id: reservado.id, inicio: reservado.vaga.inicio } : null,
       sessaoAtiva: contaAtiva ? contas.estadoSessao(contaAtiva, ctx.agoraReal, ctx.config, ctx.abaId) : "sem_conta",

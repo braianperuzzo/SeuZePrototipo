@@ -284,6 +284,7 @@
 
   function processar(resultado) {
     atenderProvedor(resultado);
+    root.setTimeout(atenderAutomacao, 0);
     for (const id of resultado.atualizadas || []) refrescar(id);
     const doZe = resultado.saidas.filter((mensagem) => mensagem.autor === "ze");
     if (doZe.length) {
@@ -412,6 +413,40 @@
       posicaoAtual = null;
       processar(store.entrada({ tipo: "localizacao", conversa: "cliente", modo: "atual", precisao: posicao.coords.accuracy, municipioId: resultado.municipioId, confirmar: resultado.confirmar }));
     }, falhou, { timeout: config.TIMEOUT_LOCALIZACAO_MS, enableHighAccuracy: false, maximumAge: 0 });
+  }
+
+  // ---------- Modo individual e rodada de avaliação (V5) ----------
+
+  /*
+   * Modo individual: quando a pessoa usa o lado do cliente, o motor responde
+   * pelo profissional ausente depois de um instante (aceite, horário,
+   * proposta, término), com origem "automacao". Nunca age pelo lado ativo e
+   * não existe no modo moderado. Antes de agir, confere de novo o estado.
+   */
+  let automacaoAgendada = false;
+  function atenderAutomacao() {
+    if (automacaoAgendada || aparelho().modo !== "individual" || perspectiva() !== "cliente") return;
+    if (!store.estadoDemo().simular) return;
+    automacaoAgendada = true;
+    esperar(() => {
+      automacaoAgendada = false;
+      if (aparelho().modo !== "individual" || perspectiva() !== "cliente" || !store.estadoDemo().simular) return;
+      processar(store.entrada({ tipo: "demo", acao: "simular_resposta", pedidoId: null }));
+    }, 2500);
+  }
+
+  function exportarEventos() {
+    const sessao = store.sessao();
+    const csv = SeuZe.eventos.exportarCsv(sessao, { build: String(root.SEUZE_VERSAO || "local").startsWith("$") ? "local" : root.SEUZE_VERSAO });
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `seuze-eventos-${(sessao.rodada && sessao.rodada.runId) || "R0001"}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    root.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    ui.folhas.aviso("Eventos exportados, sem mensagens nem dados pessoais.");
   }
 
   // ---------- Áudio (V5, D6) ----------
@@ -990,6 +1025,21 @@
       ui.folhas.aviso("Acesso desbloqueado.");
       atualizarDemo();
     },
+    modo: (valor) => {
+      store.entrada({ tipo: "sistema", acao: "modo", modo: valor });
+      store.entrada({ tipo: "sistema", acao: "rodada" });
+      atualizarDemo();
+      atenderAutomacao();
+    },
+    ambiente: (valor) => {
+      store.entrada({ tipo: "sistema", acao: "rodada", ambiente: valor });
+      atualizarDemo();
+    },
+    participante: (valor) => {
+      store.entrada({ tipo: "sistema", acao: "rodada", participante: valor });
+      atualizarDemo();
+    },
+    exportar: () => exportarEventos(),
     restaurar_acesso: () => {
       processar(store.entrada({ tipo: "demo", acao: "restaurar_acesso" }));
       ui.folhas.aviso("Acesso do perfil restaurado.");

@@ -69,7 +69,7 @@
   }
 
   // No celular, toda ação (menos o tema) fecha a folha, para a pessoa ver o resultado na conversa.
-  const MANTEM_ABERTO = new Set(["tema"]);
+  const MANTEM_ABERTO = new Set(["tema", "modo", "ambiente", "participante"]);
 
   function executar(acao, valor, origem) {
     if (!acoes || !acoes[acao]) return;
@@ -95,13 +95,16 @@
       const botoes = el("div", "painel-botoes");
       const alternar = rotuloAlternar(atual);
       if (alternar) botoes.appendChild(botao(alternar.longo, "alternar", { classe: "principal" }));
-      if (estado.perspectiva === "cliente") {
+      // No modo individual o motor já responde sozinho pela outra parte; o botão sairia em duplicidade.
+      if (estado.perspectiva === "cliente" && estado.modo !== "individual") {
         const simular = botao(`Simular resposta ${daDo(atual.profissionalGenero)} ${atual.profissionalPrimeiro}`, "simular", { valor: atual.id, desabilitado: !atual.podeSimular });
         botoes.appendChild(simular);
       }
       botoes.appendChild(botao("Avançar para depois do serviço", "avancar", { valor: atual.id, desabilitado: !atual.podeAvancar }));
       cartao.appendChild(botoes);
-      if (estado.perspectiva === "cliente" && !atual.podeSimular) {
+      if (estado.perspectiva === "cliente" && estado.modo === "individual") {
+        cartao.appendChild(el("span", "demo-explica", "Modo individual: a outra parte responde sozinha, por regras simples. Você nunca é respondido no lugar."));
+      } else if (estado.perspectiva === "cliente" && !atual.podeSimular) {
         cartao.appendChild(el("span", "demo-explica", atual.estado === "reserved" ? "Simular a conclusão fica disponível depois do horário do serviço." : "Simular fica disponível enquanto o pedido espera a resposta do profissional."));
       }
       if (!atual.podeAvancar) cartao.appendChild(el("span", "demo-explica", "Avançar fica disponível depois da confirmação do cliente."));
@@ -241,6 +244,41 @@
     return item;
   }
 
+  /*
+   * Rodada de avaliação (V5): modo, ambiente (D8), tipo de participante e
+   * exportação dos eventos em CSV (sem mensagens, voz, imagem, e-mail, senha
+   * ou localização precisa).
+   */
+  function grupoRodada() {
+    const caixa = grupo("Rodada de avaliação");
+    const rodada = estado.rodada || {};
+    caixa.appendChild(el("p", "painel-nota", `Rodada ${rodada.runId || "R0001"} · ${rodada.eventos || 0} eventos registrados`));
+    caixa.appendChild(el("h4", "painel-subtitulo", "Modo"));
+    const modos = el("div", "demo-segmentos");
+    modos.appendChild(botao("Individual", "modo", { valor: "individual", pressionado: estado.modo === "individual" }));
+    modos.appendChild(botao("Moderado", "modo", { valor: "moderado", pressionado: estado.modo !== "individual" }));
+    caixa.appendChild(modos);
+    caixa.appendChild(el("p", "painel-nota", estado.modo === "individual"
+      ? "Individual: você usa um lado e a outra parte responde sozinha, por regras simples."
+      : "Moderado: cada lado (cliente, profissional e operação) é controlado à mão; nada responde sozinho."));
+    caixa.appendChild(el("h4", "painel-subtitulo", "Ambiente"));
+    const ambientes = el("div", "demo-segmentos");
+    for (const [id, rotulo] of [["RS", "RS · Braian"], ["SC", "SC · Tafarel"], ["PR", "PR · Victor"]]) {
+      ambientes.appendChild(botao(rotulo, "ambiente", { valor: id, pressionado: rodada.ambiente === id }));
+    }
+    caixa.appendChild(ambientes);
+    caixa.appendChild(el("h4", "painel-subtitulo", "Quem participa"));
+    const participantes = el("div", "demo-segmentos");
+    for (const [id, rotulo] of [["humano", "Pessoa"], ["ia", "Agente"], ["script", "Roteiro"]]) {
+      participantes.appendChild(botao(rotulo, "participante", { valor: id, pressionado: (rodada.participante || "humano") === id }));
+    }
+    caixa.appendChild(participantes);
+    const linha = el("div", "painel-botoes");
+    linha.appendChild(botao("Exportar eventos (CSV)", "exportar"));
+    caixa.appendChild(linha);
+    return caixa;
+  }
+
   function grupoCenarios() {
     const caixa = grupo("Cenários");
     caixa.appendChild(el("p", "painel-nota", "Abrir um cenário substitui os dados desta demonstração."));
@@ -305,6 +343,7 @@
     caixa.appendChild(grupoPerfis());
     caixa.appendChild(grupoAparencia());
     caixa.appendChild(grupoCenarios());
+    caixa.appendChild(grupoRodada());
     caixa.appendChild(grupoAvancado());
     return caixa;
   }
