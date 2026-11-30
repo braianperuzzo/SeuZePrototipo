@@ -45,8 +45,11 @@
     const lista = [...extras];
     for (const pedido of pedidos) {
       if (pedido.id === excetoPedidoId) continue;
-      if (OCUPAM_VAGA.includes(pedido.estado) && pedido.vaga) lista.push({ profissionalId: pedido.vaga.profissionalId, inicio: pedido.vaga.inicio });
-      if (pedido.estado === "countered" && pedido.vagaProposta) lista.push({ profissionalId: pedido.vagaProposta.profissionalId, inicio: pedido.vagaProposta.inicio });
+      if (OCUPAM_VAGA.includes(pedido.estado) && pedido.vaga) lista.push(pedido.vaga);
+      if (pedido.estado === "countered") {
+        if (pedido.vaga) lista.push(pedido.vaga);
+        if (pedido.vagaProposta) lista.push(pedido.vagaProposta);
+      }
     }
     return lista;
   }

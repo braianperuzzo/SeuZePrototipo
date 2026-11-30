@@ -382,3 +382,39 @@ test("áudio sem transcrição: o Seu Zé pede o texto e não inventa resposta",
   assert.equal(c.textos("cliente"), "Recebi seu áudio, mas não consegui entender por aqui. Pode me escrever o que você disse?");
   assert.equal(c.sessao.pedidos.length, antes, "nenhum pedido criado a partir de áudio não entendido");
 });
+
+test("A02: proposta de preço e horário retoma após o acesso e reserva a revisão aceita", () => {
+  const c = new Conversa();
+  c.executar({ tipo: "texto", conversa: "cliente", texto: "Minha torneira da cozinha está pingando, amanhã à tarde, no Centro" });
+  c.tocar("Pedir à Joana", "cliente");
+  const pedido = c.sessao.pedidos.find((item) => item.estado === "pending");
+  assert.notEqual(pedido.vaga.hora, "16:00");
+  c.executar({ tipo: "demo", acao: "expirar_sessao" });
+  c.executar({ tipo: "texto", conversa: "cliente", texto: "Em vez de 175, oferece pra Joana 155 na quinta às 16h." });
+  assert.deepEqual(Object.values(c.sessao.propostas || {}), []);
+  c.executar({ tipo: "demo", acao: "restaurar_acesso" });
+  const [proposta] = Object.values(c.sessao.propostas);
+  assert.equal(proposta.maoDeObra, 15500);
+  assert.equal(proposta.vaga.hora, "16:00");
+  assert.equal(c.pedido(pedido.id).vaga.inicio, pedido.vaga.inicio);
+  c.executar({ tipo: "sistema", acao: "perfil", perfil: "joana" });
+  c.tocar("Aceitar R$ 155", "profissional");
+  c.executar({ tipo: "sistema", acao: "perfil", perfil: "mariana" });
+  assert.equal(c.pedido(pedido.id).vaga.inicio, proposta.vaga.inicio);
+  c.tocar("Confirmar", "cliente");
+  assert.equal(c.pedido(pedido.id).estado, "reserved");
+});
+
+test("A02: contraproposta após acesso mantém o horário da revisão respondida", () => {
+  const c = new Conversa();
+  const pedido = ateOEnvio(c);
+  c.executar({ tipo: "texto", conversa: "cliente", texto: "consigo 150" });
+  c.tocar("Contrapropor", "profissional");
+  c.executar({ tipo: "sistema", acao: "perspectiva", perspectiva: "profissional" });
+  c.executar({ tipo: "demo", acao: "expirar_sessao" });
+  c.executar({ tipo: "texto", conversa: "profissional", texto: "170" });
+  c.executar({ tipo: "demo", acao: "restaurar_acesso" });
+  const revisao = Object.values(c.sessao.propostas).at(-1);
+  assert.equal(revisao.maoDeObra, 17000);
+  assert.equal(revisao.vaga.inicio, pedido.vaga.inicio);
+});
