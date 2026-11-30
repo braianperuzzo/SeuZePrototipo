@@ -43,7 +43,7 @@
 
   // Rótulo do atalho ⇄ na perspectiva atual.
   function rotuloAlternar(atual) {
-    if (!atual) return null;
+    if (!atual || estado.perspectiva === "operacao") return null;
     if (estado.perspectiva === "cliente") {
       if (!atual.profissionalPerfil) return null;
       return { curto: atual.profissionalPrimeiro, longo: `Abrir conversa ${daDo(atual.profissionalGenero)} ${atual.profissionalPrimeiro}` };
@@ -170,6 +170,7 @@
     segmentos.setAttribute("aria-label", "Perspectiva");
     segmentos.appendChild(botao("Cliente", "cliente", { pressionado: estado.perspectiva === "cliente" }));
     segmentos.appendChild(botao("Profissional", "profissional", { pressionado: estado.perspectiva === "profissional" }));
+    segmentos.appendChild(botao("Operação", "operacao", { pressionado: estado.perspectiva === "operacao" }));
     caixa.appendChild(segmentos);
     caixa.appendChild(el("h4", "painel-subtitulo", "Quem está usando: clientes"));
     const clientes = el("ul", "lista-perfis");
@@ -375,8 +376,8 @@
 
   function pintarBarra() {
     const quem = document.getElementById("barra-demo-quem");
-    const papel = estado.perspectiva === "profissional" ? "Profissional" : "Cliente";
-    const nome = estado.nomeAtivo || "";
+    const papel = estado.perspectiva === "operacao" ? "Operação" : estado.perspectiva === "profissional" ? "Profissional" : "Cliente";
+    const nome = estado.perspectiva === "operacao" ? "Equipe ZeTech" : (estado.nomeAtivo || "");
     quem.replaceChildren(
       el("span", "papel", `${papel} · `),
       el("span", "nome-curto", nome.split(" ")[0]),

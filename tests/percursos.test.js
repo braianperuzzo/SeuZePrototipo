@@ -180,3 +180,63 @@ test("pagamento só pela conta do cliente do pedido", () => {
   assert.equal(c.sessao.financeiro.cobrancas[cobranca.id].solicitadaEm, null, "outra conta não paga nem pede pagamento");
   assert.deepEqual(c.provedor, []);
 });
+
+// ---------- Operação ZeTech ----------
+
+test("percurso 3 até o fim: a equipe analisa, corrige o valor e o cliente aprova a nova composição", () => {
+  const c = new Conversa();
+  const pedido = c.ateOServico();
+  c.tocar("Concluí", "profissional");
+  c.tocar("Outro valor", "profissional");
+  c.executar({ tipo: "texto", conversa: "profissional", texto: "230" });
+  c.tocar("Só mão de obra", "profissional");
+  c.tocar("Tem algo errado", "cliente");
+  const caso = Object.values(c.sessao.ocorrencias)[0];
+  let painel = dialog.estadoOperacao(c.sessao, c.agora, config);
+  assert.equal(painel.casos[0].protocolo, caso.protocolo);
+  assert.equal(c.executar({ tipo: "operacao", acao: "analisar", ocorrenciaId: caso.id }).fluxo.ok, true);
+  assert.ok(c.sessao.mensagens.some((item) => item.conversa === "cliente" && /Estou conferindo o caso .* O pagamento desse pedido está pausado/.test(item.texto)));
+  assert.equal(c.executar({ tipo: "operacao", acao: "decidir", ocorrenciaId: caso.id, decisao: "valor_corrigido" }).fluxo.ok, false, "corrigir sem valor não decide");
+  c.executar({ tipo: "operacao", acao: "decidir", ocorrenciaId: caso.id, decisao: "valor_corrigido", maoDeObra: 190 });
+  assert.equal(c.sessao.ocorrencias[caso.id].status, "resolvida");
+  assert.equal(c.sessao.ocorrencias[caso.id].decisao.autor, "operador");
+  c.tocar("Está certo", "cliente");
+  assert.equal(c.pedido(pedido.id).estado, "completed");
+  assert.equal(Object.values(c.sessao.financeiro.cobrancas)[0].valor, 19000, "cobra o valor corrigido");
+  painel = dialog.estadoOperacao(c.sessao, c.agora, config);
+  assert.equal(painel.casos[0].status, "resolvida");
+});
+
+test("percurso 4: profissional novo se cadastra, a operação habilita e ele recebe pedido", () => {
+  const c = new Conversa("carlos");
+  c.executar({ tipo: "texto", conversa: "profissional", texto: "quero trabalhar com vocês" });
+  const flow = [...c.sessao.mensagens].reverse().find((item) => item.tipo === "flow");
+  c.executar({ tipo: "flow_concluir", flowToken: flow.flow.token, resposta: {
+    nome: "Carlos Mendes", email: "carlos.teste@exemplo.test", credencial: { versao: 1, iteracoes: 1, sal: "c2FsLWRlLXRlc3Rl", verificador: "dmVyaWZpY2Fkb3ItdGVzdGU=" },
+    areas: ["eletricidade"], especialidades: ["tomadas"], regioes: ["4305108"], dias: ["1", "2", "3", "4", "5", "6"], periodos: ["manha", "tarde"], valorBase: 150, termos: true,
+  } });
+  const painel = dialog.estadoOperacao(c.sessao, c.agora, config);
+  const cadastro = painel.cadastros.find((item) => item.nome === "Carlos Mendes");
+  assert.equal(cadastro.situacao, "em_analise");
+  assert.deepEqual(cadastro.cidades, ["Caxias do Sul"]);
+  c.executar({ tipo: "operacao", acao: "habilitar", contaId: cadastro.contaId });
+  assert.ok(c.sessao.mensagens.some((item) => item.conversa === "profissional" && /^\*Equipe ZeTech\*\nOi, Carlos! Conferimos seu cadastro e ele foi aprovado/.test(item.texto)));
+  assert.ok(c.sessao.eventos.some((item) => item.tipo === "habilitacao" && item.origem === "operador"));
+  c.executar({ tipo: "sistema", acao: "perfil", perfil: "mariana" });
+  c.executar({ tipo: "texto", conversa: "cliente", texto: "Minha tomada da cozinha não funciona, só nesse ponto, sexta de manhã, no Centro de Caxias do Sul" });
+  assert.ok(c.ultimas.some((item) => item.opcoes && item.acoes.some((acao) => acao.titulo === "Pedir ao Carlos")), "habilitado aparece nas buscas");
+  c.executar({ tipo: "operacao", acao: "suspender", contaId: cadastro.contaId });
+  c.executar({ tipo: "texto", conversa: "cliente", texto: "Minha tomada da sala não funciona, só nesse ponto, sábado de manhã, no Centro de Caxias do Sul" });
+  assert.ok(!JSON.stringify(c.ultimas).includes("Pedir ao Carlos"), "suspenso não recebe pedidos novos");
+});
+
+test("operação: pedido sem resposta no prazo aparece na fila e o cliente é avisado", () => {
+  const c = new Conversa();
+  c.executar({ tipo: "texto", conversa: "cliente", texto: cenarios.REFERENCIA });
+  c.tocar("Pedir à Lia", "cliente");
+  c.agora += (config.PRAZOS.RESPOSTA_PEDIDO_MIN + 5) * clock.MINUTO;
+  const painel = dialog.estadoOperacao(c.sessao, c.agora, config);
+  assert.equal(painel.semResposta.length, 1);
+  c.executar({ tipo: "operacao", acao: "avisar_sem_resposta", pedidoId: painel.semResposta[0].pedidoId });
+  assert.ok(c.sessao.mensagens.some((item) => item.conversa === "cliente" && /ainda não respondeu/.test(item.texto)));
+});

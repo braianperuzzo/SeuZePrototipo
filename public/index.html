@@ -39,6 +39,7 @@
   <script defer src="js/flows.js"></script>
   <script defer src="js/armazenamento.js"></script>
   <script defer src="js/conversa/pagamento.js"></script>
+  <script defer src="js/conversa/operacao.js"></script>
   <script defer src="js/dialog.js"></script>
   <script defer src="js/cenarios.js"></script>
   <script defer src="js/store.js"></script>
@@ -48,6 +49,7 @@
   <script defer src="js/ui/telas.js"></script>
   <script defer src="js/ui/flow.js"></script>
   <script defer src="js/ui/demo.js"></script>
+  <script defer src="js/ui/operacao.js"></script>
   <script defer src="js/versao.js"></script>
   <script defer src="js/segredos.js"></script>
   <script defer src="js/app.js"></script>
@@ -111,6 +113,13 @@
         <h2 class="titulo-lista">Conversas</h2>
       </header>
       <div class="lista-conversas" id="lista-conversas"></div>
+    </section>
+
+    <section class="tela tela-operacao" id="tela-operacao" aria-labelledby="titulo-operacao" hidden>
+      <header class="cabecalho cabecalho-lista">
+        <h2 class="titulo-lista" id="titulo-operacao">Operação ZeTech</h2>
+      </header>
+      <div class="operacao-corpo"></div>
     </section>
 
     <div class="aviso" id="aviso" role="status" aria-live="polite"></div>

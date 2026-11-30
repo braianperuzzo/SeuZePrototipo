@@ -32,6 +32,7 @@
   const motorFlows = dep("flows", "./flows.js");
   const locais = dep("localizacao", "./negocio/localizacao.js");
   const conversaPagamento = dep("conversaPagamento", "./conversa/pagamento.js");
+  const conversaOperacao = dep("conversaOperacao", "./conversa/operacao.js");
   const avaliacoesV5 = dep("avaliacoes", "./negocio/avaliacoes.js");
   const eventosV5 = dep("eventos", "./negocio/eventos.js");
   const financeiroV5 = dep("financeiro", "./negocio/financeiro.js");
@@ -4768,7 +4769,8 @@
         trocarPerfil(ctx, entrada.perfil);
         return;
       case "perspectiva":
-        if (["cliente", "profissional"].includes(entrada.perspectiva)) aparelho.perspectiva = entrada.perspectiva;
+        // V5: terceira perspectiva, a da Operação ZeTech.
+        if (["cliente", "profissional", "operacao"].includes(entrada.perspectiva)) aparelho.perspectiva = entrada.perspectiva;
         return;
       case "tema":
         if (["claro", "escuro", "auto"].includes(entrada.tema)) aparelho.tema = entrada.tema;
@@ -4836,6 +4838,23 @@
     };
   }
 
+  // Operação ZeTech (conversa/operacao.js), criada na primeira vez em que é usada.
+  let operacaoConversa = null;
+  function opera() {
+    if (!operacaoConversa) {
+      operacaoConversa = conversaOperacao.criar({
+        ze, proMsg, pessoa, pedidoPorId, naConversaDe, nomeDaConta, contas, atualizarLista, pag, clock, oNome, capitalizar,
+      });
+    }
+    return operacaoConversa;
+  }
+
+  // Estado das filas e indicadores para a tela da Operação ZeTech.
+  function estadoOperacao(sessao, agora, config = configPadrao, opcoes = {}) {
+    const ctx = criarCtx(sessao || criarSessao(), { agora, config, agoraReal: opcoes.agoraReal, abaId: opcoes.abaId });
+    return opera().estado(ctx);
+  }
+
   // Fechamento e pagamento (conversa/pagamento.js), criado na primeira vez em que é usado.
   let pagamentoConversa = null;
   function pag() {
@@ -4900,6 +4919,10 @@
         if (entrada.acao === "pagar") pag().pagar(ctx, cobranca.id);
         break;
       }
+      // V5: ação da equipe na perspectiva da Operação ZeTech (mesmos registros e regras).
+      case "operacao":
+        ctx.fluxo = { ok: opera().agir(ctx, entrada) === true };
+        break;
       // V5: evento do provedor simulado (pagamento, liquidação, repasse). Idempotente pelo id.
       case "provedor":
         if (entrada.evento && entrada.evento.id) pag().eventoProvedor(ctx, { ...entrada.evento, em: ctx.agora });
@@ -5009,7 +5032,7 @@
 
   const dialog = {
     LIMITES, VENCIDA, VENCIDA_PRO, FLOW_ANTIGO, TEXTOS_EMERGENCIA, SEGUNDA_EMERGENCIA, NOME_CURTO,
-    FALHA, criarSessao, responder, respostaDeFalha, acaoValida, estadoDemo, violacoesNivelA,
+    FALHA, criarSessao, responder, respostaDeFalha, acaoValida, estadoDemo, estadoOperacao, violacoesNivelA,
     fraseStatusSessao: (sessao, contexto) => fraseStatus(criarCtx(sessao, contexto)),
   };
 

@@ -592,6 +592,30 @@ test("foto antes da busca pede descrição; depois do envio vai para o profissio
   }, { busca: QUARTA });
 });
 
+// V5: terceira perspectiva, a da Operação ZeTech, com as mesmas regras e registros da conversa.
+test("Operação ZeTech: filas visíveis e uma contestação resolvida pela equipe chega às duas conversas", async () => {
+  await abrir(async (pagina) => {
+    await cenario(pagina, "Pós-serviço: valor, pagamento e avaliação");
+    await tocar(pagina, "Tem algo errado");
+    await verTexto(pagina, /protocolo ZT-\d{4}-\d{4}/);
+    await controleDemo(pagina, "Operação");
+    const tela = pagina.locator("#tela-operacao");
+    assert.equal(await tela.isVisible(), true);
+    assert.equal(await pagina.locator("#tela-conversa").isVisible(), false);
+    await verTextoEm(tela, /Divergência de valor/);
+    await verTextoEm(tela, /Indicadores de \d{4}-\d{2}/);
+    await tela.getByRole("button", { name: "Analisar" }).click();
+    await esperarRespostas(pagina);
+    await verTextoEm(tela, /Em análise/);
+    await tela.getByRole("button", { name: "Manter valor" }).click();
+    await esperarRespostas(pagina);
+    await verTextoEm(tela, /Resolvida/);
+    await controleDemo(pagina, "Cliente");
+    await verTexto(pagina, /Equipe ZeTech/);
+    await verTexto(pagina, /Está certo\?/);
+  }, { busca: QUARTA });
+});
+
 for (const [largura, altura] of [[360, 640], [375, 812], [412, 915]]) {
   test(`faixa de identificação sem sobreposição em ${largura} x ${altura}`, async () => {
     await abrir(async (pagina) => {
