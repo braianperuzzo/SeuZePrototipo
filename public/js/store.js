@@ -247,6 +247,9 @@
         sessao = dialog.criarSessao();
         ordem = 0;
       },
+      estadoOperacao() {
+        return dialog.estadoOperacao(sessao, relogio.agoraMs(), config, { agoraReal: agoraReal(), abaId: armazenamento ? armazenamento.abaId : null });
+      },
       estadoDemo() {
         return dialog.estadoDemo(sessao, relogio.agoraMs(), config, { agoraReal: agoraReal(), abaId: armazenamento ? armazenamento.abaId : null });
       },

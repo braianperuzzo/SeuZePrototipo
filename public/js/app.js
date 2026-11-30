@@ -708,7 +708,31 @@
     rolarParaAtendimento();
   }
 
+  // V5: perspectiva da Operação ZeTech, uma tela própria (não é conversa).
+  function mostrarOperacao() {
+    $("#tela-lista").hidden = true;
+    $("#tela-conversa").hidden = true;
+    $("#tela-operacao").hidden = false;
+    ui.operacao.renderizar({
+      estado: store.estadoOperacao(),
+      aoAgir: (acao) => {
+        const { campo, ...dados } = acao;
+        if (campo) dados.maoDeObra = Number(String(campo.value).replace(/\D/g, ""));
+        const resultado = store.entrada({ tipo: "operacao", ...dados });
+        processar(resultado);
+        ui.folhas.aviso(resultado.fluxo && resultado.fluxo.ok ? "Feito. As partes foram avisadas na conversa." : "Não deu para fazer isso agora.");
+        mostrarOperacao();
+      },
+    });
+    atualizarDemo();
+  }
+
   function mostrarConversa() {
+    if (perspectiva() === "operacao") {
+      mostrarOperacao();
+      return;
+    }
+    $("#tela-operacao").hidden = true;
     $("#tela-lista").hidden = true;
     $("#tela-conversa").hidden = false;
     renderizarTudo();
@@ -800,6 +824,7 @@
 
   ui.demo.iniciar({
     cliente: () => trocarPerspectiva("cliente"),
+    operacao: () => trocarPerspectiva("operacao"),
     profissional: () => trocarPerspectiva("profissional"),
     perfil: (valor) => trocarPerfil(valor),
     tema: (valor) => {
