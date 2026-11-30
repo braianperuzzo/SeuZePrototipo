@@ -76,7 +76,7 @@ async function abrir(exercicio, opcoes = {}) {
   const url = `${http ? urlHttp : urlArquivo}${busca}`;
   const contexto = await instancia.newContext({
     viewport: { width: largura, height: altura }, colorScheme: esquema, reducedMotion: movimento, locale: "pt-BR",
-    permissions: permissoes, geolocation: geolocalizacao,
+    permissions: permissoes, geolocation: geolocalizacao, acceptDownloads: true,
   });
   const pagina = await contexto.newPage();
   const erros = [];
@@ -476,7 +476,7 @@ test("retomada depois de recarregar em cada estado do pedido", async () => {
       if (depois) await depois();
       await recarregar(pagina);
       await esperarRespostas(pagina);
-      await verTexto(pagina, "Nesta demonstração, as mensagens não ficam guardadas. O Seu Zé retomou seus pedidos.");
+      await verTexto(pagina, "As mensagens não ficam guardadas neste navegador. Retomei seus pedidos.");
       await verTexto(pagina, padrao);
     }
     await controleDemo(pagina, "Expirar sessão agora");
@@ -590,6 +590,59 @@ test("foto antes da busca pede descrição; depois do envio vai para o profissio
     assert.equal(sessao.pedidos.find((pedido) => pedido.estado === "pending").fotos, 1);
     assert.doesNotMatch(await guardado(pagina), /blob:|\.webp|data:image/, "imagem nunca é guardada");
   }, { busca: QUARTA });
+});
+
+// V5: terceira perspectiva, a da Operação ZeTech, com as mesmas regras e registros da conversa.
+test("Operação ZeTech: filas visíveis e uma contestação resolvida pela equipe chega às duas conversas", async () => {
+  await abrir(async (pagina) => {
+    await cenario(pagina, "Pós-serviço: valor, pagamento e avaliação");
+    await tocar(pagina, "Tem algo errado");
+    await verTexto(pagina, /protocolo ZT-\d{4}-\d{4}/);
+    await controleDemo(pagina, "Operação");
+    const tela = pagina.locator("#tela-operacao");
+    assert.equal(await tela.isVisible(), true);
+    assert.equal(await pagina.locator("#tela-conversa").isVisible(), false);
+    await verTextoEm(tela, /Divergência de valor/);
+    await verTextoEm(tela, /Indicadores de \d{4}-\d{2}/);
+    await tela.getByRole("button", { name: "Analisar" }).click();
+    await esperarRespostas(pagina);
+    await verTextoEm(tela, /Em análise/);
+    await tela.getByRole("button", { name: "Manter valor" }).click();
+    await esperarRespostas(pagina);
+    await verTextoEm(tela, /Resolvida/);
+    await controleDemo(pagina, "Cliente");
+    await verTexto(pagina, /Equipe ZeTech/);
+    await verTexto(pagina, /Está certo\?/);
+  }, { busca: QUARTA });
+});
+
+// V5: modo individual (a outra parte responde sozinha) e exportação de eventos sem dados pessoais.
+test("modo individual: o profissional ausente responde sozinho; o CSV sai sem dados pessoais", async () => {
+  await abrir(async (pagina) => {
+    await cenario(pagina, "Demonstração principal");
+    await pagina.locator("#campo").fill("");
+    await abrirPainel(pagina);
+    await painel(pagina).getByRole("button", { name: "Individual", exact: true }).click();
+    await painel(pagina).getByRole("button", { name: "SC · Tafarel", exact: true }).click();
+    assert.equal(await painel(pagina).getByRole("button", { name: /^Simular resposta/ }).count(), 0, "sem o botão de simular em duplicidade");
+    await fecharPainel(pagina);
+    await digitar(pagina, REFERENCIA);
+    await tocar(pagina, "Pedir à Lia");
+    // A resposta automática sai depois de um instante: avança o relógio até o pedido mudar de estado.
+    for (let volta = 0; volta < 20 && (await estadoDoPedido(pagina)) !== "accepted"; volta += 1) await pagina.clock.runFor(500);
+    await esperarRespostas(pagina);
+    await verTexto(pagina, /Posso confirmar\?/);
+    assert.equal(await estadoDoPedido(pagina), "accepted", "o cliente ativo ainda confirma");
+    await abrirPainel(pagina);
+    const download = pagina.waitForEvent("download");
+    await painel(pagina).getByRole("button", { name: "Exportar eventos (CSV)" }).click();
+    const arquivo = await download;
+    const caminho = await arquivo.path();
+    const csv = require("node:fs").readFileSync(caminho, "utf8");
+    assert.match(csv, /^﻿build,runId,scenarioId,eventoId,tipo,pedido,papel,persona,participante,origem/);
+    assert.match(csv, /,aceite,.*,automacao,/);
+    assert.doesNotMatch(csv, /@|Mariana|Lia Nunes|torneira|-29\.|blob:/);
+  }, { busca: QUARTA, downloads: true });
 });
 
 for (const [largura, altura] of [[360, 640], [375, 812], [412, 915]]) {

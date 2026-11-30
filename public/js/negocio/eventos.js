@@ -29,7 +29,7 @@
 
   function garantir(sessao) {
     if (!sessao.eventos) sessao.eventos = [];
-    if (!sessao.rodada) sessao.rodada = { runId: "R0001", scenarioId: "livre", participante: "humano", modo: "individual", criadaEm: null };
+    if (!sessao.rodada) sessao.rodada = { runId: "R0001", scenarioId: "livre", participante: "humano", modo: "moderado", criadaEm: null };
     return sessao.eventos;
   }
 
