@@ -26,6 +26,7 @@
       if (evento.target === dialogo) dialogo.close();
     });
     dialogo.addEventListener("close", () => {
+      if (dialogo.open) return;
       const alvo = dialogo._origem;
       dialogo._origem = null;
       if (typeof dialogo._aoFechar === "function") {
@@ -33,7 +34,8 @@
         dialogo._aoFechar = null;
         funcao();
       }
-      if (!document.querySelector("dialog[open]")) focar(alvo);
+      const foco = document.activeElement;
+      if (!document.querySelector("dialog[open]") && (!foco || foco === document.body || dialogo.contains(foco))) focar(alvo);
     });
   }
 

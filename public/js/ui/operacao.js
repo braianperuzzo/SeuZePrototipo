@@ -82,12 +82,12 @@
       } else if (item.motivo === "contestacao_avaliacao") {
         botoes.push(botao("Manter avaliação", { acao: "decidir", ocorrenciaId: item.id, decisao: "nota_confirmada" }));
         botoes.push(botao("Retirar por pedido incorreto", { acao: "decidir", ocorrenciaId: item.id, decisao: "nota_pedido_incorreto" }));
-      } else if (item.motivo === "devolucao") {
+      } else if (item.motivo === "devolucao" && !item.devolucaoDecidida) {
         botoes.push(botao("Aprovar devolução", { acao: "decidir", ocorrenciaId: item.id, decisao: "estorno_integral" }));
       } else {
         botoes.push(botao("Contato feito", { acao: "decidir", ocorrenciaId: item.id, decisao: "contato_realizado" }));
       }
-      if (item.motivo !== "contestacao_avaliacao") botoes.push(botao("Sem procedência", { acao: "decidir", ocorrenciaId: item.id, decisao: "sem_procedencia" }));
+      if (item.motivo !== "contestacao_avaliacao" && !item.devolucaoDecidida) botoes.push(botao("Sem procedência", { acao: "decidir", ocorrenciaId: item.id, decisao: "sem_procedencia" }));
     }
     const bloqueio = item.bloqueios && (item.bloqueios.cobranca || item.bloqueios.repasse) && item.status !== "resolvida" ? "Pagamento pausado" : null;
     return cartao([

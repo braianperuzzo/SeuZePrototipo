@@ -59,7 +59,8 @@
           profissional: pedido && pessoa(ctx, pedido.profissionalId) ? pessoa(ctx, pedido.profissionalId).nome : null,
           valor: fechamento ? formatar(fechamento.composicao.total) : null, maoDeObra: fechamento ? fechamento.composicao.itens.maoDeObra / 100 : null,
           bloqueios: caso.bloqueios, decisao: caso.decisao ? (ocorrencias.DECISOES[caso.decisao.codigo] || {}).titulo || caso.decisao.codigo : null,
-          abertaEm: caso.abertaEm,
+          abertaEm: caso.abertaEm, devolucaoDecidida: caso.motivo === "devolucao" && !Object.values(fin.estornos).some((e) =>
+            e.cobrancaId === financeiro.cobrancaVigente(fin, caso.pedidoId)?.id && e.estado === "em_analise"),
         };
       });
       const divergencias = Object.values(fin.divergencias).filter((item) => item.estado === "aberta").map((item) => ({
@@ -187,24 +188,25 @@
         if (!nota) return false;
         if (nota.situacao !== "em_moderacao") {
           // Um titular pode reabrir o protocolo depois de uma primeira decisão.
-          if (caso.historico.length < 2) return false;
+          if (!caso.decisao) return false;
           nota.situacao = "em_moderacao";
         }
         avaliacoes.moderar(ctx.s, { avaliacaoId: nota.id, manter: decisao === "nota_confirmada", autor: "operador", fundamento: decisao, em: ctx.agora });
       } else if (["nota_confirmada", "nota_pedido_incorreto"].includes(decisao)) return false;
+      if (decisao === "valor_corrigido" && (!model.valorValido(maoDeObra) || maoDeObra * 100 < (fechamento?.composicao.itens.desconto || 0))) return false;
       if (caso.motivo === "devolucao") {
         const cobranca = pedido && financeiro.cobrancaVigente(fin, pedido.id);
         const estorno = Object.values(fin.estornos).find((item) => item.cobrancaId === cobranca?.id && item.estado === "em_analise");
-        if (!estorno || !["estorno_integral", "sem_procedencia"].includes(decisao)) return false;
+        if (!estorno && (!caso.decisao || decisao !== "contato_realizado")) return false;
+        if (estorno && !["estorno_integral", "sem_procedencia"].includes(decisao)) return false;
         const aprovado = decisao === "estorno_integral";
-        financeiro.decidirEstorno(fin, { estornoId: estorno.id, aprovado, autor: "operador", fundamento: decisao, em: ctx.agora });
+        if (estorno) financeiro.decidirEstorno(fin, { estornoId: estorno.id, aprovado, autor: "operador", fundamento: decisao, em: ctx.agora });
         if (aprovado) ctx.provedor.push({ tipo: "estornar", estornoId: estorno.id });
-        else {
+        else if (estorno) {
           const { repasse } = financeiro.bloquearRepasse(fin, pedido.id, false);
           if (repasse?.estado === "pendente") ctx.provedor.push({ tipo: "repasse", repasseId: repasse.id, valor: repasse.valor });
         }
       } else if (decisao === "estorno_integral") return false;
-      if (decisao === "valor_corrigido" && !model.valorValido(maoDeObra)) return false;
       ocorrencias.transicionar(ctx.s, { ocorrenciaId, status: "resolvida", autor: "operador", em: ctx.agora, decisao, fundamento: decisao });
       registrar(ctx, "ocorrencia_resolvida", pedido, { para: decisao });
       const textos = ocorrencias.DECISOES[decisao];
@@ -212,7 +214,7 @@
         avisarEquipe(ctx, "cliente", pedido, `Caso ${caso.protocolo}: ${textos.cliente}`);
         avisarEquipe(ctx, "profissional", pedido, `Caso ${caso.protocolo}: ${textos.profissional}`);
       }
-      if (pedido && fechamento && pedido.estado === "reserved" && ["valor_mantido", "valor_corrigido"].includes(decisao)) {
+      if (pedido && fechamento && pedido.estado === "reserved" && caso.motivo === "divergencia_valor" && ["valor_mantido", "valor_corrigido", "sem_procedencia"].includes(decisao)) {
         const itens = fechamento.composicao.itens;
         pag().declarar(ctx, pedido, {
           maoDeObra: decisao === "valor_corrigido" ? maoDeObra : itens.maoDeObra / 100,
