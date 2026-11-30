@@ -1935,6 +1935,12 @@
     }
     const [pedido] = candidatos;
     if (assunto === "falta") {
+      if (pedido.estado === "reserved" && ctx.agora < pedido.vaga.inicio) {
+        zeBotoes(ctx, `A visita está marcada para ${agenda.descreverVaga(pedido.vaga, ctx.agora)}. Ainda não passou do horário. Se precisar acompanhar o atendimento, posso chamar a equipe.`, [
+          { titulo: "Falar com a equipe", comando: { tipo: "falar_equipe" } },
+        ]);
+        return;
+      }
       const item = pessoa(ctx, pedido.profissionalId);
       const aberta = ocorrenciasV5.abrir(ctx.s, {
         pedidoId: pedido.id, autorId: titular, autorPapel: "cliente",

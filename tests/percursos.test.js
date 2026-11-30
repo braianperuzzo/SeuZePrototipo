@@ -446,3 +446,21 @@ test("A10: avaliação em dezembro preserva a competência de novembro", () => {
   assert.equal(pedidos.ganhosDoMes([pedido], "h4", novembro, config).liquido, 161.5);
   assert.equal(pedidos.ganhosDoMes([pedido], "h4", dezembro, config).total, 0);
 });
+
+test("A10: relato de falta antes do horário oferece ajuda, e depois gera um único protocolo", () => {
+  const c = new Conversa();
+  const montado = cenarios.montar("cancelamento", { config, agoraReal: c.agora });
+  c.sessao = montado.sessao;
+  c.agora = montado.relogio;
+  const entrada = { tipo: "texto", conversa: "cliente", texto: "Ela não chegou. Alguém consegue falar com ela?" };
+  c.executar(entrada);
+  assert.match(c.textos("cliente"), /amanhã.*Ainda não passou do horário/);
+  assert.deepEqual(Object.values(c.sessao.ocorrencias || {}), []);
+  const pedido = c.sessao.pedidos.find((item) => item.estado === "reserved");
+  c.agora = pedido.vaga.inicio + clock.MINUTO;
+  c.executar(entrada);
+  assert.match(c.textos("cliente"), /protocolo ZT-/);
+  c.executar(entrada);
+  assert.equal(Object.values(c.sessao.ocorrencias).length, 1);
+  assert.equal(c.pedido(pedido.id).estado, "reserved");
+});
