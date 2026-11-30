@@ -751,6 +751,31 @@ test("outra aba: aviso e a página carrega o que a outra gravou", async () => {
   }, { http: true });
 });
 
+test("A03: a mesma cobrança paga em duas abas gera um pagamento e um repasse", async () => {
+  await abrir(async (pagina, contexto) => {
+    await cenario(pagina, "Pós-serviço: valor, pagamento e avaliação");
+    await tocar(pagina, "Está certo");
+    await pagina.evaluate(() => window.SeuZe.app.gravado());
+    const outra = await contexto.newPage();
+    await outra.clock.install({ time: new Date(await pagina.evaluate(() => Date.now())) });
+    outra.setDefaultTimeout(5000);
+    await outra.goto(pagina.url());
+    await outra.waitForFunction(() => window.SeuZe?.app);
+    await Promise.all([tocar(pagina, "Ver pagamento"), tocar(outra, "Ver pagamento")]);
+    await Promise.all([pagina, outra].map((aba) => aba.locator("#folha").getByRole("button", { name: "Pagar no teste" }).click()));
+    await Promise.all([pagina.clock.runFor(6500), outra.clock.runFor(6500)]);
+    await Promise.all([esperarRespostas(pagina), esperarRespostas(outra)]);
+    await recarregar(pagina);
+    const financeiro = await pagina.evaluate(() => window.SeuZe.app.sessao().financeiro);
+    assert.equal(Object.keys(financeiro.cobrancas).length, 1);
+    for (const tipo of ["pagamento_recebido", "comissao_recebida", "repasse"]) {
+      assert.equal(financeiro.lancamentos.filter((item) => item.tipo === tipo).length, 1, tipo);
+    }
+    assert.equal(Object.values(financeiro.repasses)[0].estado, "confirmado");
+    await outra.close();
+  }, { http: true, busca: QUARTA });
+});
+
 test("localização concedida: só a precisão aparece e nada de coordenadas", async () => {
   await abrir(async (pagina) => {
     await digitar(pagina, "minha torneira está pingando");
