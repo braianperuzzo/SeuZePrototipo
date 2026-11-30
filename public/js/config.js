@@ -72,9 +72,7 @@
     TIMEOUT_LOCALIZACAO_MS: 10000,
     /*
      * Transcrição no aparelho (SpeechRecognition.available com processLocally).
-     * Desligada: no Chromium usado nos testes, essa consulta derruba a página.
-     * Sem ela, a transcrição usa o serviço de voz do navegador só com
-     * consentimento, e sempre há a alternativa de escrever.
+     * O reconhecimento é opcional e local. A descrição digitada está sempre disponível.
      */
     VOZ_NO_APARELHO: false,
     // Premissas do Business Plan, a validar. Não são fatos de mercado.

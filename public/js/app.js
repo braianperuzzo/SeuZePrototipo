@@ -267,7 +267,7 @@
       fila.ocupada = false;
       fila.digitando = false;
       if (!fila.itens.length || fila.itens[0].primeiro) fila.lida = false;
-      const exibida = store.exibir(item.id);
+      const exibida = item.gravacao?.falhou ? null : store.exibir(item.id);
       if (exibida && chave === chaveVisivel()) anexar(exibida);
       atualizarDigitando();
       atualizarDemo();
@@ -284,7 +284,11 @@
   }
 
   function processar(resultado) {
-    atenderProvedor(resultado);
+    const rodada = store.sessao().rodada?.runId;
+    Promise.resolve(resultado.gravado).then((gravacao) => {
+      if (gravacao?.ok !== false && rodada === store.sessao().rodada?.runId) atenderProvedor(resultado);
+      else if (gravacao?.ok === false && !gravacao.conflito) ui.folhas.aviso("Não consegui salvar a alteração. Confira o pedido e tente de novo.");
+    });
     root.setTimeout(atenderAutomacao, 0);
     for (const id of resultado.atualizadas || []) refrescar(id);
     const doZe = resultado.saidas.filter((mensagem) => mensagem.autor === "ze");
@@ -293,7 +297,8 @@
       const gravacao = { pronta: !resultado.gravado };
       if (resultado.gravado) {
         aguardandoGravacao += 1;
-        Promise.resolve(resultado.gravado).then(() => {
+        Promise.resolve(resultado.gravado).then((estado) => {
+          gravacao.falhou = estado?.ok === false;
           aguardandoGravacao -= 1;
           gravacao.pronta = true;
           for (const chave of new Set(doZe.map(chaveDe))) processarFila(chave);
@@ -351,6 +356,7 @@
   // Outra aba gravou antes: a store já carregou o estado dela; aqui só redesenha e avisa.
   store.aoConflito(() => {
     renderizarTudo();
+    retomarProvedor();
     atualizarDemo();
     ui.folhas.aviso("Atualizei com o que foi feito em outra aba.");
   });
@@ -616,6 +622,10 @@
     const sessao = store.sessao();
     // Quem paga é a conta da perspectiva ativa: cliente (serviço) ou profissional (Plano Pro).
     const pagadorId = contasDemo.contaIdDe(perspectiva() === "profissional" ? sessao.aparelho.perfilProfissional : sessao.aparelho.perfilCliente);
+    if (!SeuZe.contas.sessaoAtiva(contaDoPerfilAtivo(), relogio.realMs(), config, armazenamento.abaId)) {
+      ui.folhas.aviso("Entre em Minha conta para consultar o pagamento.");
+      return;
+    }
     const dados = SeuZe.conversaPagamento.dadosPagamento(sessao, cobrancaId, pagadorId);
     if (!dados) {
       ui.folhas.aviso("Esse pagamento não é desta conta.");
@@ -629,16 +639,42 @@
    * eventos (id próprio, idempotentes), depois de um pequeno intervalo, como
    * um banco de teste faria. Nada sai do navegador.
    */
-  let eventoProvedor = 0;
-  const RESPOSTA_PROVEDOR = Object.freeze({ pagamento: "pagamento_confirmado", liquidar: "liquidado", repasse: "repasse_confirmado" });
+  const RESPOSTA_PROVEDOR = Object.freeze({ pagamento: "pagamento_confirmado", liquidar: "liquidado", repasse: "repasse_confirmado", estornar: "estorno_confirmado" });
   function atenderProvedor(resultado) {
     for (const pedido of (resultado && resultado.provedor) || []) {
-      const tipo = RESPOSTA_PROVEDOR[pedido.tipo];
-      if (!tipo) continue;
-      eventoProvedor += 1;
-      const evento = { id: `PV${relogio.realMs().toString(36)}${eventoProvedor}`, tipo, cobrancaId: pedido.cobrancaId || null, repasseId: pedido.repasseId || null, valor: pedido.valor };
-      esperar(() => processar(store.entrada({ tipo: "provedor", evento })), pedido.tipo === "pagamento" ? 1200 : 900);
+      if (!RESPOSTA_PROVEDOR[pedido.tipo]) continue;
+      const rodada = store.sessao().rodada?.runId;
+      const tentativa = pedido.repasseId ? store.sessao().financeiro.repasses[pedido.repasseId]?.tentativas || 0 : 0;
+      esperar(() => {
+        const sessao = store.sessao();
+        const modo = sessao.rodada?.provedor;
+        if (rodada !== sessao.rodada?.runId || modo === "pausado") return;
+        const falhar = modo === `falhar_${pedido.tipo}`;
+        const tipo = falhar ? `${pedido.tipo}_falhou` : RESPOSTA_PROVEDOR[pedido.tipo];
+        const objeto = pedido.cobrancaId || pedido.repasseId || pedido.estornoId;
+        const id = `PV-${tipo}-${objeto}${tentativa ? `-${tentativa}` : ""}`;
+        if (sessao.financeiro?.eventosProcessados.includes(id)) return;
+        const evento = { id, tipo, cobrancaId: pedido.cobrancaId, repasseId: pedido.repasseId, estornoId: pedido.estornoId, valor: pedido.valor };
+        processar(store.entrada({ tipo: "provedor", evento }));
+      }, pedido.tipo === "pagamento" ? 1200 : 900);
     }
+  }
+
+  function retomarProvedor() {
+    const fin = store.sessao().financeiro;
+    if (!fin) return;
+    const provedor = [];
+    for (const c of Object.values(fin.cobrancas)) {
+      if (c.estado === "pendente" && c.solicitadaEm != null) provedor.push({ tipo: "pagamento", cobrancaId: c.id, valor: c.valor });
+      if (c.estado === "confirmada") provedor.push({ tipo: "liquidar", cobrancaId: c.id });
+    }
+    for (const r of Object.values(fin.repasses)) {
+      if (r.estado === "pendente" && !r.bloqueado) provedor.push({ tipo: "repasse", repasseId: r.id, valor: r.valor });
+    }
+    for (const e of Object.values(fin.estornos)) {
+      if (e.estado === "aprovado") provedor.push({ tipo: "estornar", estornoId: e.id });
+    }
+    atenderProvedor({ provedor });
   }
 
   function abrirLocalizacao(origem) {
@@ -746,7 +782,6 @@
     chamadas: "Chamadas não estão disponíveis nesta demonstração.",
     pesquisa: "A pesquisa não está disponível nesta demonstração.",
     camera: "Câmera indisponível nesta demonstração. Use a Galeria.",
-    voz: "Mensagens de voz não estão disponíveis nesta demonstração. Digite sua mensagem.",
     documento: "Envio de documentos não está disponível nesta demonstração.",
     contato: "Envio de contatos não está disponível nesta demonstração.",
   };
@@ -911,6 +946,21 @@
   }
 
   // V5: perspectiva da Operação ZeTech, uma tela própria (não é conversa).
+  let inicioOperacao = null;
+  function medirOperacao() {
+    const ativa = perspectiva() === "operacao" && document.visibilityState === "visible";
+    const runId = store.sessao().rodada?.runId;
+    if (inicioOperacao && (!ativa || inicioOperacao.runId !== runId)) {
+      if (inicioOperacao.runId === runId) store.entrada({ tipo: "observacao", acao: "operacao_fim", duracaoMs: Math.round(performance.now() - inicioOperacao.em) });
+      inicioOperacao = null;
+    }
+    if (ativa && !inicioOperacao) {
+      inicioOperacao = { em: performance.now(), runId };
+      store.entrada({ tipo: "observacao", acao: "operacao_inicio" });
+    }
+  }
+  document.addEventListener("visibilitychange", medirOperacao);
+
   function mostrarOperacao() {
     $("#tela-lista").hidden = true;
     $("#tela-conversa").hidden = true;
@@ -919,10 +969,17 @@
       estado: store.estadoOperacao(),
       aoAgir: (acao) => {
         const { campo, ...dados } = acao;
-        if (campo) dados.maoDeObra = Number(String(campo.value).replace(/\D/g, ""));
+        if (campo) {
+          dados.maoDeObra = Number(campo.value.trim().replace(",", "."));
+          if (!/^\d{1,4}(?:[,.]\d{1,2})?$/.test(campo.value.trim()) || !SeuZe.model.valorValido(dados.maoDeObra)) {
+            ui.folhas.aviso("Informe a mão de obra entre R$ 50 e R$ 2.000, com até duas casas decimais.");
+            campo.focus();
+            return;
+          }
+        }
         const resultado = store.entrada({ tipo: "operacao", ...dados });
         processar(resultado);
-        ui.folhas.aviso(resultado.fluxo && resultado.fluxo.ok ? "Feito. As partes foram avisadas na conversa." : "Não deu para fazer isso agora.");
+        ui.folhas.aviso(resultado.fluxo && resultado.fluxo.ok ? "Ação registrada." : "Não deu para fazer isso agora.");
         mostrarOperacao();
       },
     });
@@ -930,6 +987,7 @@
   }
 
   function mostrarConversa() {
+    medirOperacao();
     if (perspectiva() === "operacao") {
       mostrarOperacao();
       return;
@@ -1085,8 +1143,19 @@
       store.entrada({ tipo: "sistema", acao: "rodada", ambiente: valor });
       atualizarDemo();
     },
+    provedor: (valor) => {
+      const resultado = store.entrada({ tipo: "sistema", acao: "rodada", provedor: valor });
+      resultado.gravado.then((r) => { if (r?.ok) retomarProvedor(); });
+      atualizarDemo();
+    },
     participante: (valor) => {
       store.entrada({ tipo: "sistema", acao: "rodada", participante: valor });
+      atualizarDemo();
+    },
+    observacao: (valor) => {
+      const [acao, motivo] = valor.split("-");
+      store.entrada({ tipo: "observacao", acao, motivo });
+      ui.folhas.aviso("Observação registrada na rodada.");
       atualizarDemo();
     },
     exportar: () => exportarEventos(),
@@ -1119,7 +1188,14 @@
     });
   }
 
+  function conferirPrazos() {
+    if (Object.values(store.sessao().propostas || {}).some((p) => p.estado === "enviada" && p.validaAte <= relogio.agoraMs())) {
+      processar(store.entrada({ tipo: "prazos" }));
+    }
+  }
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) conferirPrazos(); });
   root.setInterval(() => {
+    conferirPrazos();
     atualizarSeparadores();
     atualizarDemo();
   }, 30000);
@@ -1141,6 +1217,7 @@
   atualizarBotaoEnviar();
   mostrarConversa();
   avisarArmazenamento();
+  retomarProvedor();
 
   // Ganchos somente para inspeção nos testes automatizados (sem dados pessoais).
   SeuZe.app = {

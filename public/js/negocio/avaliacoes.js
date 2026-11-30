@@ -35,7 +35,7 @@
 
   function contestar(sessao, { avaliacaoId, autor, em }) {
     const avaliacao = sessao.avaliacoes && sessao.avaliacoes[avaliacaoId];
-    if (!avaliacao) return { ok: false };
+    if (!avaliacao || avaliacao.situacao !== "publicada") return { ok: false };
     avaliacao.situacao = "em_moderacao";
     avaliacao.moderacao.push({ em, autor, acao: "contestada" });
     return { ok: true, avaliacao };
@@ -43,7 +43,7 @@
 
   function moderar(sessao, { avaliacaoId, autor, fundamento, manter, em }) {
     const avaliacao = sessao.avaliacoes && sessao.avaliacoes[avaliacaoId];
-    if (!avaliacao || avaliacao.situacao !== "em_moderacao") return { ok: false };
+    if (!avaliacao || avaliacao.situacao !== "em_moderacao" || !fundamento) return { ok: false };
     avaliacao.situacao = manter ? "publicada" : "removida";
     avaliacao.moderacao.push({ em, autor, acao: manter ? "mantida" : "removida", fundamento });
     return { ok: true, avaliacao };
@@ -58,7 +58,7 @@
 
   function reputacao(sessao, profissional) {
     const base = semente(profissional);
-    const novas = Object.values(sessao.avaliacoes || {}).filter((item) => item.profissionalId === profissional.id && item.situacao === "publicada");
+    const novas = Object.values(sessao.avaliacoes || {}).filter((item) => item.profissionalId === profissional.id && item.situacao !== "removida");
     const soma = base.soma + novas.reduce((total, item) => total + item.nota, 0);
     const contagem = base.contagem + novas.length;
     return { media: contagem ? Math.round((soma / contagem) * 10) / 10 : null, contagem, novas: novas.length };

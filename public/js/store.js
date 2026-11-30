@@ -101,6 +101,7 @@
     let fila = Promise.resolve({ ok: true });
     let falhas = 0;
     let geracao = 0;
+    let versaoDaCopia = 0;
     const ouvintes = new Set();
     const ouvintesConflito = new Set();
 
@@ -109,11 +110,27 @@
     }
 
     // Aplica o estado gravado por outra aba (só dados guardados; mensagens desta aba ficam).
-    function aplicarDeFora(dados) {
+    function aplicarDeFora(dados, conflito = false) {
       if (!dados) return;
-      const mensagens = sessao.mensagens;
+      versaoDaCopia += 1;
       const nova = sessaoDeDados(dados);
-      nova.mensagens = mensagens;
+      // A escolha de pessoa e perspectiva pertence à aba que recebeu o aviso.
+      for (const campo of ["perfilCliente", "perfilProfissional", "perspectiva", "atendimentoId"]) {
+        nova.aparelho[campo] = sessao.aparelho[campo];
+      }
+      if (!conflito) {
+        const ids = new Set(nova.pedidos.map((pedido) => pedido.id));
+        nova.pedidos.push(...sessao.pedidos.filter((pedido) => pedido.estado === "draft" && !ids.has(pedido.id)));
+        // Conserva também o estado em edição dos perfis já montados.
+        for (const campo of Object.keys(sessao)) {
+          if (!(campo in dados) && !campo.endsWith("Seq")) nova[campo] = sessao[campo];
+        }
+      }
+      nova.mensagens = sessao.mensagens.filter((m) => !conflito || m.exibida || m.autor !== "ze");
+      nova.seq = sessao.seq;
+      nova.tokenSeq = sessao.tokenSeq;
+      nova.atualId = sessao.atualId;
+      nova.conversas = sessao.conversas;
       nova.digitados = sessao.digitados;
       sessao = nova;
       for (const ouvinte of ouvintesConflito) ouvinte();
@@ -124,13 +141,19 @@
       if (!armazenamento) return fila;
       const dados = projecao(sessao, relogio);
       const origem = geracao;
+      const copiaLocal = versaoDaCopia;
       fila = fila.then(async () => {
+        if (origem === geracao && copiaLocal !== versaoDaCopia) return { ok: false, conflito: true };
         const resultado = await armazenamento.salvar(dados);
         if (resultado.conflito) {
           const atual = await armazenamento.reler() || resultado.atual;
-          if (origem === geracao) aplicarDeFora(atual);
+          if (origem === geracao) aplicarDeFora(atual, true);
         }
-        if (!resultado.ok && !resultado.conflito) falhas += 1;
+        if (!resultado.ok && !resultado.conflito) {
+          falhas += 1;
+          const salvo = await armazenamento.reler();
+          if (salvo && origem === geracao) aplicarDeFora(salvo, true);
+        }
         return resultado;
       }).catch(() => {
         falhas += 1;
@@ -144,7 +167,7 @@
     }
 
     function contexto() {
-      return { agora: relogio.agoraMs(), agoraReal: agoraReal(), config, aleatorio, abaId: armazenamento ? armazenamento.abaId : null };
+      return { agora: relogio.agoraMs(), agoraReal: agoraReal(), monotonoMs: Math.round(performance.timeOrigin + performance.now()), config, aleatorio, abaId: armazenamento ? armazenamento.abaId : null };
     }
 
     /*
@@ -175,10 +198,10 @@
     entrada({ tipo: "sistema", acao: "iniciar" });
 
     if (armazenamento && armazenamento.aoOutraAba) {
-      armazenamento.aoOutraAba(() => {
+      armazenamento.aoOutraAba((aviso) => {
         const origem = geracao;
         fila = fila.then(async () => {
-          if (origem !== geracao) return;
+          if (origem !== geracao || aviso?.revisao <= armazenamento.revisao) return;
           const atual = await armazenamento.reler();
           if (origem === geracao) aplicarDeFora(atual);
         });
