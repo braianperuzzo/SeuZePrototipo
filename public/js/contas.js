@@ -41,7 +41,7 @@
     ]),
     cliente: Object.freeze([
       "enviar_pedido", "aceitar_contraproposta", "propor_valor_cliente", "confirmar", "remarcar", "cancelar", "trocar_profissional", "avaliar",
-      "responder_profissional", "usar_endereco_salvo", "ver_historico", "repetir_servico", "mesmo_profissional",
+      "responder_profissional", "usar_endereco_salvo", "ver_historico", "ver_ocorrencias", "repetir_servico", "mesmo_profissional",
       "abrir_conta", "editar_dados", "encerrar_sessao", "excluir_dados", "relatar_problema", "aprovar_valor", "contestar_valor",
       "pagar", "abrir_ocorrencia", "pedir_estorno",
     ]),

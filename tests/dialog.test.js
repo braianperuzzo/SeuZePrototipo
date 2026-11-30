@@ -533,7 +533,7 @@ test("profissional novo: cadastro em análise, aprovação simulada e pedido par
   c.texto("quero trabalhar com vocês", "profissional");
   assert.equal(c.ultimoFlow().texto, "Que bom! São 4 telas rápidas: seus dados, o que você faz, onde e quando, e valor.");
   c.flow({ nome: "Carlos Mendes", areas: ["eletricidade"], especialidades: ["tomadas"], regioes: ["4305108"], dias: ["1", "2", "3", "4", "5", "6"], periodos: ["manha", "tarde"], valorBase: 150, termos: true, email: "carlos.teste@exemplo.test", credencial: CRED_TESTE, recuperacao: REC_TESTE });
-  assert.match(c.textos("profissional")[0], /Cadastro recebido, Carlos\. Antes de liberar pedidos, a equipe da ZeTech confere seus documentos/);
+  assert.match(c.textos("profissional")[0], /Cadastro recebido, Carlos\. A equipe da ZeTech vai revisar o cadastro/);
   c.perfil("bruno");
   c.texto("Minha tomada da sala está sem energia, só nesse ponto, sexta de manhã, no Centro de Caxias do Sul");
   assert.doesNotMatch(JSON.stringify(c.ultimas), /Carlos/, "em análise não aparece");

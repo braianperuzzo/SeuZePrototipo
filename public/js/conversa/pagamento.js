@@ -205,6 +205,7 @@
           finalidade: "servico", objetoId: pedido.id, valor: cobranca.valor, pagadorId: pedido.clienteId, recebedorId: pedido.profissionalId,
           fechamentoId: cobranca.fechamentoId, em: ctx.agora, venceEm: ctx.agora + ctx.config.PRAZOS.COBRANCA_MIN * MINUTO,
         });
+        if (nova.motivo === "politica_pendente") ze(ctx, POLITICA_PENDENTE);
         if (nova.ok) {
           registrar(ctx, "cobranca_criada", pedido, { origem: "automacao", valor: nova.cobranca.valor });
           mostrarCobranca(ctx, pedido, nova.cobranca, `Esse código de teste ${resultado.motivo === "expirada" ? "venceu" : "não vale mais"}. Gerei outro, com o mesmo valor: ${formatar(nova.cobranca.valor)}.`);
@@ -282,7 +283,7 @@
       const situacao = financeiro.situacaoDoPedido(fin(ctx), pedido.id);
       if (situacao.fechamento && situacao.fechamento.estado === "contestado") return "O valor deste atendimento está em análise com a equipe da ZeTech. Nada foi cobrado.";
       if (situacao.fechamento?.estado === "declarado" && financeiro.politicaPendente(situacao.fechamento.composicao)) return POLITICA_PENDENTE;
-      if (situacao.fechamento && situacao.fechamento.estado === "declarado") return `Falta você conferir o valor: ${formatar(situacao.fechamento.composicao.total)}.`;
+      if (situacao.fechamento && situacao.fechamento.estado === "declarado") return `Antes do pagamento, confira o valor de ${formatar(situacao.fechamento.composicao.total)}. O recibo fica disponível após a confirmação.`;
       const cobranca = situacao.cobranca;
       if (!cobranca) return null;
       if (cobranca.estado === "pendente") return cobranca.solicitadaEm ? "Seu pagamento de teste está aguardando a confirmação." : `O pagamento de ${formatar(cobranca.valor)} está pendente.`;
