@@ -37,6 +37,7 @@
   const conversaPro = dep("conversaPro", "./conversa/pro.js");
   const avaliacoesV5 = dep("avaliacoes", "./negocio/avaliacoes.js");
   const eventosV5 = dep("eventos", "./negocio/eventos.js");
+  const propostasV5 = dep("propostas", "./negocio/propostas.js");
   const financeiroV5 = dep("financeiro", "./negocio/financeiro.js");
 
   const LIMITES = Object.freeze({ BOTOES: 3, TITULO_BOTAO: 20, ROTULO_LISTA: 20, LINHAS: 10, TITULO_LINHA: 24, DESCRICAO_LINHA: 72 });
@@ -155,10 +156,14 @@
 
   function contextoAgenda(ctx, extra = {}) {
     const excetoPedidoId = extra.excetoPedidoId || null;
-    return {
-      agora: ctx.agora, config: ctx.config, profissionais: ctx.lista, catalogo: ctx.catalogo,
-      ocupadas: repositorio.ocupadas(ctx.s.pedidos, ctx.s.agenda.ocupadas, excetoPedidoId), ...extra,
-    };
+    const ocupadas = repositorio.ocupadas(ctx.s.pedidos, ctx.s.agenda.ocupadas, excetoPedidoId);
+    for (const proposta of Object.values(ctx.s.propostas || {})) {
+      if (proposta.pedidoId !== excetoPedidoId && proposta.estado === "enviada" && proposta.validaAte > ctx.agora && proposta.vaga) {
+        const pedido = pedidoPorId(ctx, proposta.pedidoId);
+        if (pedido && ["pending", "accepted"].includes(pedido.estado)) ocupadas.push(proposta.vaga);
+      }
+    }
+    return { agora: ctx.agora, config: ctx.config, profissionais: ctx.lista, catalogo: ctx.catalogo, ocupadas, ...extra };
   }
 
   function pessoa(ctx, id) {
@@ -428,6 +433,9 @@
     }
     if (anterior && anterior.estado !== pedido.estado) final = model.comEvento(pedido, pedido.estado, ctx.agora, por);
     else if (anterior && anterior !== pedido) final = model.criarPedido(pedido.id, { ...pedido, atualizadoEm: ctx.agora });
+    if (anterior && (!["pending", "accepted"].includes(final.estado) || anterior.profissionalId !== final.profissionalId)) {
+      propostasV5.encerrar(ctx.s, final.id, ctx.agora);
+    }
     ctx.s.pedidos = ctx.s.pedidos.map((item) => (item.id === final.id ? final : item));
     return final;
   }
@@ -1548,6 +1556,15 @@
       return;
     }
     if (!exigir(ctx, "confirmar", { tipo: "confirmar", pedidoId: pedido.id }, pedido)) return;
+    const proposta = propostasV5.vigente(ctx.s, pedido.id);
+    if (proposta && proposta.validaAte > ctx.agora) {
+      ze(ctx, "Ainda há uma proposta em aberto. Aguarde a resposta antes de confirmar o horário.");
+      return;
+    }
+    if (!agenda.vagaLivre(pedido.vaga, contextoAgenda(ctx, { excetoPedidoId: pedido.id }))) {
+      horarioOcupadoDuranteFlow(ctx, "cliente", pedido, pedido.vaga, "");
+      return;
+    }
     const reservado = model.confirmar(pedido);
     if (reservado === pedido) {
       ze(ctx, fraseStatus(ctx));
@@ -1889,8 +1906,15 @@
     const atualNeg = atual(ctx);
     const proposto = atualNeg && ["pending", "accepted"].includes(atualNeg.estado) ? conversaNegociacao.valorProposto(analise.corrigido) : null;
     if (proposto && !ctx.s.aguardandoRelato) {
-      if (!exigir(ctx, "propor_valor", { tipo: "propor_valor_texto", valor: proposto, pedidoId: atualNeg.id }, atualNeg)) return;
-      neg().clientePropoe(ctx, atualNeg, proposto);
+      const preferencia = nlu.extrairPreferencia(analise.corrigido, ctx.agora, ctx.config);
+      if (/^(se |.*\bou\b)/.test(analise.corrigido) || (preferencia.alternativas || []).length) {
+        ze(ctx, "Qual valor e horário você quer propor? Escreva uma condição por vez. O pedido continua como está.");
+        return;
+      }
+      comandoCliente(ctx, {
+        tipo: "propor_valor_texto", valor: proposto, pedidoId: atualNeg.id,
+        preferencia, propostaBaseId: propostasV5.vigente(ctx.s, atualNeg.id)?.id || null,
+      });
       return;
     }
     if (ctx.s.aguardandoRelato) {
@@ -3140,7 +3164,7 @@
       ctx.s.atualId = comando.pedidoId;
     }
     const pedido = atual(ctx);
-    const bloqueados = ["escolher", "confirmar", "aceitar_proposta", "alternativa", "dia", "continuar_pedido", "fila_agora", "comecar_por", "repetir"];
+    const bloqueados = ["escolher", "confirmar", "aceitar_proposta", "alternativa", "dia", "continuar_pedido", "fila_agora", "comecar_por", "repetir", "propor_valor_texto", "proposta_cliente"];
     if (ctx.s.emergencia && bloqueados.includes(comando.tipo)) {
       lembrarEmergencia(ctx);
       return;
@@ -3303,9 +3327,13 @@
       case "confirmacao":
         resolverConfirmacao(ctx, comando.aceitar);
         return;
+      case "propor_valor_texto":
+        if (!pedido || pedido.id !== comando.pedidoId || !exigir(ctx, "propor_valor_cliente", comando, pedido)) return;
+        neg().clientePropoe(ctx, pedido, comando);
+        return;
       case "proposta_cliente":
-        if (!pedido || !exigir(ctx, "propor_valor", { tipo: "proposta_cliente", propostaId: comando.propostaId, aceitar: comando.aceitar, pedidoId: pedido.id }, pedido)) return;
-        neg().clienteResponde(ctx, comando);
+        if (!pedido || !exigir(ctx, "propor_valor_cliente", { ...comando, pedidoId: pedido.id }, pedido)) return;
+        neg().clienteResponde(ctx, pedido, comando);
         return;
       case "seguir_estimativa":
         ze(ctx, fraseStatus(ctx));
@@ -3572,14 +3600,14 @@
 
   const OPERACAO_PRO = {
     pro_aceitar: "aceitar", pro_recusar: "recusar", pro_outro: "propor_horario", pro_propor: "propor_horario",
-    pro_concluir: "concluir", pro_valor_manter: "informar_valor", pro_valor_outro: "informar_valor", pro_proposta: "propor_valor",
+    pro_concluir: "concluir", pro_valor_manter: "informar_valor", pro_valor_outro: "informar_valor", pro_proposta: "propor_valor", pro_contraproposta: "propor_valor",
   };
 
   function comandoProfissional(ctx, comando, mensagem = {}) {
     const vinculado = comando.pedidoId || (mensagem.vinculo && mensagem.vinculo.pedidoId);
     const pedido = vinculado ? pedidoPorId(ctx, vinculado) : pedidoDoProfissional(ctx, ctx.s.proAtivo);
     const proId = ctx.s.proAtivo;
-    const bloqueados = ["pro_aceitar", "pro_outro", "pro_propor", "pro_concluir"];
+    const bloqueados = ["pro_aceitar", "pro_outro", "pro_propor", "pro_concluir", "pro_proposta", "pro_contraproposta"];
     if (ctx.s.emergenciaPro && bloqueados.includes(comando.tipo)) {
       lembrarEmergencia(ctx, "profissional");
       return;
@@ -3633,8 +3661,11 @@
         }
         perguntarValor(ctx, pedido);
         return;
+      case "pro_contraproposta":
+        neg().proContrapoe(ctx, pedido, comando.valor, comando.propostaId);
+        return;
       case "pro_proposta":
-        neg().proResponde(ctx, comando);
+        neg().proResponde(ctx, pedido, comando);
         return;
       case "pro_valor_manter":
         perguntarMateriais(ctx, pedido, pedido.estimativa);
@@ -3883,8 +3914,7 @@
         proMsg(ctx, proId, "Não entendi o valor. Digite só o número, entre 50 e 2000. Por exemplo: 170.");
         return;
       }
-      if (!exigir(ctx, "propor_valor", { tipo: "pro_contraproposta", valor, pedidoId: pedido.id }, pedido)) return;
-      neg().proContrapoe(ctx, pedido, valor);
+      comandoProfissional(ctx, { tipo: "pro_contraproposta", valor, pedidoId: pedido.id, propostaId: ctx.s.aguardandoContraproposta.propostaId });
       return;
     }
     if (ctx.s.aguardandoMateriais && ctx.s.aguardandoMateriais.pedidoId === pedido.id) {
@@ -4048,6 +4078,8 @@
     pro_aceitar: ["pending"], pro_recusar: ["pending"], pro_outro: ["pending"], pro_propor: ["pending"], pro_concluir: ["reserved"],
     pro_valor_manter: ["reserved"], pro_valor_outro: ["reserved"], pro_valor: ["reserved"], pro_endereco: ["pending", "countered", "accepted", "reserved"],
     pro_pergunta_memoria: ["pending", "countered", "accepted", "reserved"],
+    propor_valor_texto: ["pending", "accepted"], proposta_cliente: ["pending", "accepted"],
+    pro_proposta: ["pending", "accepted"], pro_contraproposta: ["pending", "accepted"],
   };
 
   const ACAO_PENDENTE = {
@@ -4977,7 +5009,7 @@
     if (!negociacaoConversa) {
       negociacaoConversa = conversaNegociacao.criar({
         ze, zeBotoes, proMsg, proBotoes, salvar, pessoa, pedidoPorId, naConversaDe, oNome, capitalizar, vinculoPedido, nomeClienteDoPedido, model,
-        aceitarPeloProfissional, mensagemAceite, ela,
+        aceitarPeloProfissional, mensagemAceite, ela, contextoAgenda,
       });
     }
     return negociacaoConversa;

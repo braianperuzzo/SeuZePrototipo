@@ -20,13 +20,15 @@
     return null;
   }
 
-  function ocupada(ocupadas, profissionalId, inicio) {
-    return (ocupadas || []).some((item) => item.profissionalId === profissionalId && item.inicio === inicio);
+  function ocupada(ocupadas, profissionalId, inicio, duracao) {
+    return (ocupadas || []).some((item) => item.profissionalId === profissionalId
+      && inicio < (item.fim ?? item.inicio + duracao) && item.inicio < inicio + duracao);
   }
 
   // Vagas livres de um profissional. ocupadas: [{ profissionalId, inicio }] de outros pedidos.
   function gerarVagas(profissional, agora, config, ocupadas = []) {
     const limite = agora + config.ANTECEDENCIA_MINIMA_MIN * clock.MINUTO;
+    const duracao = config.PRAZOS.DURACAO_ATENDIMENTO_MIN * clock.MINUTO;
     const hoje = clock.chaveDia(agora);
     const vagas = [];
     for (let deslocamento = 0; deslocamento < config.DIAS_AGENDA; deslocamento += 1) {
@@ -34,8 +36,8 @@
       const horarios = profissional.agenda[clock.diaDaSemana(dia)] || [];
       for (const hora of horarios) {
         const inicio = clock.dataDaChave(dia, hora);
-        if (inicio < limite || ocupada(ocupadas, profissional.id, inicio)) continue;
-        vagas.push(Object.freeze({ profissionalId: profissional.id, dia, hora, inicio, periodo: periodoDe(hora, config) }));
+        if (inicio < limite || ocupada(ocupadas, profissional.id, inicio, duracao)) continue;
+        vagas.push(Object.freeze({ profissionalId: profissional.id, dia, hora, inicio, fim: inicio + duracao, periodo: periodoDe(hora, config) }));
       }
     }
     return vagas.sort((a, b) => a.inicio - b.inicio);
