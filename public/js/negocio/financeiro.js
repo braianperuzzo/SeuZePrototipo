@@ -5,12 +5,9 @@
  * Funções sobre o estado financeiro da rodada (sessao.financeiro), sem DOM e
  * sem relógio próprio: todo instante chega por parâmetro (relógio demonstrativo).
  *
- * Valores sempre em centavos inteiros. Política de comissão aprovada (D1):
- *   base = mão de obra + deslocamento + adicionais − desconto (nunca negativa);
- *   materiais e reembolsos discriminados ficam fora da base;
- *   comissão = arredondar(base × 15%), meio centavo para cima, uma vez por obrigação;
- *   líquido ao profissional = total − comissão.
- * Exemplo: mão de obra 19000 + materiais 4000 = total 23000; comissão 2850; líquido 20150.
+ * Valores em centavos inteiros. A demonstração cobra 15% apenas no cenário
+ * de mão de obra. Composições com outras rubricas são guardadas para conferência
+ * enquanto a política D1 está pendente.
  * Custos de processamento, suporte e incidentes do Business Plan são premissas
  * da ZeTech e nunca são descontados do profissional.
  *
@@ -77,6 +74,10 @@
     return { itens, base, total, comissao, liquido: total - comissao, reembolso: itens.materiais };
   }
 
+  function politicaPendente(composicao) {
+    return RUBRICAS.some((rubrica) => rubrica !== "maoDeObra" && composicao.itens[rubrica] > 0);
+  }
+
   // Linhas da composição para mostrar (só as rubricas com valor).
   function linhasComposicao(composicao) {
     const linhas = [];
@@ -128,6 +129,9 @@
     if (fechamento.clienteId !== clienteId) return { ok: false, motivo: "sem_permissao" };
     if (fechamento.estado === "aprovado") return { ok: true, fechamento, repetido: true };
     if (fechamento.estado !== "declarado") return { ok: false, motivo: fechamento.estado };
+    if (politicaPendente(fechamento.composicao) || fechamento.composicao.total <= 0) {
+      return { ok: false, motivo: "politica_pendente", fechamento };
+    }
     fechamento.estado = "aprovado";
     fechamento.aprovadoEm = em;
     const mes = competencia(em);
@@ -168,6 +172,12 @@
     const atual = cobrancaVigente(fin, objetoId);
     if (atual && ["pendente", "confirmada", "liquidada"].includes(atual.estado)) return { ok: true, cobranca: atual, existente: true };
     if (atual && atual.estado === "estornada") return { ok: false, motivo: "estornada" };
+    const fechamento = fin.fechamentos[fechamentoId];
+    if (finalidade === "servico" && (!fechamento || fechamento.estado !== "aprovado" || fechamento.pedidoId !== objetoId
+      || fechamento.clienteId !== pagadorId || fechamento.composicao.total !== valor)) {
+      return { ok: false, motivo: "fechamento_invalido" };
+    }
+    if (fechamento && politicaPendente(fechamento.composicao)) return { ok: false, motivo: "politica_pendente" };
     const cobranca = {
       id: novoId(fin, "C"), finalidade, objetoId, fechamentoId, valor, pagadorId, recebedorId, tentativa: atual ? atual.tentativa + 1 : 1,
       estado: "pendente", criadaEm: em, venceEm, confirmadaEm: null, liquidadaEm: null, eventoProvedorId: null, solicitadaEm: null,
@@ -424,7 +434,7 @@
   }
 
   const financeiro = {
-    PERCENTUAL_COMISSAO, RUBRICAS, NOMES_RUBRICAS, ATIVAS, vazio, garantir, percentual, formatar, competencia, compor, linhasComposicao,
+    PERCENTUAL_COMISSAO, RUBRICAS, NOMES_RUBRICAS, ATIVAS, vazio, garantir, percentual, formatar, competencia, compor, linhasComposicao, politicaPendente,
     fechamentosDoPedido, fechamentoVigente, declararFechamento, aprovarFechamento, contestarFechamento,
     cobrancasDe, cobrancaVigente, criarCobranca, solicitarPagamento, expirarCobrancas, cancelarCobranca,
     repasseDoPedido, bloquearRepasse, eventoProvedor, solicitarEstorno, decidirEstorno, situacaoDoPedido, extrato, resumo,

@@ -157,8 +157,8 @@
       })),
       agenda: { dias: diasAtuais, periodos: periodosAtuais },
       ganhos: {
-        linhas: ganhos.itens.map(({ pedido, valores }) => `${clock.rotuloDia(clock.chaveDia(pedido.atualizadoEm || agora), agora)} · ${titulo(catalogo, pedido)}: ${model.formatarMoeda(valores.valorFinal, true)}, comissão ${model.formatarMoeda(valores.comissao, true)}, você recebe ${model.formatarMoeda(valores.liquido, true)}`),
-        total: `Total do mês: ${model.formatarMoeda(ganhos.total, true)}. Comissão: ${model.formatarMoeda(ganhos.comissao, true)}. Você recebe: ${model.formatarMoeda(ganhos.liquido, true)}.`,
+        linhas: ganhos.itens.map(({ pedido, em, valores }) => `${clock.rotuloDia(clock.chaveDia(em), agora)} · ${titulo(catalogo, pedido)}: ${model.formatarMoeda(valores.valorFinal, true)}, comissão ${model.formatarMoeda(valores.comissao, true)}, líquido estimado ${model.formatarMoeda(valores.liquido, true)}`),
+        total: `Total do mês: ${model.formatarMoeda(ganhos.total, true)}. Comissão: ${model.formatarMoeda(ganhos.comissao, true)}. Líquido estimado: ${model.formatarMoeda(ganhos.liquido, true)}.`,
       },
       perfil: {
         nome: conta.nome,
