@@ -1,0 +1,6 @@
+﻿build,runId,scenarioId,eventoId,tipo,pedido,papel,persona,participante,origem,metodo,categoria,municipio,estadoAnterior,estadoNovo,horaReal,horaSimulada,centavos
+0e79be4,R-477FCF081B5E4F71,pos_servico,E00007,valor_aprovado,p140trt6,cliente,,humano,participante,,hidraulica,4305108,,,2026-11-30T19:48:58.903Z,2026-12-02T16:00:00.061Z,19000
+0e79be4,R-477FCF081B5E4F71,pos_servico,E00009,cobranca_criada,p140trt6,,,humano,automacao,,hidraulica,4305108,,,2026-11-30T19:48:58.903Z,2026-12-02T16:00:00.061Z,19000
+0e79be4,R-477FCF081B5E4F71,pos_servico,E00010,pagamento_confirmado,p140trt6,,,humano,provedor,,hidraulica,4305108,,,2026-11-30T19:49:01.997Z,2026-12-02T16:00:03.155Z,19000
+0e79be4,R-477FCF081B5E4F71,pos_servico,E00011,liquidacao,p140trt6,,,humano,provedor,,hidraulica,4305108,,,2026-11-30T19:49:02.898Z,2026-12-02T16:00:04.056Z,19000
+0e79be4,R-477FCF081B5E4F71,pos_servico,E00013,repasse,p140trt6,,,humano,provedor,,hidraulica,4305108,,,2026-11-30T19:49:03.799Z,2026-12-02T16:00:04.957Z,16150
