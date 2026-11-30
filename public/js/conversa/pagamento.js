@@ -106,12 +106,38 @@
       proMsg(ctx, item.id, `Enviei para ${cliente} conferir: ${linhas(c).join(", ")}. Total: ${formatar(c.total)}. ${resumo}`);
       naConversaDe(ctx, pedido, () => {
         ctx.s.atualId = pedido.id;
-        zeBotoes(ctx, `${capitalizar(oNome(item))} terminou o serviço ✅\n${linhas(c).join("\n")}\nTotal: ${formatar(c.total)}.${pendente ? ` ${POLITICA_PENDENTE}` : ""} Está certo?`, [
-          { titulo: "Está certo", comando: { tipo: "aprovar_valor", fechamentoId: fechamento.id } },
-          { titulo: "Tem algo errado", comando: { tipo: "contestar_valor", fechamentoId: fechamento.id } },
-        ], vinculoPedido(pedido, ["reserved"]), { fechamentoId: fechamento.id });
+        mostrarFechamento(ctx, pedido, fechamento);
       });
       return true;
+    }
+
+    function mostrarFechamento(ctx, pedido, fechamento) {
+      const item = pessoa(ctx, pedido.profissionalId);
+      const c = fechamento.composicao;
+      const pendente = financeiro.politicaPendente(c);
+      zeBotoes(ctx, `${capitalizar(oNome(item))} terminou o serviço ✅\n${linhas(c).join("\n")}\nTotal: ${formatar(c.total)}.${pendente ? ` ${POLITICA_PENDENTE}` : ""} Está certo?`, [
+        { titulo: "Está certo", comando: { tipo: "aprovar_valor", fechamentoId: fechamento.id } },
+        { titulo: "Tem algo errado", comando: { tipo: "contestar_valor", fechamentoId: fechamento.id } },
+      ], vinculoPedido(pedido, ["reserved"]), { fechamentoId: fechamento.id });
+    }
+
+    function retomar(ctx, pedido) {
+      const { fechamento, cobranca } = financeiro.situacaoDoPedido(fin(ctx), pedido.id);
+      if (!fechamento) return false;
+      if (fechamento.estado === "declarado") {
+        mostrarFechamento(ctx, pedido, fechamento);
+        return true;
+      }
+      if (fechamento.estado === "contestado") {
+        ze(ctx, frasePagamento(ctx, pedido));
+        return true;
+      }
+      if (cobranca && ["pendente", "expirada", "falhou", "cancelada"].includes(cobranca.estado)) {
+        const texto = frasePagamento(ctx, pedido) || "A cobrança de teste não foi confirmada. Você pode conferir e tentar de novo.";
+        mostrarCobranca(ctx, pedido, cobranca, texto);
+        return true;
+      }
+      return false;
     }
 
     // Cliente aprova a revisão. Conclui o pedido, reconhece a comissão e cria a cobrança de teste.
@@ -293,7 +319,7 @@
       return null;
     }
 
-    return { declarar, aprovar, contestar, pagar, eventoProvedor, frasePagamento, mostrarCobranca };
+    return { declarar, aprovar, contestar, pagar, eventoProvedor, frasePagamento, mostrarCobranca, retomar };
   }
 
   const pagamento = { criar, dadosPagamento, codigoDemo, recibo };
