@@ -16,7 +16,7 @@ Acesse [localhost:8000](http://localhost:8000/). A opção `?relogio=2026-12-02T
 
 ## Percursos da demonstração
 
-1. **Cliente.** Em **Demo**, abra **Demonstração principal**, envie a mensagem preenchida e peça à Lia. As opções mostram a cidade coberta, o horário e a estimativa. Em um pedido já enviado, a mensagem “consigo 180” cria uma proposta de valor. Uma condição com horário só é enviada se a agenda tiver uma vaga compatível.
+1. **Cliente.** Em **Demo**, abra **Demonstração principal**, envie a mensagem preenchida e peça à Lia. As opções mostram a cidade coberta, o horário e a estimativa. Em um pedido já enviado, a mensagem “consigo 180” abre uma prévia. Confira valor, horário e condições e toque em **Enviar proposta**. Uma condição com horário só é enviada se a agenda tiver uma vaga compatível.
 2. **Profissional.** Use **⇄** para abrir a conversa de quem recebeu o pedido. Toque em **Aceitar** e volte ao cliente para **Confirmar**. Para uma proposta, use os botões da própria mensagem. No modo **Moderado**, cada parte responde na sua perspectiva.
 3. **Pagamento de teste.** Em **Demo**, use **Avançar para depois do serviço**. Na conversa do profissional, toque em **Concluí**, confira o valor e escolha **Só mão de obra**. O cliente confere a composição, abre **Ver pagamento** e toca em **Pagar no teste**. A confirmação gera recibo, repasse simulado e opção de avaliar. Num serviço de R$ 190, são R$ 28,50 de comissão e R$ 161,50 de repasse.
 4. **Operação.** No cenário **Pós-serviço**, toque em **Tem algo errado**, guarde o protocolo e abra **Operação** no painel. A equipe pode examinar e resolver a divergência. As conversas recebem o retorno conforme a ação registrada.
@@ -28,7 +28,7 @@ Em modo **Individual**, o simulador pode responder pela parte ausente, com orige
 
 - **Cadastro e acesso.** Use nome e e-mail fictícios, senha exclusiva para a demonstração e guarde o código de recuperação entregue no cadastro. A opção **Manter conectado** vale por sete dias reais. Perfis de fábrica podem começar com sessão ativa e sem senha. O coordenador pode restaurar o acesso desses perfis pelos controles.
 - **Persistência.** O IndexedDB mantém registros estruturados neste navegador, incluindo o cadastro de teste. A senha fica como verificador derivado com sal. Mensagens livres, fotos e áudio ficam na aba. Se o armazenamento falhar, a interface sinaliza o modo em memória. O isolamento entre contas e perspectivas é local ao navegador.
-- **Localização.** Selecione uma cidade dos recortes RS, SC ou PR e informe o bairro. A solicitação de GPS é iniciada pelo usuário. Onde a malha local permite identificar um município, o usuário confirma o resultado. A seleção manual continua disponível.
+- **Localização.** Selecione uma cidade dos recortes RS, SC ou PR e informe o bairro. Os exemplos de CEP do catálogo local também permitem consultar o município. Um CEP fora da amostra pode ser substituído pela seleção manual. A solicitação de GPS é iniciada pelo usuário. Onde a malha local permite identificar um município, o usuário confirma o resultado. A seleção manual continua disponível.
 - **Áudio.** Grave pelo microfone ou anexe um arquivo compatível de até 60 segundos e 10 MB. Ouça antes de enviar. O caminho padrão pede uma descrição digitada. O reconhecimento no aparelho depende de recurso local habilitado, idioma disponível e consentimento. Fotos e áudios não entram no CSV.
 
 ## Suítes
@@ -40,11 +40,11 @@ node --test tests/*.test.js
 node --test tests/auditoria-v5.test.js
 ```
 
-O conjunto independente imprime um relatório para cada frase. Confira o total do relatório junto com a saída do executor.
+O conjunto independente imprime um relatório para cada frase. Qualquer divergência das 32 expectativas faz o executor terminar com erro.
 
 ```bash
 npm install --no-save --package-lock=false playwright@1.62.1
-npx playwright install chromium firefox webkit
+npx playwright install --with-deps chromium firefox webkit
 node --test tests/browser/*.test.js
 ```
 
@@ -54,7 +54,10 @@ No Linux, os navegadores também precisam das bibliotecas do sistema listadas pe
 
 - [Arquitetura técnica da V5](docs/arquitetura-v5.md)
 - [Estado, aceite, evidências e continuidade](docs/status-v5.md)
-- [Especificação original da V5](PROMPT-CLAUDE-CODE-SEUZE-V5.md)
+- [Especificação original da V5](docs/especificacao-v5.md)
+- [Mapa das telas da demonstração](docs/mapa-de-telas.md)
 - [Histórico de decisões da V4](docs/decisoes-v4.md)
+
+O roteiro de demonstração e as fichas acadêmicas da V4 foram preservados como registros daquela etapa. Para apresentar a versão atual, use os percursos e as regras de acesso descritos neste README.
 
 Quando houver autorização para publicar, siga o [procedimento manual e a restauração da versão anterior](docs/status-v5.md#publicação-manual). O script prepara a cópia de `origin/main`, o identificador do build e o inventário `SHA256SUMS`.
