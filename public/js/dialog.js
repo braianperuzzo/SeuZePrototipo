@@ -1846,8 +1846,8 @@
     return pedido.estado;
   }
 
-  function textoCliente(ctx, texto) {
-    eco(ctx, "cliente", texto);
+  function textoCliente(ctx, texto, opcoes = {}) {
+    if (!opcoes.semEco) eco(ctx, "cliente", texto);
     const analise = analisar(ctx, texto, "cliente");
     const intencao = analise.intencao.nome;
     if (intencao === "emergencia") {
@@ -3787,9 +3787,9 @@
     agoraNao: /^(agora nao|nao obrigado|depois)$/,
   };
 
-  function textoProfissional(ctx, texto) {
+  function textoProfissional(ctx, texto, opcoes = {}) {
     const proId = ctx.s.proAtivo;
-    eco(ctx, "profissional", texto);
+    if (!opcoes.semEco) eco(ctx, "profissional", texto);
     const analise = analisar(ctx, texto, "profissional");
     const normal = analise.corrigido;
     const intencao = analise.intencao.nome;
@@ -4444,6 +4444,31 @@
 
   // ---------- Imagens e localização ----------
 
+  /*
+   * Áudio (V5, D6). O áudio fica só na memória da aba (endereço blob). Com
+   * transcrição de fato, o Seu Zé mostra o que entendeu e segue como se fosse
+   * texto; sem transcrição, pede que a pessoa escreva. Nunca inventa o que foi dito.
+   */
+  function audio(ctx, entrada) {
+    const conversa = entrada.conversa === "profissional" ? "profissional" : "cliente";
+    const dados = entrada.audio || {};
+    const transcricao = typeof entrada.transcricao === "string" ? entrada.transcricao.trim().slice(0, ctx.config.LIMITE_MENSAGEM) : "";
+    eco(ctx, conversa, "", { tipo: "audio", audio: { src: dados.src || null, duracao: Number.isFinite(dados.duracao) ? Math.round(dados.duracao) : 0, transcricao: transcricao || null } });
+    const responder = (texto) => (conversa === "profissional" ? proMsg(ctx, ctx.s.proAtivo, texto) : ze(ctx, texto));
+    if (!transcricao) {
+      responder("Recebi seu áudio, mas não consegui entender por aqui. Pode me escrever o que você disse?");
+      return;
+    }
+    responder(`Entendi assim: “${transcricao}”. Se algo estiver diferente, me corrija por escrito.`);
+    if (conversa === "profissional") textoProfissional(ctx, transcricao, { semEco: true });
+    else {
+      textoCliente(ctx, transcricao, { semEco: true });
+      const pedido = atual(ctx);
+      if (pedido && !pedido.origemPedido) salvar(ctx, model.criarPedido(pedido.id, { ...pedido, origemPedido: "audio", audios: (pedido.audios || 0) + 1 }));
+    }
+    eventosV5.registrar(ctx.s, { tipo: "pedido_qualificado", pedidoId: atual(ctx) ? atual(ctx).id : null, papel: conversa, metodo: "audio", emReal: ctx.agoraReal, emDemo: ctx.agora });
+  }
+
   function imagem(ctx, entrada) {
     const dados = entrada.imagem;
     if (entrada.conversa === "profissional") {
@@ -4979,6 +5004,9 @@
         break;
       case "imagem":
         imagem(ctx, entrada);
+        break;
+      case "audio":
+        audio(ctx, entrada);
         break;
       case "localizacao":
         localizacao(ctx, entrada);

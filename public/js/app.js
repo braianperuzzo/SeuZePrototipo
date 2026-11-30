@@ -414,6 +414,123 @@
     }, falhou, { timeout: config.TIMEOUT_LOCALIZACAO_MS, enableHighAccuracy: false, maximumAge: 0 });
   }
 
+  // ---------- Áudio (V5, D6) ----------
+
+  /*
+   * Gravar só depois do toque (MediaRecorder); ouvir, descartar ou enviar.
+   * Transcrição pela API de voz do navegador: no aparelho quando ele oferece
+   * isso; senão, só com consentimento, porque o navegador pode mandar o áudio
+   * ao serviço de voz do fabricante. Sem transcrição, o Seu Zé pede o texto.
+   * O áudio fica só na memória desta aba (endereço blob, revogado ao limpar).
+   */
+  const Reconhecimento = root.SpeechRecognition || root.webkitSpeechRecognition || null;
+  let consentimentoVoz = null; // null: ainda não perguntado; true/false: escolha desta aba.
+
+  async function modoTranscricao() {
+    if (!Reconhecimento) return { modo: "nenhum", motivo: "Este navegador não transcreve áudio. Se enviar, o Seu Zé pede que você escreva." };
+    try {
+      if (config.VOZ_NO_APARELHO && typeof Reconhecimento.available === "function") {
+        const situacao = await Reconhecimento.available({ langs: ["pt-BR"], processLocally: true });
+        if (situacao === "available") return { modo: "local" };
+      }
+    } catch {
+      // Sem a consulta de disponibilidade local: segue para o consentimento.
+    }
+    return { modo: "externo" };
+  }
+
+  function pedirConsentimentoVoz(origem) {
+    return new Promise((resolver) => {
+      ui.folhas.confirmar({
+        titulo: "Transcrever o áudio?",
+        texto: "Para entender o que você falou, o navegador pode enviar o áudio ao serviço de voz do fabricante (no Chrome, o Google). O Seu Zé não guarda o áudio. Se preferir, o áudio só é gravado e você escreve o que disse.",
+        confirmar: "Transcrever",
+        aoConfirmar: () => resolver(true),
+      }, origem);
+      const folha = document.getElementById("confirmar");
+      folha.addEventListener("close", () => root.setTimeout(() => resolver(false), 0), { once: true });
+    });
+  }
+
+  async function gravarAudio(origem) {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof root.MediaRecorder !== "function") {
+      ui.folhas.aviso("Este navegador não grava áudio aqui. Digite sua mensagem.");
+      return;
+    }
+    const escolha = await modoTranscricao();
+    let transcrever = escolha.modo === "local";
+    if (escolha.modo === "externo") {
+      if (consentimentoVoz === null) consentimentoVoz = await pedirConsentimentoVoz(origem);
+      transcrever = consentimentoVoz === true;
+    }
+    let fluxoAudio;
+    try {
+      fluxoAudio = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch {
+      ui.folhas.aviso("Sem permissão para o microfone. Você pode digitar a mensagem.");
+      return;
+    }
+    const pedacos = [];
+    const gravador = new root.MediaRecorder(fluxoAudio);
+    gravador.addEventListener("dataavailable", (evento) => { if (evento.data && evento.data.size) pedacos.push(evento.data); });
+    let transcricao = "";
+    let reconhecedor = null;
+    if (transcrever && Reconhecimento) {
+      try {
+        reconhecedor = new Reconhecimento();
+        reconhecedor.lang = "pt-BR";
+        reconhecedor.continuous = true;
+        reconhecedor.interimResults = false;
+        if (escolha.modo === "local" && "processLocally" in reconhecedor) reconhecedor.processLocally = true;
+        reconhecedor.addEventListener("result", (evento) => {
+          transcricao = [...evento.results].filter((item) => item.isFinal).map((item) => item[0].transcript).join(" ").trim();
+        });
+        reconhecedor.start();
+      } catch {
+        reconhecedor = null;
+      }
+    }
+    const inicio = performance.now();
+    gravador.start();
+    const desligar = () => {
+      for (const trilha of fluxoAudio.getTracks()) trilha.stop();
+      if (reconhecedor) {
+        try { reconhecedor.stop(); } catch { /* já parado */ }
+      }
+    };
+    let decidido = false;
+    const descartar = () => {
+      decidido = true;
+      if (gravador.state !== "inactive") gravador.stop();
+      desligar();
+    };
+    ui.folhas.gravacao({
+      transcrever: Boolean(reconhecedor),
+      aoCancelar: descartar,
+      aoParar: () => {
+        decidido = true;
+        gravador.addEventListener("stop", () => {
+          // Espera um instante pelo último resultado da transcrição.
+          root.setTimeout(() => {
+            desligar();
+            const blob = new Blob(pedacos, { type: gravador.mimeType || "audio/webm" });
+            const src = URL.createObjectURL(blob);
+            urlsTemporarias.push(src);
+            const duracao = (performance.now() - inicio) / 1000;
+            const metodo = reconhecedor ? escolha.modo : null;
+            ui.folhas.previaAudio({ src, transcricao, metodo, motivo: reconhecedor ? null : escolha.motivo }, {
+              aoCancelar: () => {},
+              aoEnviar: () => processar(store.entrada({ tipo: "audio", conversa: perspectiva(), audio: { src, duracao }, transcricao: transcricao || null, metodo })),
+            }, campo);
+          }, reconhecedor ? 700 : 0);
+        }, { once: true });
+        gravador.stop();
+      },
+    }, origem);
+    // Fechar a folha sem escolher (X ou Esc) descarta a gravação.
+    document.getElementById("folha").addEventListener("close", () => root.setTimeout(() => { if (!decidido) descartar(); }, 0), { once: true });
+  }
+
   // ---------- Pagamento de teste e provedor simulado (V5, D2) ----------
 
   function abrirPagamento(cobrancaId, origem) {
@@ -552,7 +669,7 @@
     camera: "Câmera indisponível nesta demonstração. Use a Galeria.",
     voz: "Mensagens de voz não estão disponíveis nesta demonstração. Digite sua mensagem.",
     documento: "Envio de documentos não está disponível nesta demonstração.",
-    audio: "Envio de áudio não está disponível nesta demonstração.",
+    audio: "Para mandar áudio, toque no microfone ao lado do campo de mensagem.",
     contato: "Envio de contatos não está disponível nesta demonstração.",
   };
 
@@ -595,8 +712,12 @@
       ui.folhas.aviso(AVISOS.camera);
       abrirGaleria(origem);
     },
-    enviar: () => {
-      if (!enviarTexto()) ui.folhas.aviso(AVISOS.voz);
+    enviar: (origem) => {
+      // Campo vazio: o botão vira microfone e grava um áudio (V5).
+      if (!enviarTexto()) {
+        gravarAudio(origem || botaoEnviar);
+        return;
+      }
       campo.focus();
     },
     "ir-fim": () => {

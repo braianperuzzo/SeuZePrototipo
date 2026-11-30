@@ -335,6 +335,82 @@
   }
 
   /*
+   * Gravação de áudio (V5, D6): mostra o tempo e o estado da transcrição;
+   * "Parar" leva à prévia, onde dá para ouvir, cancelar ou enviar.
+   */
+  function gravacao(acoes, origem) {
+    const dialogo = folha();
+    const { caixa, corpo } = estruturaFolha(dialogo, "Gravando áudio");
+    const tempo = el("p", "gravacao-tempo", "0:00");
+    tempo.setAttribute("role", "timer");
+    corpo.appendChild(tempo);
+    corpo.appendChild(el("p", "pagamento-legenda", acoes.transcrever ? "Fale normalmente. A transcrição aparece na prévia." : "Sem transcrição: depois você escreve o que disse."));
+    const botoes = el("div", "dialogo-botoes");
+    const cancelar = el("button", "botao-texto", "Cancelar");
+    cancelar.type = "button";
+    cancelar.addEventListener("click", () => {
+      dialogo._aoFechar = acoes.aoCancelar;
+      dialogo.close();
+    });
+    const parar = el("button", "botao-principal pagamento-pagar", "Parar");
+    parar.type = "button";
+    parar.dataset.focoInicial = "";
+    parar.addEventListener("click", () => {
+      dialogo._aoFechar = acoes.aoParar;
+      dialogo._origem = null;
+      dialogo.close();
+    });
+    botoes.appendChild(cancelar);
+    corpo.appendChild(botoes);
+    corpo.appendChild(parar);
+    dialogo._aoCancelarGravacao = acoes.aoCancelar;
+    abrir(dialogo, caixa, origem);
+    const inicio = performance.now();
+    const intervalo = window.setInterval(() => {
+      if (!dialogo.open) {
+        window.clearInterval(intervalo);
+        return;
+      }
+      const segundos = Math.floor((performance.now() - inicio) / 1000);
+      tempo.textContent = `${Math.floor(segundos / 60)}:${String(segundos % 60).padStart(2, "0")}`;
+    }, 250);
+  }
+
+  function previaAudio(dados, acoes, origem) {
+    const dialogo = folha();
+    const { caixa, corpo } = estruturaFolha(dialogo, "Ouvir antes de enviar");
+    const player = el("audio");
+    player.controls = true;
+    player.src = dados.src;
+    corpo.appendChild(player);
+    if (dados.transcricao) {
+      corpo.appendChild(el("p", "pagamento-legenda", `Transcrição${dados.metodo === "externo" ? " (serviço de voz do navegador)" : ""}:`));
+      corpo.appendChild(el("p", "audio-transcricao", dados.transcricao));
+    } else {
+      corpo.appendChild(el("p", "pagamento-legenda", dados.motivo || "Não deu para transcrever. Se enviar, o Seu Zé vai pedir que você escreva."));
+    }
+    const botoes = el("div", "dialogo-botoes");
+    const cancelar = el("button", "botao-texto", "Descartar");
+    cancelar.type = "button";
+    cancelar.addEventListener("click", () => {
+      dialogo._aoFechar = acoes.aoCancelar;
+      dialogo.close();
+    });
+    botoes.appendChild(cancelar);
+    corpo.appendChild(botoes);
+    const enviar = el("button", "botao-principal pagamento-pagar", "Enviar áudio");
+    enviar.type = "button";
+    enviar.dataset.focoInicial = "";
+    enviar.addEventListener("click", () => {
+      dialogo._aoFechar = acoes.aoEnviar;
+      dialogo._origem = null;
+      dialogo.close();
+    });
+    corpo.appendChild(enviar);
+    abrir(dialogo, caixa, origem);
+  }
+
+  /*
    * Folha de pagamento de teste (V5, D2). Aviso fixo, rubricas, desenho
    * inerte (não é QR Code: sem padrão Pix, chave, URL ou app bancário),
    * código copiável "DEMO SEM VALOR" e o botão "Pagar no teste", que só
@@ -438,6 +514,6 @@
 
   ui.folhas = {
     EMOJIS, iniciar, abrir, estruturaFolha, botaoFechar, abrirLista, abrirAnexos, abrirEmojis, abrirLocalizacao, abrirGaleria,
-    previa, visualizar, confirmar, codigoRecuperacao, pagamento, aviso, fecharTudo, focar,
+    previa, visualizar, confirmar, codigoRecuperacao, pagamento, gravacao, previaAudio, aviso, fecharTudo, focar,
   };
 })(globalThis);

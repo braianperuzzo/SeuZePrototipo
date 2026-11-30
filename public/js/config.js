@@ -70,6 +70,13 @@
     // Interpretador de mensagens. Único valor nesta versão: "regras" (simulado por regras locais).
     INTERPRETADOR: "regras",
     TIMEOUT_LOCALIZACAO_MS: 10000,
+    /*
+     * Transcrição no aparelho (SpeechRecognition.available com processLocally).
+     * Desligada: no Chromium usado nos testes, essa consulta derruba a página.
+     * Sem ela, a transcrição usa o serviço de voz do navegador só com
+     * consentimento, e sempre há a alternativa de escrever.
+     */
+    VOZ_NO_APARELHO: false,
     // Premissas do Business Plan, a validar. Não são fatos de mercado.
     COMISSAO: 0.15,
     PLANO_PRO_MENSAL: 39.90,
