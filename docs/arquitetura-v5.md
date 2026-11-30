@@ -12,7 +12,7 @@ A página carrega assets locais de `public/`. `app.js` e `ui/` recebem a ação.
 | Financeiro | `negocio/financeiro.js` usa centavos e separa aprovação, cobrança, confirmação do provedor, liquidação, repasse e estorno. `conversa/pagamento.js` projeta cobrança e recibo de teste. A competência da aprovação e o mês do pagamento e do repasse são independentes. A visão histórica de ganhos usa a data de conclusão. |
 | Operação e Pro | `negocio/ocorrencias.js`, `conversa/operacao.js` e `ui/operacao.js` mantêm protocolo, fila e retorno às partes. `negocio/assinaturas.js` e `conversa/pro.js` cuidam da cobrança separada e do período dos benefícios. |
 | Localização e mídia | `data/municipios.js` inclui fonte, versão e atribuição do IBGE. `negocio/localizacao.js` usa a malha local. `app.js` mantém os arquivos em memória, valida o áudio e inicia microfone só por ação do usuário. |
-| Evidência | `negocio/eventos.js` mantém origens e participantes, exporta CSV por lista positiva e agrega pedidos distintos. Eventos de IA, script, preparação, coordenação e automação ficam fora do funil humano por padrão. |
+| Evidência | `negocio/eventos.js` mantém origens e participantes, exporta CSV por lista positiva e agrega pedidos distintos. Cada cenário iniciado cria um novo identificador, preserva a configuração de participante e registra seu estado inicial como seed. Eventos de IA, script, preparação, coordenação e automação ficam fora do funil humano por padrão. |
 
 ## Limites das decisões
 
