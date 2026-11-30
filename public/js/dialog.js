@@ -1068,7 +1068,7 @@
     if (!pedido2) return "";
     salvar(ctx, model.alterar(atualizado, { preferencia: pedido2, urgencia: "normal" }).pedido);
     const novo = quandoTexto(ctx, pedidoPorId(ctx, atualizado.id));
-    return `Nesta demonstração os atendimentos vão das ${inicio} às ${fim}, então ${quando} não tenho ninguém. Vou procurar ${novo}. `;
+    return `Os atendimentos vão das ${inicio} às ${fim}, então ${quando} não tenho ninguém. Vou procurar ${novo}. `;
   }
 
   // Monta o patch a partir dos campos extraídos. Campo já preenchido só muda com correção ou na etapa dele.
@@ -1528,9 +1528,9 @@
     const item = pessoa(ctx, pedido.profissionalId);
     const vaga = agenda.descreverVaga(pedido.vaga, ctx.agora);
     return variar(pedido.id, [
-      `Confirmado ✅ ${item.nome}, ${vaga}, no endereço de demonstração. Se precisar remarcar ou cancelar, é só me escrever.`,
-      `Tudo certo ✅ ${item.nome} vai ${vaga} ao endereço de demonstração. Para remarcar ou cancelar, é só me escrever.`,
-      `Combinado ✅ ${item.nome}, ${vaga}, no endereço de demonstração. Se precisar mudar, é só me escrever.`,
+      `Confirmado ✅ ${item.nome}, ${vaga}, no endereço combinado. Se precisar remarcar ou cancelar, é só me escrever.`,
+      `Tudo certo ✅ ${item.nome} vai ${vaga} ao endereço combinado. Para remarcar ou cancelar, é só me escrever.`,
+      `Combinado ✅ ${item.nome}, ${vaga}, no endereço combinado. Se precisar mudar, é só me escrever.`,
     ]);
   }
 
@@ -2226,10 +2226,10 @@
         intencaoPreco(ctx, prefixo, analise);
         return true;
       case "comissao":
-        ze(ctx, `${prefixo}A proposta em estudo é o Seu Zé ficar com ${Math.round(ctx.config.COMISSAO * 100)}% do serviço concluído, pagos pelo profissional. Pedir não tem custo para você.`);
+        ze(ctx, `${prefixo}O Seu Zé fica com ${ctx.config.PERCENTUAL_COMISSAO}% da mão de obra, descontados do que o profissional recebe. Pedir não tem custo para você.`);
         return true;
       case "plano_pro":
-        ze(ctx, `${prefixo}O Plano Pro é uma ideia em estudo para profissionais, de ${moeda(ctx.config.PLANO_PRO_MENSAL)} ao mês, com perfil e agenda. Ele nunca muda a ordem das indicações.`);
+        ze(ctx, `${prefixo}O Plano Pro é para profissionais: ${moeda(ctx.config.PLANO_PRO_MENSAL)} por mês, com agenda em lote, perfil ampliado e indicadores. Ele nunca muda a ordem das indicações.`);
         return true;
       case "reordenar":
         intencaoReordenar(ctx, analise);
@@ -2282,7 +2282,7 @@
         return true;
       }
       case "cadastro_profissional":
-        ze(ctx, `${prefixo}Para se cadastrar como profissional, use a perspectiva Profissional desta demonstração.`);
+        ze(ctx, `${prefixo}Para se cadastrar como profissional, abra a conversa do lado Profissional.`);
         return true;
       case "saudacao": {
         const pedido = atual(ctx);
@@ -2332,7 +2332,7 @@
         ze(ctx, `${prefixo}Peço que o profissional responda em até 15 minutos. O horário só fica garantido depois que ele aceitar e você confirmar.`);
         break;
       case "pagamento":
-        ze(ctx, `${prefixo}Pedir pelo Seu Zé não tem custo para você. O valor do serviço você combina com o profissional, e o pagamento não faz parte desta demonstração.`);
+        ze(ctx, `${prefixo}Pedir pelo Seu Zé não tem custo para você. Depois do serviço, você confere o valor e paga pelo Seu Zé, por Pix. Aqui o Pix é de teste: nenhum dinheiro é movimentado.`);
         break;
       case "cobertura":
         responderCobertura(ctx, analise, prefixo);
@@ -3728,7 +3728,7 @@
   function iniciarCadastroProfissional(ctx) {
     const conta = contaPro(ctx);
     if (conta && conta.profissional && conta.profissional.situacao === "em_analise") {
-      proMsg(ctx, ctx.s.proAtivo, "Seu cadastro está em análise. Assim que a equipe conferir seus documentos, você começa a receber pedidos. Nesta demonstração, use Aprovar cadastro no painel Demo.");
+      proMsg(ctx, ctx.s.proAtivo, "Seu cadastro está em análise. Assim que a equipe da ZeTech conferir, você começa a receber pedidos. Para testar, abra Operação nos controles e habilite o cadastro.");
       return;
     }
     if (conta) {
@@ -3831,7 +3831,7 @@
       return;
     }
     if (intencao === "comissao" || (PRO.pagamento.test(normal) && !conta)) {
-      proMsg(ctx, proId, `A proposta em estudo é o Seu Zé ficar com ${Math.round(ctx.config.COMISSAO * 100)}% do valor de cada serviço concluído. Não há mensalidade obrigatória; nesta demonstração nada é cobrado.`);
+      proMsg(ctx, proId, `A comissão do Seu Zé é ${ctx.config.PERCENTUAL_COMISSAO}% da mão de obra aprovada pelo cliente (com deslocamento e adicionais, menos descontos). Materiais discriminados ficam fora. Não há mensalidade obrigatória; o Plano Pro é opcional.`);
       return;
     }
     // V5 (D4): Plano Pro de verdade na demonstração (assinar, indicadores, agenda em lote, cancelar).
@@ -3934,7 +3934,7 @@
           if (foto) proMsg(ctx, proId, foto.legenda || "", { tipo: "imagem", imagem: { src: foto.src, alt: foto.alt } });
         }
       } else if (pedido.fotos) {
-        proMsg(ctx, proId, `O cliente enviou ${pedido.fotos === 1 ? "1 foto" : `${pedido.fotos} fotos`}, que não ficam guardadas nesta demonstração depois de recarregar.`);
+        proMsg(ctx, proId, `O cliente enviou ${pedido.fotos === 1 ? "1 foto" : `${pedido.fotos} fotos`}, que não ficam guardadas depois de recarregar.`);
       } else {
         proMsg(ctx, proId, "O cliente não enviou foto deste problema.");
       }
@@ -3942,7 +3942,7 @@
     }
     if (PRO.pagamento.test(normal)) {
       const conta2 = valores(ctx, pedido);
-      proMsg(ctx, proId, `A estimativa de mão de obra deste pedido é ${moeda(pedido.estimativa)}; o valor final é você quem informa ao concluir. Com esse valor, a comissão seria ${moeda(conta2.comissao, true)} e você receberia ${moeda(conta2.liquido, true)}. Nesta demonstração nada é cobrado.`);
+      proMsg(ctx, proId, `A estimativa de mão de obra deste pedido é ${moeda(pedido.estimativa)}; o valor final é você quem informa ao concluir. Com esse valor, a comissão seria ${moeda(conta2.comissao, true)} e você receberia ${moeda(conta2.liquido, true)}.`);
       return;
     }
     if (pedido.estado === "pending" && PRO.recusar.test(normal)) {
@@ -4263,7 +4263,7 @@
         excluirDados(ctx, conta);
         delete ctx.s.flowTokens[aberto.proposito];
         respostaDeFlow(ctx, "cliente", "Dados excluídos ✓", "");
-        ze(ctx, "Pronto, apaguei sua conta, suas preferências e seu histórico desta demonstração. Os pedidos em andamento foram cancelados e os profissionais avisados.");
+        ze(ctx, "Pronto, apaguei sua conta, suas preferências e seu histórico. Os pedidos em andamento foram cancelados e os profissionais avisados.");
         return { ok: true, fechar: true, aplicado: true };
       default:
         return { ok: false, erro: "Ação desconhecida" };
@@ -4287,7 +4287,7 @@
           atualizarLista(ctx);
           proMsg(ctx, ctx.s.proAtivo, "Pronto, atualizei suas regiões e seu valor base.");
         } else {
-          proMsg(ctx, ctx.s.proAtivo, "Nesta demonstração, o perfil dos profissionais de exemplo é fixo. Sua agenda você pode mudar.");
+          proMsg(ctx, ctx.s.proAtivo, "O perfil dos profissionais de exemplo é fixo. Sua agenda você pode mudar.");
         }
         return { ok: true, fechar: true, aplicado: true };
       case "encerrar":
@@ -4301,7 +4301,7 @@
         excluirDados(ctx, conta);
         delete ctx.s.flowTokens[aberto.proposito];
         respostaDeFlow(ctx, "profissional", "Dados excluídos ✓", "");
-        proMsg(ctx, ctx.s.proAtivo, "Pronto, apaguei sua conta desta demonstração. Os pedidos em andamento foram cancelados e os clientes avisados.");
+        proMsg(ctx, ctx.s.proAtivo, "Pronto, apaguei sua conta. Os pedidos em andamento foram cancelados e os clientes avisados.");
         return { ok: true, fechar: true, aplicado: true };
       default:
         return { ok: false, erro: "Ação desconhecida" };
@@ -4364,7 +4364,7 @@
       // 9.4: depois de recarregar, o que foi digitado não volta; a tela diz isso em vez de inventar.
       const aviso = digitado
         ? "Nome, e-mail e ponto de referência ficam só nesta aba e somem ao recarregar."
-        : conta.dadosDigitados ? "E-mail: não guardado nesta demonstração. O que você digitou some ao recarregar a página."
+        : conta.dadosDigitados ? "Nome e e-mail ficam guardados neste navegador; o ponto de referência some ao recarregar a página."
           : "Nome, e-mail e ponto de referência ficam só nesta aba.";
       dados.dados = {
         ...dados.dados, nome: nomeDaConta(ctx, conta.id), email: conta.email || "", referencia: digitado ? digitado.referencia : "",
@@ -4391,7 +4391,7 @@
   }
 
   function retomarItens(ctx, conversa, perfil, conta, plano, semAviso) {
-    if (!semAviso) avisoSistema(ctx, conversa, "Nesta demonstração, as mensagens não ficam guardadas. O Seu Zé retomou seus pedidos.");
+    if (!semAviso) avisoSistema(ctx, conversa, "As mensagens não ficam guardadas neste navegador. Retomei seus pedidos.");
     if (plano.modo === "precisa_acesso") {
       const quantos = plano.itens.length;
       ctx.s.aparelho.pendentes[conta.id] = { comando: { tipo: "retomar" }, contaId: conta.id, pedidoId: null, versaoPedido: null, criadoEm: ctx.agora, proposito: "acesso", operacao: "ver_historico" };
@@ -4407,7 +4407,7 @@
 
   function linhaFotos(pedido) {
     if (!pedido.fotos) return "";
-    return ` ${pedido.fotos === 1 ? "1 foto enviada" : `${pedido.fotos} fotos enviadas`}, não guardada${pedido.fotos === 1 ? "" : "s"} nesta demonstração.`;
+    return ` ${pedido.fotos === 1 ? "1 foto enviada" : `${pedido.fotos} fotos enviadas`}, não guardada${pedido.fotos === 1 ? "" : "s"} no navegador.`;
   }
 
   function retomarPedidoCliente(ctx, pedido, tipo) {
@@ -4494,7 +4494,7 @@
     const dados = entrada.imagem;
     if (entrada.conversa === "profissional") {
       eco(ctx, "profissional", dados.legenda || "", { tipo: "imagem", imagem: { src: dados.src, alt: dados.alt } });
-      proMsg(ctx, ctx.s.proAtivo, "Recebi a imagem. Nesta demonstração, o cliente não recebe fotos do profissional.");
+      proMsg(ctx, ctx.s.proAtivo, "Recebi a imagem. Por aqui, o cliente não recebe fotos do profissional.");
       return;
     }
     eco(ctx, "cliente", dados.legenda || "", { tipo: "imagem", imagem: { src: dados.src, alt: dados.alt } });
@@ -4533,7 +4533,7 @@
   function localizacao(ctx, entrada) {
     if (entrada.conversa === "profissional") {
       eco(ctx, "profissional", "", { tipo: "localizacao", local: { titulo: "Localização atual", subtitulo: entrada.precisao ? `Precisão de cerca de ${entrada.precisao} m` : "" } });
-      proMsg(ctx, ctx.s.proAtivo, "Nesta demonstração, a localização do profissional não é usada.");
+      proMsg(ctx, ctx.s.proAtivo, "Sua localização não é usada por aqui: os pedidos chegam pelas cidades que você atende.");
       return;
     }
     ctx.s.iniciada = true;
@@ -5052,7 +5052,7 @@
         localizacao(ctx, entrada);
         break;
       case "localizacao_falhou":
-        ze(ctx, "Não consegui pegar sua localização. Pode digitar a região ou escolher uma região de demonstração.");
+        ze(ctx, "Não consegui pegar sua localização. Pode escrever a cidade ou escolher na lista.");
         break;
       case "demo":
         demo(ctx, entrada);
