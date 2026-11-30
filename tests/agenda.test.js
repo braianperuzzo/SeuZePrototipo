@@ -165,13 +165,13 @@ test("seleção: especialidade compatível vem primeiro", () => {
   assert.ok(com.includes(false), "o cenário mistura quem tem e quem não tem a especialidade");
 });
 
-test("seleção: urgente pelo horário mais cedo em qualquer período", () => {
+test("A07: urgência ordena horários disponíveis dentro da janela explícita", () => {
   const agora = em("2026-12-01T21:30");
   const opcoes = agenda.buscar(pedido({ categoria: "hidraulica", regiao: CAXIAS, urgencia: "urgente", preferencia: { dia: "2026-12-04", periodo: "tarde" } }), contexto(agora));
   assert.equal(opcoes.length, 3);
   const inicios = opcoes.map((opcao) => opcao.vaga.inicio);
   assert.deepEqual(inicios, [...inicios].sort((a, b) => a - b));
-  assert.equal(opcoes[0].vaga.dia, "2026-12-02");
+  assert.ok(opcoes.every(({ vaga }) => vaga.dia === "2026-12-04" && vaga.periodo === "tarde"));
   assert.match(opcoes[0].motivo, /horário mais cedo/);
 });
 

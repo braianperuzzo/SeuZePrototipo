@@ -94,6 +94,12 @@
     return ["sem_parar", "pingando", "casa_toda", "um_ponto", "recorrente", "material_comprado", "umidade", "aquecendo", "mancha_molhada", "mancha_seca"].includes(codigo);
   }
 
+  function limparReservaAnterior(reserva) {
+    const vaga = limparVaga(reserva?.vaga);
+    if (!vaga) return null;
+    return { vaga, preferencia: limparQuando(reserva.preferencia), estimativa: num(reserva.estimativa), valorAcordado: num(reserva.valorAcordado) };
+  }
+
   function limparPedido(pedido) {
     if (!pedido || typeof pedido !== "object" || !ehCodigo(pedido.id) || !ESTADOS.includes(pedido.estado)) return null;
     if (pedido.problemaId && !catalogo.problema(pedido.problemaId)) return null;
@@ -125,6 +131,7 @@
       recusas: codigos(pedido.recusas),
       profissionalAnterior: cod(pedido.profissionalAnterior),
       remarcacao: pedido.remarcacao === true,
+      reservaAnterior: limparReservaAnterior(pedido.reservaAnterior),
       motivoRecusa: entre(pedido.motivoRecusa, MOTIVOS_RECUSA, null),
       problemaRelatado: pedido.problemaRelatado === true,
       realizacaoConfirmada: pedido.realizacaoConfirmada === true,

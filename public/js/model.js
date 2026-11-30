@@ -64,6 +64,7 @@
       vaga: null,
       vagaProposta: null,
       remarcacao: false,
+      reservaAnterior: null,
       recusas: [],
       motivoRecusa: null,
       estimativa: null,
@@ -115,7 +116,7 @@
 
   function semProfissional(extra = {}) {
     return {
-      estado: "draft", profissionalId: null, vaga: null, vagaProposta: null, estimativa: null, remarcacao: false, ...extra,
+      estado: "draft", profissionalId: null, vaga: null, vagaProposta: null, estimativa: null, remarcacao: false, reservaAnterior: null, ...extra,
     };
   }
 
@@ -162,7 +163,10 @@
     const versao = pedido.versao + 1;
     if (soHorario(materiais) && vagaMesmoProfissional) {
       return {
-        pedido: copiar(proposto, { versao, estado: "pending", vaga: vagaMesmoProfissional, vagaProposta: null, remarcacao: true }),
+        pedido: copiar(proposto, {
+          versao, estado: "pending", vaga: vagaMesmoProfissional, vagaProposta: null, remarcacao: true,
+          reservaAnterior: { vaga: pedido.vaga, preferencia: pedido.preferencia, estimativa: pedido.estimativa, valorAcordado: pedido.valorAcordado ?? null },
+        }),
         efeito: "remarcacao",
         campos: materiais,
       };
@@ -206,8 +210,17 @@
     return copiar(pedido, { estado: "accepted" });
   }
 
+  function desistirRemarcacao(pedido) {
+    if (!pedido.reservaAnterior) return pedido;
+    return copiar(pedido, {
+      ...pedido.reservaAnterior, estado: "reserved", versao: pedido.versao + 1,
+      vagaProposta: null, remarcacao: false, reservaAnterior: null,
+    });
+  }
+
   function recusar(pedido, motivo = null) {
     if (pedido.estado !== "pending") return pedido;
+    if (pedido.reservaAnterior) return desistirRemarcacao(pedido);
     return copiar(pedido, { estado: "declined", recusas: [...pedido.recusas, pedido.profissionalId], motivoRecusa: motivo });
   }
 
@@ -223,12 +236,12 @@
 
   function aceitarProposta(pedido) {
     if (pedido.estado !== "countered" || !pedido.vagaProposta) return pedido;
-    return copiar(pedido, { estado: "reserved", vaga: pedido.vagaProposta, vagaProposta: null });
+    return copiar(pedido, { estado: "reserved", vaga: pedido.vagaProposta, vagaProposta: null, reservaAnterior: null });
   }
 
   function confirmar(pedido) {
     if (pedido.estado !== "accepted") return pedido;
-    return copiar(pedido, { estado: "reserved" });
+    return copiar(pedido, { estado: "reserved", reservaAnterior: null });
   }
 
   function valorValido(valor) {
@@ -242,7 +255,7 @@
 
   function cancelar(pedido) {
     if (FINAIS.includes(pedido.estado)) return pedido;
-    return copiar(pedido, { estado: "cancelled" });
+    return copiar(pedido, { estado: "cancelled", reservaAnterior: null });
   }
 
   function avaliar(pedido, nota) {
@@ -295,7 +308,7 @@
   const model = {
     ESTADOS, FINAIS, FORA_DE_ANDAMENTO, ENVIADOS, CAMPOS_MATERIAIS, CAMPOS_PREFERENCIA, CAMPOS_HORARIO,
     criarPedido, comEvento, aplicarPatch, camposAlterados, alterar, alterarReservado, soHorario,
-    escolher, enviar, verOutras, trocarProfissional, aceitar, recusar, registrarMotivo, proporHorario, aceitarProposta,
+    escolher, enviar, verOutras, trocarProfissional, aceitar, recusar, desistirRemarcacao, registrarMotivo, proporHorario, aceitarProposta,
     confirmar, concluir, cancelar, avaliar, relatarProblema, valorValido,
     emAndamento, ativoOuReservado, calcularValores, formatarMoeda,
   };

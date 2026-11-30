@@ -464,3 +464,29 @@ test("A10: relato de falta antes do horário oferece ajuda, e depois gera um ún
   assert.equal(Object.values(c.sessao.ocorrencias).length, 1);
   assert.equal(c.pedido(pedido.id).estado, "reserved");
 });
+
+test("A02: recusa de remarcação libera só a nova vaga e mantém a reserva anterior", () => {
+  const c = new Conversa();
+  const pedido = ateOEnvio(c);
+  c.tocar("Aceitar", "profissional");
+  c.tocar("Confirmar", "cliente");
+  const original = c.pedido(pedido.id).vaga;
+  c.executar({ tipo: "texto", conversa: "cliente", texto: "Na verdade prefiro sexta de manhã" });
+  c.tocar("Sim, mudar", "cliente");
+  const pendente = c.pedido(pedido.id);
+  assert.equal(pendente.estado, "pending");
+  assert.notEqual(pendente.vaga.inicio, original.inicio);
+  const pedidos = require("../public/js/pedidos.js");
+  const armazenamento = require("../public/js/armazenamento.js");
+  const guardado = armazenamento.limparPedido(pedidos.paraArmazenar(pendente));
+  const restauravel = pedidos.deArmazenamento(guardado);
+  assert.equal(restauravel.reservaAnterior.vaga.inicio, original.inicio);
+  const ocupadas = pedidos.ocupadas([restauravel]).map((vaga) => vaga.inicio);
+  assert.ok(ocupadas.includes(original.inicio) && ocupadas.includes(pendente.vaga.inicio));
+  c.tocar("Recusar", "profissional");
+  const restaurado = c.pedido(pedido.id);
+  assert.equal(restaurado.estado, "reserved");
+  assert.equal(restaurado.vaga.inicio, original.inicio);
+  assert.match(c.textos("cliente"), /horário anterior continua confirmado/);
+  assert.equal(c.sessao.eventos.filter(e => e.pedidoId === pedido.id && e.tipo === "reserva").length, 1);
+});
