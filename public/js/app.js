@@ -782,7 +782,6 @@
     chamadas: "Chamadas não estão disponíveis nesta demonstração.",
     pesquisa: "A pesquisa não está disponível nesta demonstração.",
     camera: "Câmera indisponível nesta demonstração. Use a Galeria.",
-    voz: "Mensagens de voz não estão disponíveis nesta demonstração. Digite sua mensagem.",
     documento: "Envio de documentos não está disponível nesta demonstração.",
     contato: "Envio de contatos não está disponível nesta demonstração.",
   };

@@ -987,6 +987,7 @@ test("navegação só por teclado; B14: menu fecha com Esc depois de seta para b
     assert.equal(await pagina.evaluate(() => document.activeElement.getAttribute("aria-label")), "Emojis", "foco devolvido ao controle de origem");
     await botao(pagina, "Mais opções").focus();
     await pagina.keyboard.press("Enter");
+    await pagina.getByRole("menu").waitFor();
     await pagina.keyboard.press("ArrowDown");
     await pagina.keyboard.press("ArrowDown");
     await pagina.keyboard.press("Escape");
@@ -1616,5 +1617,49 @@ test("A11: o CSV registra ajuda e abandono e mede o tempo ativo da Operação", 
     const csv = await pagina.evaluate(() => window.SeuZe.eventos.exportarCsv(window.SeuZe.app.sessao()));
     assert.match(csv, /instanteMonotonoMs,duracaoMs/);
     assert.doesNotMatch(csv, /@|torneira|Mariana Alves/);
+  }, { http: true, busca: QUARTA });
+});
+
+test("A05: recarga entre confirmação e liquidação e devolução antes do repasse", async () => {
+  await abrir(async (pagina) => {
+    await cenario(pagina, "Pós-serviço: valor, pagamento e avaliação");
+    await tocar(pagina, "Está certo");
+    await tocar(pagina, "Ver pagamento");
+    await pagina.clock.pauseAt(new Date(await pagina.evaluate(() => Date.now() + 60000)));
+    await pagina.locator("#folha").getByRole("button", { name: "Pagar no teste" }).click();
+    const estado = () => pagina.evaluate(() => window.SeuZe.app.sessao().financeiro);
+    const aguardarGravacao = () => pagina.evaluate(() => window.SeuZe.app.gravado());
+    await pagina.waitForFunction(() => Object.values(window.SeuZe.app.sessao().financeiro.cobrancas)[0].solicitadaEm != null, null, { polling: 20 });
+    await aguardarGravacao();
+    await pagina.clock.runFor(1250);
+    assert.equal(Object.values((await estado()).cobrancas)[0].estado, "confirmada");
+    await recarregar(pagina);
+    await pagina.clock.runFor(920);
+    await aguardarGravacao();
+    assert.equal(Object.values((await estado()).cobrancas)[0].estado, "liquidada");
+    await recarregar(pagina);
+    // Antes da resposta do repasse, o cliente pede conferência e a operação bloqueia a transferência.
+    await pagina.locator("#campo").fill("quero pedir estorno");
+    await pagina.locator("#campo").press("Enter");
+    await aguardarGravacao();
+    // O controle do provedor permite manter o repasse pendente durante a conversa.
+    const painelDemo = pagina.locator("#demo-painel");
+    await pagina.locator("#barra-demo-abrir").click();
+    await painelDemo.locator("#demo-avancado summary").click();
+    await painelDemo.getByRole("button", { name: "Pausar confirmações" }).click();
+    await esperarRespostas(pagina);
+    await fecharPainel(pagina);
+    await tocar(pagina, "Solicitar análise");
+    await controleDemo(pagina, "Operação");
+    await tocar(pagina, "Aprovar devolução");
+    await recarregar(pagina);
+    assert.equal(Object.values((await estado()).estornos)[0].estado, "aprovado");
+    await controleDemo(pagina, "Confirmar normalmente");
+    await pagina.clock.runFor(2000);
+    await aguardarGravacao();
+    const fin = await estado();
+    assert.equal(Object.values(fin.repasses)[0].estado, "cancelado");
+    assert.equal(fin.lancamentos.filter((l) => l.tipo === "repasse").length, 0);
+    assert.equal(fin.lancamentos.reduce((total, l) => total + l.valor, 0), 0);
   }, { http: true, busca: QUARTA });
 });

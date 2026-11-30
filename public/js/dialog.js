@@ -3970,6 +3970,26 @@
         if (!exigirPro(ctx, "editar_agenda", comando)) return;
         abrirFlow(ctx, "profissional", "conta_profissional", "Sua agenda: marque os dias e períodos em que você atende.", "Abrir agenda", {}, null, { telaInicial: "agenda" });
         return;
+      case "pro_protocolos": {
+        if (!exigirPro(ctx, "abrir_ocorrencia_pro", comando)) return;
+        const casos = ocorrenciasV5.doTitular(ctx.s, contaPro(ctx).id).slice(0, 10);
+        const resolvidos = casos.filter((c) => c.status === "resolvida");
+        const resumo = casos.map((c) => `${c.protocolo} · ${ocorrenciasV5.MOTIVOS[c.motivo]} · ${ocorrenciasV5.STATUS[c.status]}`).join("\n");
+        if (resolvidos.length) proLista(ctx, proId, resumo, "Reabrir caso", [{ titulo: "Casos resolvidos", linhas: resolvidos.map((c) => ({
+          titulo: c.protocolo, comando: { tipo: "pro_reabrir_caso", ocorrenciaId: c.id },
+        })) }]);
+        else proMsg(ctx, proId, resumo || "Você ainda não tem protocolo de atendimento.");
+        return;
+      }
+      case "pro_reabrir_caso": {
+        if (!exigirPro(ctx, "abrir_ocorrencia_pro", comando)) return;
+        const caso = ocorrenciasV5.doTitular(ctx.s, contaPro(ctx).id).find((c) => c.id === comando.ocorrenciaId);
+        if (caso && ocorrenciasV5.reabrir(ctx.s, { ocorrenciaId: caso.id, autor: "profissional", em: ctx.agora }).ok) {
+          proMsg(ctx, proId, `Reabri o protocolo ${caso.protocolo}. A equipe vai conferir o atendimento.`);
+          registrarEvento(ctx, "ocorrencia_reaberta", pedidoPorId(ctx, caso.pedidoId), { papel: "profissional" });
+        }
+        return;
+      }
       case "pro_listar_avaliacoes": {
         if (!exigirPro(ctx, "contestar_avaliacao", comando)) return;
         const notas = Object.values(ctx.s.avaliacoes || {}).filter((a) => a.profissionalId === proId && a.situacao === "publicada");
@@ -4172,6 +4192,10 @@
     }
     if (intencao === "comissao" || (PRO.pagamento.test(normal) && !conta)) {
       proMsg(ctx, proId, `A comissão do Seu Zé é ${ctx.config.PERCENTUAL_COMISSAO}% nos atendimentos só com mão de obra aprovada. A política para materiais e outros valores está em estudo. Não há mensalidade obrigatória; o Plano Pro é opcional.`);
+      return;
+    }
+    if (/\b(?:protocolos?|ocorrencias?)\b/.test(normal)) {
+      comandoProfissional(ctx, { tipo: "pro_protocolos" });
       return;
     }
     if (/contest\w*.*(?:avaliacao|nota)|revi\w*.*avaliacao/.test(nlu.normalizar(texto))) {
