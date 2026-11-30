@@ -2,7 +2,7 @@
 
 /*
  * Áudio no navegador (V5, D6), com o microfone falso do Chromium: gravar só
- * depois do toque, recusar a transcrição externa, ouvir, enviar e ver o Seu
+ * depois do toque, ouvir, enviar e ver o Seu
  * Zé pedir o texto (sem inventar transcrição). Também confere que o áudio
  * não vai para o IndexedDB.
  * Execução: node --test tests/browser/audio.test.js
@@ -21,23 +21,20 @@ before(async () => {
 });
 after(async () => navegador && navegador.close());
 
-test("gravar, recusar a transcrição externa, ouvir e enviar: o Seu Zé pede o texto", async () => {
+test("gravar, ouvir e enviar sem serviço externo: o Seu Zé pede o texto", async () => {
   const contexto = await navegador.newContext({ viewport: { width: 375, height: 812 }, permissions: ["microphone"] });
   const pagina = await contexto.newPage();
   const erros = [];
   pagina.on("pageerror", (erro) => erros.push(String(erro)));
   pagina.on("console", (mensagem) => { if (mensagem.type() === "error") erros.push(mensagem.text()); });
+  await pagina.addInitScript(() => {
+    window.SpeechRecognition = class {
+      constructor() { throw new Error("O serviço de voz do navegador não deve ser aberto"); }
+    };
+  });
   await pagina.goto(url);
   await pagina.waitForFunction(() => window.SeuZe && window.SeuZe.app);
   await pagina.getByRole("button", { name: "Mensagem de voz" }).click();
-  // Sem reconhecimento local, aparece o consentimento; "Cancelar" grava sem transcrever.
-  const consentimento = pagina.locator("#confirmar");
-  const folhaGravacao = pagina.locator("#folha").getByText("Gravando áudio");
-  await Promise.race([consentimento.getByText("Transcrever o áudio?").waitFor(), folhaGravacao.waitFor()]);
-  if (await consentimento.getByText("Transcrever o áudio?").isVisible()) {
-    assert.match(await consentimento.innerText(), /serviço de voz do fabricante/);
-    await consentimento.getByRole("button", { name: "Cancelar" }).click();
-  }
   const folha = pagina.locator("#folha");
   await folha.getByText("Gravando áudio").waitFor();
   await pagina.waitForTimeout(800);
