@@ -16,6 +16,7 @@
   const contasDemo = dep("contasDemo", "./data/contas-demo.js");
   const contas = dep("contas", "./contas.js");
   const model = dep("model", "./model.js");
+  const financeiro = dep("financeiro", "./negocio/financeiro.js");
   const repositorio = dep("pedidos", "./pedidos.js");
 
   const DIA_MS = 24 * 3600 * 1000;
@@ -46,8 +47,11 @@
     const itens = [];
     for (const pedido of lista) {
       if (tipos[pedido.estado]) itens.push({ pedidoId: pedido.id, tipo: tipos[pedido.estado] });
-      else if (dados.tipo === "cliente" && pedido.estado === "completed" && pedido.avaliacao === null && agora - (pedido.atualizadoEm || 0) < 3 * DIA_MS) {
-        itens.push({ pedidoId: pedido.id, tipo: "avaliar" });
+      else if (dados.tipo === "cliente" && pedido.estado === "completed") {
+        const cobranca = sessao.financeiro && financeiro.cobrancaVigente(sessao.financeiro, pedido.id);
+        const faltaPagamento = cobranca && ["pendente", "expirada", "falhou", "cancelada"].includes(cobranca.estado);
+        const recente = agora - (repositorio.concluidoEm(pedido) ?? 0) < 3 * DIA_MS;
+        if (faltaPagamento || (pedido.avaliacao === null && recente)) itens.push({ pedidoId: pedido.id, tipo: "avaliar" });
       }
     }
     if (!conta) return { modo: "sem_conta", itens: dados.tipo === "cliente" ? itens.filter((item) => item.tipo === "rascunho") : [] };

@@ -20,6 +20,7 @@
   }
   const propostas = dep("propostas", "../negocio/propostas.js");
   const eventos = dep("eventos", "../negocio/eventos.js");
+  const clock = dep("clock", "../clock.js");
   const agenda = dep("agenda", "../agenda.js");
   const contasDemo = dep("contasDemo", "../data/contas-demo.js");
 
@@ -110,12 +111,17 @@
       registrar(ctx, pedido, origem, "cliente", proposta.maoDeObra);
       const horario = novaJanela ? `, ${agenda.descreverVaga(vaga, ctx.agora)}` : "";
       ze(ctx, `Mandei sua proposta para ${oNome(item)}: mão de obra de ${reais(proposta.maoDeObra)}${horario} (a estimativa era ${reais(Math.round((pedido.estimativa || 0) * 100))}). Vale por ${ctx.config.PRAZOS.PROPOSTA_MIN} minutos. Te aviso quando ${kit.ela(item)} responder.`);
-      proBotoes(ctx, item.id, `${capitalizar(nomeClienteDoPedido(ctx, pedido))} propôs ${reais(proposta.maoDeObra)} de mão de obra${horario} para este pedido (sua estimativa: ${reais(Math.round((pedido.estimativa || 0) * 100))}).`, [
+      ofertaAoProfissional(ctx, pedido, proposta);
+      return true;
+    }
+
+    function ofertaAoProfissional(ctx, pedido, proposta) {
+      const horario = `, ${agenda.descreverVaga(proposta.vaga || pedido.vaga, ctx.agora)}`;
+      proBotoes(ctx, pedido.profissionalId, `${capitalizar(nomeClienteDoPedido(ctx, pedido))} propôs ${reais(proposta.maoDeObra)} de mão de obra${horario} para este pedido (sua estimativa: ${reais(Math.round((pedido.estimativa || 0) * 100))}).`, [
         { titulo: `Aceitar ${reais(proposta.maoDeObra)}`, comando: { tipo: "pro_proposta", propostaId: proposta.id, acao: "aceitar", pedidoId: pedido.id } },
         { titulo: "Contrapropor", comando: { tipo: "pro_proposta", propostaId: proposta.id, acao: "contrapor", pedidoId: pedido.id } },
         { titulo: "Recusar proposta", comando: { tipo: "pro_proposta", propostaId: proposta.id, acao: "recusar", pedidoId: pedido.id } },
       ], vinculoPedido(pedido, ["pending", "accepted"]), { propostaId: proposta.id });
-      return true;
     }
 
     // Estimativa combinada: o pedido passa a usar o valor aceito.
@@ -212,14 +218,31 @@
       const proposta = resultado.proposta;
       registrar(ctx, pedido, origem, "profissional", proposta.maoDeObra);
       proMsg(ctx, item.id, `Mandei ${reais(proposta.maoDeObra)} para ${nomeClienteDoPedido(ctx, pedido)}. Vale por ${ctx.config.PRAZOS.PROPOSTA_MIN} minutos.`);
-      const horario = `, ${agenda.descreverVaga(proposta.vaga, ctx.agora)}`;
       naConversaDe(ctx, pedido, () => {
         ctx.s.atualId = pedido.id;
-        zeBotoes(ctx, `${capitalizar(oNome(item))} propôs ${reais(proposta.maoDeObra)} de mão de obra${horario}. Vale por ${ctx.config.PRAZOS.PROPOSTA_MIN} minutos.`, [
-          { titulo: `Aceitar ${reais(proposta.maoDeObra)}`, comando: { tipo: "proposta_cliente", propostaId: proposta.id, aceitar: true } },
-          { titulo: "Recusar", comando: { tipo: "proposta_cliente", propostaId: proposta.id, aceitar: false } },
-        ], vinculoPedido(pedido, ["pending", "accepted"]), { propostaId: proposta.id });
+        ofertaAoCliente(ctx, pedido, proposta);
       });
+    }
+
+    function ofertaAoCliente(ctx, pedido, proposta) {
+      const item = pessoa(ctx, pedido.profissionalId);
+      const horario = `, ${agenda.descreverVaga(proposta.vaga || pedido.vaga, ctx.agora)}`;
+      zeBotoes(ctx, `${capitalizar(oNome(item))} propôs ${reais(proposta.maoDeObra)} de mão de obra${horario}. Responda até ${clock.hora(proposta.validaAte)}.`, [
+        { titulo: `Aceitar ${reais(proposta.maoDeObra)}`, comando: { tipo: "proposta_cliente", propostaId: proposta.id, aceitar: true } },
+        { titulo: "Recusar", comando: { tipo: "proposta_cliente", propostaId: proposta.id, aceitar: false } },
+      ], vinculoPedido(pedido, ["pending", "accepted"]), { propostaId: proposta.id });
+    }
+
+    function retomar(ctx, pedido, conversa) {
+      const proposta = propostas.vigente(ctx.s, pedido.id);
+      if (!proposta || proposta.validaAte <= ctx.agora) return false;
+      if (proposta.autorPapel === conversa) {
+        const texto = `Sua proposta de ${reais(proposta.maoDeObra)} para ${agenda.descreverVaga(proposta.vaga || pedido.vaga, ctx.agora)} ainda espera resposta.`;
+        if (conversa === "cliente") ze(ctx, texto);
+        else proMsg(ctx, pedido.profissionalId, texto);
+      } else if (conversa === "cliente") ofertaAoCliente(ctx, pedido, proposta);
+      else ofertaAoProfissional(ctx, pedido, proposta);
+      return true;
     }
 
     // Cliente responde à contraproposta do profissional.
@@ -273,7 +296,7 @@
       return false;
     }
 
-    return { valorProposto, clientePropoe, proResponde, proContrapoe, clienteResponde, simular };
+    return { valorProposto, clientePropoe, proResponde, proContrapoe, clienteResponde, simular, retomar };
   }
 
   const negociacao = { criar, valorProposto, politica };

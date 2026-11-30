@@ -30,7 +30,7 @@ let urlHttp;
 before(async () => {
   for (const nome of ["chromium", "firefox", "webkit"]) {
     try {
-      navegadores[nome] = await playwright[nome].launch();
+      navegadores[nome] = await playwright[nome].launch({ timeout: 15000 });
     } catch {
       navegadores[nome] = null;
     }
@@ -485,6 +485,30 @@ test("retomada depois de recarregar em cada estado do pedido", async () => {
     await verTexto(pagina, "Você tem 1 pedido em andamento. Confirme que é você para ver.");
     await restaurarAcesso(pagina);
     await verTexto(pagina, /não consegue/);
+  }, { busca: QUARTA });
+});
+
+test("retoma proposta e pagamento nas conversas após recarregar", async () => {
+  await abrir(async (pagina) => {
+    await cenario(pagina, "Profissional com pedido recebido");
+    await digitar(pagina, "ofereço 155 na quinta às 16h");
+    await verTexto(pagina, /Mandei sua proposta.*155.*16:00/);
+    await controleDemo(pagina, /^Joana Prado/);
+    await recarregar(pagina);
+    await esperarRespostas(pagina);
+    await tocar(pagina, "Aceitar R$ 155");
+    await controleDemo(pagina, /^Mariana Alves/);
+    await tocar(pagina, "Confirmar");
+    assert.equal(await pagina.evaluate(() => window.SeuZe.app.sessao().pedidos.find(p => p.estado === "reserved").vaga.hora), "16:00");
+
+    await cenario(pagina, "Pós-serviço: valor, pagamento e avaliação");
+    await recarregar(pagina);
+    await esperarRespostas(pagina);
+    await tocar(pagina, "Está certo");
+    await recarregar(pagina);
+    await esperarRespostas(pagina);
+    await tocar(pagina, "Ver pagamento");
+    await verTextoEm(pagina.locator("#folha"), "Pagamento de teste. Nenhum dinheiro será movimentado.");
   }, { busca: QUARTA });
 });
 

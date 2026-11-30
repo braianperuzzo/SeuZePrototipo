@@ -4618,6 +4618,7 @@
   function retomarPedidoCliente(ctx, pedido, tipo) {
     ctx.s.atualId = pedido.id;
     ctx.s.iniciada = true;
+    if (neg().retomar(ctx, pedido, "cliente") || pag().retomar(ctx, pedido)) return;
     const item = pessoa(ctx, pedido.profissionalId);
     switch (tipo) {
       case "rascunho":
@@ -4648,6 +4649,7 @@
   }
 
   function retomarPedidoProfissional(ctx, pedido, tipo) {
+    if (neg().retomar(ctx, pedido, "profissional")) return;
     const cliente = nomeClienteDoPedido(ctx, pedido);
     switch (tipo) {
       case "pendente":
