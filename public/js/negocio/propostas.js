@@ -41,18 +41,19 @@
    * Envia uma proposta. revisaoBase: a revisão que o autor estava vendo; se
    * outra já a substituiu (envio concorrente), a nova é recusada e o autor revisa.
    */
-  function enviar(sessao, { pedidoId, autorPapel, autorId, destinatarioId, maoDeObra, vaga, em, validadeMs, revisaoBase = null, origem = "participante", inicial = false }) {
+  function enviar(sessao, { pedidoId, autorPapel, autorId, destinatarioId, maoDeObra, vaga, em, validadeMs, revisaoBase = null, origem = "participante", inicial = false, finalidade = "condicoes", termos = null }) {
     garantir(sessao);
     if (!Number.isInteger(maoDeObra) || maoDeObra <= 0) return { ok: false, motivo: "valor_invalido" };
     const atual = vigente(sessao, pedidoId);
-    if (atual && revisaoBase !== null && atual.rev !== revisaoBase) return { ok: false, motivo: "revisao_antiga", vigente: atual };
+    if ((atual?.rev ?? null) !== revisaoBase) return { ok: false, motivo: "revisao_antiga", vigente: atual };
+    if (atual && (atual.destinatarioId !== autorId || atual.autorId !== destinatarioId)) return { ok: false, motivo: "sem_permissao" };
     const lista = doPedido(sessao, pedidoId);
     const ultima = lista[lista.length - 1] || null;
-    if (!inicial && revisoesUsadas(sessao, pedidoId) >= MAX_REVISOES) return { ok: false, motivo: "limite_revisoes", vigente: atual };
+    if (ultima && revisoesUsadas(sessao, pedidoId) >= MAX_REVISOES) return { ok: false, motivo: "limite_revisoes", vigente: atual };
     sessao.propostasSeq += 1;
     const proposta = {
-      id: `N${String(sessao.propostasSeq).padStart(4, "0")}`, pedidoId, rev: inicial ? 0 : (ultima ? ultima.rev + 1 : 1), parentId: ultima ? ultima.id : null,
-      autorPapel, autorId, destinatarioId, maoDeObra, vaga: vaga ? { ...vaga } : null, criadaEm: em, validaAte: em + validadeMs, estado: "enviada", origem, respondidaEm: null,
+      id: `N${String(sessao.propostasSeq).padStart(4, "0")}`, pedidoId, rev: ultima ? ultima.rev + 1 : (inicial ? 0 : 1), parentId: ultima ? ultima.id : null,
+      finalidade, termos, autorPapel, autorId, destinatarioId, maoDeObra, vaga: vaga ? { ...vaga } : null, criadaEm: em, validaAte: em + validadeMs, estado: "enviada", origem, respondidaEm: null,
     };
     if (atual) {
       atual.estado = "substituida";

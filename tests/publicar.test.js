@@ -160,6 +160,11 @@ test("publica a origin/main com a versão real; a segunda publicação guarda a 
   assert.match(readFileSync(join(destino, "js", "versao.js"), "utf8"), new RegExp(versao2));
   assert.ok(existsSync(join(destino, "novo.txt")), "publicado é a origin/main");
   assert.match(readFileSync(join(`${destino}.anterior`, "js", "versao.js"), "utf8"), new RegExp(versao1));
+  for (const pasta of [destino, `${destino}.anterior`]) {
+    const integridade = rodar(BASH, ["-c", "sha256sum --check --quiet SHA256SUMS"], { cwd: pasta });
+    assert.equal(integridade.status, 0, integridade.stderr);
+  }
+  assert.equal(existsSync(join(`${destino}.anterior`, "novo.txt")), false);
   assert.equal(git(repo, "rev-parse", "main"), localAntes, "a main local não foi alterada");
   assert.equal(git(repo, "status", "--porcelain"), "", "repositório sem alterações");
 });

@@ -10,8 +10,8 @@
  * A imagem não é redesenhada: só é reduzida (em etapas, para não perder
  * nitidez), sem recorte, mantendo o enquadramento quadrado original.
  *
- * Sem argumento, gera como antes os PNGs do monograma (192 e 512 px), que
- * continuam como alternativa técnica se o personagem não estiver disponível.
+ * Sem argumento, gera como antes o PNG do monograma (192 px), que
+ * continua como alternativa técnica se o personagem não estiver disponível.
  *
  * Requer Playwright instalado só para esta tarefa; a conversão usa o canvas
  * do Chromium, sem nenhuma requisição de rede.
@@ -24,12 +24,11 @@ const pasta = resolve(__dirname, "../public/assets/avatar");
 
 async function monograma(navegador) {
   const svg = await readFile(resolve(pasta, "monograma.svg"), "utf8");
-  for (const tamanho of [192, 512]) {
-    const pagina = await navegador.newPage({ viewport: { width: tamanho, height: tamanho } });
-    await pagina.setContent(`<style>html,body{margin:0;background:transparent}svg{width:${tamanho}px;height:${tamanho}px;display:block}</style>${svg}`);
-    await pagina.locator("svg").screenshot({ path: resolve(pasta, `avatar-${tamanho}.png`), omitBackground: true });
-    await pagina.close();
-  }
+  const tamanho = 192;
+  const pagina = await navegador.newPage({ viewport: { width: tamanho, height: tamanho } });
+  await pagina.setContent(`<style>html,body{margin:0;background:transparent}svg{width:${tamanho}px;height:${tamanho}px;display:block}</style>${svg}`);
+  await pagina.locator("svg").screenshot({ path: resolve(pasta, `avatar-${tamanho}.png`), omitBackground: true });
+  await pagina.close();
 }
 
 async function personagem(navegador, entrada) {

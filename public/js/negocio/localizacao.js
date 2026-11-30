@@ -8,7 +8,7 @@
  *   ponto-em-polígono nos limites do IBGE e são descartadas em seguida. Perto
  *   da divisa ou com precisão baixa, pede confirmação. Nunca deduz bairro,
  *   endereço ou distância por coordenada.
- * - CEP: só valida o formato aqui; a consulta é opcional e externa (app.js).
+ * - CEP: amostra local de municípios conferida no ViaCEP em 30/11/2026.
  */
 (function (root) {
   const SeuZe = root.SeuZe || (root.SeuZe = {});
@@ -138,7 +138,16 @@
     return /^\d{5}-?\d{3}$/.test(String(texto || "").trim());
   }
 
-  const localizacao = { PRECISAO_MAXIMA, UFS, sem, municipio, nome, rotulo, citados, bairroDito, dentro, municipioDaPosicao, cepValido };
+  // Fontes e data da conferência em docs/arquitetura-v5.md.
+  const CEP_MUNICIPIO = Object.freeze({ "95020380": "4305108", "89010000": "4202404", "80010000": "4106902", "01001000": "3550308" });
+  function consultarCep(texto) {
+    if (!cepValido(texto)) return { estado: "invalido" };
+    const id = CEP_MUNICIPIO[texto.trim().replace("-", "")];
+    if (!id) return { estado: "desconhecido" };
+    return municipio(id) ? { estado: "encontrado", municipioId: id } : { estado: "fora" };
+  }
+
+  const localizacao = { consultarCep, PRECISAO_MAXIMA, UFS, sem, municipio, nome, rotulo, citados, bairroDito, dentro, municipioDaPosicao, cepValido };
   SeuZe.localizacao = localizacao;
   if (typeof module === "object" && module.exports) module.exports = localizacao;
 })(globalThis);

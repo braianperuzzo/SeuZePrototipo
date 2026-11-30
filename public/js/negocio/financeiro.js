@@ -20,7 +20,6 @@
   const PERCENTUAL_COMISSAO = 15;
   const RUBRICAS = Object.freeze(["maoDeObra", "deslocamento", "adicionais", "materiais", "desconto"]);
   const NOMES_RUBRICAS = Object.freeze({ maoDeObra: "Mão de obra", deslocamento: "Deslocamento", adicionais: "Adicionais", materiais: "Materiais", desconto: "Desconto" });
-  const ATIVAS = Object.freeze(["pendente"]);
 
   function vazio() {
     return { seq: 0, fechamentos: {}, cobrancas: {}, lancamentos: [], repasses: {}, estornos: {}, divergencias: {}, eventosProcessados: [] };
@@ -192,7 +191,7 @@
     if (!cobranca) return { ok: false, motivo: "inexistente" };
     if (cobranca.pagadorId !== pagadorId) return { ok: false, motivo: "sem_permissao" };
     if (cobranca.estado !== "pendente") return { ok: false, motivo: cobranca.estado, cobranca };
-    if (em > cobranca.venceEm) {
+    if (em >= cobranca.venceEm) {
       cobranca.estado = "expirada";
       return { ok: false, motivo: "expirada", cobranca };
     }
@@ -204,7 +203,7 @@
   function expirarCobrancas(fin, em) {
     const expiradas = [];
     for (const cobranca of Object.values(fin.cobrancas)) {
-      if (cobranca.estado === "pendente" && em > cobranca.venceEm) {
+      if (cobranca.estado === "pendente" && em >= cobranca.venceEm) {
         cobranca.estado = "expirada";
         expiradas.push(cobranca);
       }
@@ -257,6 +256,7 @@
       case "pagamento_confirmado": {
         const cobranca = fin.cobrancas[evento.cobrancaId];
         if (!cobranca) return { ok: false, motivo: "cobranca_inexistente", efeitos };
+        if (cobranca.estado === "pendente" && em >= cobranca.venceEm) cobranca.estado = "expirada";
         if (cobranca.estado !== "pendente" || evento.valor !== cobranca.valor) {
           // Confirmação inesperada, atrasada, de valor diferente ou após cancelamento: vai à conciliação.
           const item = divergencia(fin, { tipo: "confirmacao_inesperada", cobrancaId: cobranca.id, objetoId: cobranca.objetoId, valor: evento.valor, estadoCobranca: cobranca.estado, eventoId: evento.id, em });
@@ -311,6 +311,11 @@
       case "repasse_confirmado": {
         const repasse = fin.repasses[evento.repasseId];
         if (!repasse || repasse.estado !== "pendente" || repasse.bloqueado) return { ok: true, efeitos };
+        if (evento.valor != null && evento.valor !== repasse.valor) {
+          const item = divergencia(fin, { tipo: "valor_repasse", repasseId: repasse.id, objetoId: repasse.pedidoId, eventoId: evento.id, valor: evento.valor, em });
+          efeitos.push({ tipo: "divergencia", divergencia: item, repasse });
+          return { ok: true, efeitos };
+        }
         repasse.estado = "confirmado";
         repasse.confirmadoEm = em;
         lancar(fin, { tipo: "repasse", valor: repasse.valor, competencia: competencia(em), data: em, pedidoId: repasse.pedidoId, repasseId: repasse.id, contaId: repasse.profissionalId });
@@ -420,7 +425,7 @@
     }
     linhas.sort((a, b) => a.aprovadoEm - b.aprovadoEm);
     const soma = (campo) => linhas.reduce((total, linha) => total + (linha.estornado ? 0 : linha[campo]), 0);
-    return { linhas, bruto: soma("bruto"), comissao: soma("comissao"), liquido: soma("liquido"), repassado: linhas.filter((linha) => linha.repasse === "confirmado" && !linha.estornado).reduce((t, l) => t + l.liquido, 0) };
+    return { linhas, bruto: soma("bruto"), comissao: soma("comissao"), liquido: soma("liquido"), repassado: linhas.filter((linha) => linha.repasse === "confirmado").reduce((t, l) => t + l.liquido, 0) };
   }
 
   // Totais por tipo de lançamento (competência ou caixa), para a operação.
@@ -434,7 +439,7 @@
   }
 
   const financeiro = {
-    PERCENTUAL_COMISSAO, RUBRICAS, NOMES_RUBRICAS, ATIVAS, vazio, garantir, percentual, formatar, competencia, compor, linhasComposicao, politicaPendente,
+    PERCENTUAL_COMISSAO, RUBRICAS, NOMES_RUBRICAS, vazio, garantir, percentual, formatar, competencia, compor, linhasComposicao, politicaPendente,
     fechamentosDoPedido, fechamentoVigente, declararFechamento, aprovarFechamento, contestarFechamento,
     cobrancasDe, cobrancaVigente, criarCobranca, solicitarPagamento, expirarCobrancas, cancelarCobranca,
     repasseDoPedido, bloquearRepasse, eventoProvedor, solicitarEstorno, decidirEstorno, situacaoDoPedido, extrato, resumo,

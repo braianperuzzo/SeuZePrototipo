@@ -3,8 +3,7 @@
 /*
  * Conjunto de auditoria independente da V5 (tests/auditoria-v5.json).
  * Os casos e as verificações foram versionados antes de qualquer mudança na
- * interpretação da V5 e não são editados. Este teste só imprime o relatório
- * (caso a caso e total); a análise de cada falha fica em docs/decisoes-v5.md.
+ * interpretação da V5 e não são editados. O relatório mostra cada caso e o total. Uma divergência faz a suíte falhar.
  *
  * As verificações de estado comparam a sessão antes e depois do texto, por
  * acessores tolerantes: na V4, cobranças, pagamentos, propostas e ocorrências
@@ -105,4 +104,5 @@ test("conjunto de auditoria independente da V5: relatório", () => {
     linhas.push(`${falhas.length ? "FALHA" : "ok   "} ${caso.id} "${caso.texto}"${falhas.length ? `\n        ${falhas.join("; ")}\n        resposta: ${resposta.replace(/\s+/g, " ").slice(0, 220)}` : ""}`);
   }
   console.log([`Conjunto de auditoria V5: ${certos}/${conjunto.casos.length} casos atendidos`, ...linhas].join("\n"));
+  require("node:assert/strict").equal(certos, conjunto.casos.length, "Todas as expectativas independentes devem passar");
 });

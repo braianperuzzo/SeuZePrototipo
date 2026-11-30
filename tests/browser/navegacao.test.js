@@ -4,7 +4,6 @@
  * Testes de navegação (v3, seção 13.6, ajustados à v4, seção 14.4) com
  * Playwright e relógio controlado.
  * Execução: node --test tests/browser/navegacao.test.js
- * Outros navegadores: NAVEGADORES=chromium,firefox,webkit node --test tests/browser/navegacao.test.js
  */
 const assert = require("node:assert/strict");
 const { readFile } = require("node:fs/promises");
@@ -23,7 +22,8 @@ const tipos = new Map([
 ]);
 const QUARTA = "?relogio=2026-12-02T10:00";
 
-let navegadores = {};
+const navegadores = {};
+const falhasDeMotor = {};
 let servidor;
 let urlHttp;
 
@@ -31,8 +31,8 @@ before(async () => {
   for (const nome of ["chromium", "firefox", "webkit"]) {
     try {
       navegadores[nome] = await playwright[nome].launch({ timeout: 15000 });
-    } catch {
-      navegadores[nome] = null;
+    } catch (erro) {
+      falhasDeMotor[nome] = erro.message;
     }
   }
   servidor = createServer(async (pedido, resposta) => {
@@ -94,6 +94,7 @@ async function abrir(exercicio, opcoes = {}) {
     if (["fetch", "xhr", "websocket", "eventsource"].includes(pedido.resourceType())) externas.push(`${pedido.resourceType()} ${pedido.url()}`);
     if (/^https?:$/.test(destino.protocol) && destino.origin !== origem) externas.push(pedido.url());
   });
+  if (opcoes.preparar) await pagina.addInitScript(opcoes.preparar);
   if (semArmazenamento) {
     // V5: o armazenamento é IndexedDB; bloqueado, o protótipo funciona só em memória.
     await pagina.addInitScript(() => {
@@ -258,9 +259,11 @@ async function preencherAcessoNovo(pagina, email = "bruno.teste@exemplo.test") {
 async function fecharCodigo(pagina) {
   const folha = pagina.locator("#confirmar");
   await folha.locator(".dialogo-codigo").waitFor({ timeout: 15000 });
-  assert.match(await folha.locator(".dialogo-codigo").innerText(), /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{2}$/);
+  const codigo = await folha.locator(".dialogo-codigo").innerText();
+  assert.match(codigo, /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{2}$/);
   await folha.getByRole("button", { name: "Anotei" }).click();
   await esperarRespostas(pagina);
+  return codigo;
 }
 
 async function cadastrarCliente(pagina, email) {
@@ -268,7 +271,7 @@ async function cadastrarCliente(pagina, email) {
   await preencherAcessoNovo(pagina, email);
   await flow(pagina).getByLabel("Li e aceito os termos e a privacidade do teste").check();
   await rodapeFlow(pagina, "Criar conta e enviar pedido");
-  await fecharCodigo(pagina);
+  return fecharCodigo(pagina);
 }
 
 async function entrarComSenha(pagina, senha = SENHA_TESTE) {
@@ -492,6 +495,7 @@ test("retoma proposta e pagamento nas conversas após recarregar", async () => {
   await abrir(async (pagina) => {
     await cenario(pagina, "Profissional com pedido recebido");
     await digitar(pagina, "ofereço 155 na quinta às 16h");
+    await tocar(pagina, "Enviar proposta");
     await verTexto(pagina, /Mandei sua proposta.*155.*16:00/);
     await controleDemo(pagina, /^Joana Prado/);
     await recarregar(pagina);
@@ -751,6 +755,64 @@ test("outra aba: aviso e a página carrega o que a outra gravou", async () => {
   }, { http: true });
 });
 
+async function abrirSegundaAba(pagina, contexto) {
+  await pagina.evaluate(() => window.SeuZe.app.gravado());
+  const outra = await contexto.newPage();
+  await outra.clock.install({ time: new Date(await pagina.evaluate(() => Date.now())) });
+  outra.setDefaultTimeout(5000);
+  await outra.goto(pagina.url());
+  await outra.waitForFunction(() => window.SeuZe?.app);
+  await esperarRespostas(outra);
+  return outra;
+}
+
+test("A03: duas abas revisam a mesma proposta e só a primeira confirmação substitui a base", async () => {
+  await abrir(async (pagina, contexto) => {
+    await cenario(pagina, "Profissional com pedido recebido");
+    await controleDemo(pagina, /^Joana Prado/);
+    await digitar(pagina, "ofereço 155 na quinta às 16h");
+    await tocar(pagina, "Enviar proposta");
+    await controleDemo(pagina, "Cliente");
+    const outra = await abrirSegundaAba(pagina, contexto);
+    await digitar(pagina, "ofereço 160");
+    await digitar(outra, "ofereço 165");
+    await Promise.all([pagina, outra].map((aba) => botao(aba, "Enviar proposta").last().click()));
+    await Promise.all([esperarRespostas(pagina), esperarRespostas(outra)]);
+    await recarregar(pagina);
+    const propostas = await pagina.evaluate(() => Object.values(window.SeuZe.app.sessao().propostas));
+    assert.deepEqual(propostas.map((p) => p.estado), ["substituida", "enviada"]);
+    assert.equal(propostas[1].parentId, propostas[0].id);
+    assert.ok([16000, 16500].includes(propostas[1].maoDeObra));
+    await outra.close();
+  }, { http: true, busca: QUARTA });
+});
+
+test("A03: duas contas escolhem a mesma vaga em abas diferentes e só uma consegue reservar", async () => {
+  await abrir(async (pagina, contexto) => {
+    await cenario(pagina, "Demonstração principal");
+    const outra = await abrirSegundaAba(pagina, contexto);
+    await controleDemo(outra, /^Helena Krause/);
+    const texto = "Minha torneira da cozinha está pingando, amanhã à tarde, no Centro de Caxias do Sul";
+    await digitar(pagina, texto);
+    await digitar(outra, texto);
+    await Promise.all([pagina, outra].map((aba) => botao(aba, "Pedir à Lia").last().click()));
+    await Promise.all([esperarRespostas(pagina), esperarRespostas(outra)]);
+    await recarregar(pagina);
+    assert.equal(await pagina.evaluate(() => window.SeuZe.app.sessao().aparelho.perfilCliente), "mariana");
+    assert.equal(await outra.evaluate(() => window.SeuZe.app.sessao().aparelho.perfilCliente), "helena");
+    const enviados = await pagina.evaluate(() => window.SeuZe.app.sessao().pedidos.filter((p) => p.estado === "pending" && p.profissionalId === "h4"));
+    assert.equal(enviados.length, 1);
+    await controleDemo(pagina, /^Lia Nunes/);
+    await tocar(pagina, "Aceitar");
+    const titular = enviados[0].clienteId === "conta-0002" ? /^Mariana Alves/ : /^Helena Krause/;
+    await controleDemo(pagina, titular);
+    await tocar(pagina, "Confirmar");
+    const reservas = await pagina.evaluate(() => window.SeuZe.app.sessao().pedidos.filter((p) => p.estado === "reserved"));
+    assert.deepEqual(reservas.map((p) => p.id), [enviados[0].id]);
+    await outra.close();
+  }, { http: true, busca: QUARTA });
+});
+
 test("A03: a mesma cobrança paga em duas abas gera um pagamento e um repasse", async () => {
   await abrir(async (pagina, contexto) => {
     await cenario(pagina, "Pós-serviço: valor, pagamento e avaliação");
@@ -764,6 +826,12 @@ test("A03: a mesma cobrança paga em duas abas gera um pagamento e um repasse", 
     await Promise.all([tocar(pagina, "Ver pagamento"), tocar(outra, "Ver pagamento")]);
     await Promise.all([pagina, outra].map((aba) => aba.locator("#folha").getByRole("button", { name: "Pagar no teste" }).click()));
     await Promise.all([pagina.clock.runFor(6500), outra.clock.runFor(6500)]);
+    // Os eventos do provedor só são agendados após o commit da etapa anterior.
+    for (let etapa = 0; etapa < 8; etapa += 1) {
+      await Promise.all([pagina, outra].map((aba) => aba.evaluate(() => window.SeuZe.app.gravado())));
+      if (await pagina.evaluate(() => Object.values(window.SeuZe.app.sessao().financeiro.repasses).some((r) => r.estado === "confirmado"))) break;
+      await Promise.all([pagina.clock.runFor(1500), outra.clock.runFor(1500)]);
+    }
     await Promise.all([esperarRespostas(pagina), esperarRespostas(outra)]);
     await recarregar(pagina);
     const financeiro = await pagina.evaluate(() => window.SeuZe.app.sessao().financeiro);
@@ -914,6 +982,7 @@ test("navegação só por teclado; B14: menu fecha com Esc depois de seta para b
     await pagina.keyboard.press("Enter");
     assert.ok(await folha.isVisible());
     await pagina.keyboard.press("Escape");
+    await folha.waitFor({ state: "hidden" });
     assert.equal(await folha.isVisible(), false);
     assert.equal(await pagina.evaluate(() => document.activeElement.getAttribute("aria-label")), "Emojis", "foco devolvido ao controle de origem");
     await botao(pagina, "Mais opções").focus();
@@ -1057,22 +1126,29 @@ test("contraste AA no tema claro, com opções e aviso de sistema", async () => 
   }, { busca: QUARTA });
 });
 
-test("Firefox e WebKit: abertura e caminho rápido, quando disponíveis", async (contexto) => {
-  const disponiveis = ["firefox", "webkit"].filter((nome) => navegadores[nome]);
-  if (!disponiveis.length) {
-    contexto.skip("Firefox e WebKit do Playwright não estão instalados");
-    return;
-  }
-  for (const navegador of disponiveis) {
+for (const navegador of ["chromium", "firefox", "webkit"]) {
+  test(`Compatibilidade em ${navegador}: cadastro, escolha e recuperação de acesso`, async (contexto) => {
+    if (!navegadores[navegador]) return contexto.skip(falhasDeMotor[navegador]);
     await abrir(async (pagina) => {
       await digitar(pagina, REFERENCIA);
       await verTexto(pagina, "Achei 3 encanadores");
       await tocar(pagina, "Pedir à Lia");
-      await cadastrarCliente(pagina);
+      const codigo = await cadastrarCliente(pagina);
       await verTexto(pagina, "Cadastro enviado ✓");
+      await controleDemo(pagina, "Expirar sessão agora");
+      await digitar(pagina, "minha conta");
+      await abrirFlow(pagina, "Entrar");
+      await flow(pagina).getByText("Esqueci a senha", { exact: true }).click();
+      await flow(pagina).getByLabel("Código", { exact: true }).fill(codigo);
+      await flow(pagina).getByLabel("Nova senha", { exact: true }).fill("novaSenha2026");
+      await flow(pagina).getByLabel("Confirme a senha", { exact: true }).fill("novaSenha2026");
+      await rodapeFlow(pagina, "Trocar senha e entrar");
+      assert.notEqual(await fecharCodigo(pagina), codigo);
+      await verTexto(pagina, "Senha trocada ✓");
+      assert.ok(!(await guardado(pagina)).includes(codigo));
     }, { navegador, http: true, busca: QUARTA });
-  }
-});
+  });
+}
 
 // ---------- v4 (seção 14.4) ----------
 
@@ -1239,6 +1315,7 @@ test("desktop: o painel abre ao lado da moldura, sem cobrir o WhatsApp, e fecha 
     assert.ok(caixa.x >= moldura.x + moldura.width - 1, "painel à direita da moldura");
     assert.ok(moldura.width >= 480, "a conversa continua larga");
     await pagina.keyboard.press("Escape");
+    await painel(pagina).waitFor({ state: "hidden" });
     assert.equal(await painel(pagina).isVisible(), false, "Esc fecha");
     await abrirPainel(pagina);
     await pagina.locator("#mensagens").click({ position: { x: 20, y: 20 } });
@@ -1373,6 +1450,7 @@ test("controles compactos acessíveis pelo teclado: Demo abre, foco entra no pai
     }
     assert.ok(await painel(pagina).getByLabel("Buscar por nome").isVisible());
     await pagina.keyboard.press("Escape");
+    await painel(pagina).waitFor({ state: "hidden" });
     assert.equal(await painel(pagina).isVisible(), false);
     assert.equal(await pagina.evaluate(() => document.activeElement.id), "barra-demo-abrir", "foco volta ao botão Demo");
     assert.equal(await demo.getAttribute("aria-expanded"), "false");
@@ -1392,4 +1470,151 @@ test("recarregar na perspectiva do profissional retoma o pedido dele", async () 
     await tocar(pagina, "Aceitar");
     assert.equal(await estadoDoPedido(pagina, "h2"), "accepted");
   }, { busca: QUARTA });
+});
+
+
+test("A08: uma transação interrompida preserva a V4 e a migração termina ao recarregar", async () => {
+  await abrir(async (pagina) => {
+    assert.equal(await pagina.evaluate(() => localStorage.getItem("seuze.v4") !== null), true);
+    assert.equal(await pagina.evaluate(() => window.SeuZe.app.sessao().aparelho.tema), "escuro");
+    await recarregar(pagina);
+    assert.equal(await pagina.evaluate(() => localStorage.getItem("seuze.v4")), null);
+    const dados = JSON.parse(await guardado(pagina))[0];
+    assert.equal(dados.aparelho.tema, "escuro");
+    assert.equal(dados.avisos.migracaoV4, true);
+    assert.deepEqual(dados.financeiro.lancamentos, []);
+  }, { http: true, preparar: () => {
+    if (sessionStorage.getItem("ensaio-migracao")) return;
+    sessionStorage.setItem("ensaio-migracao", "1");
+    localStorage.setItem("seuze.v4", JSON.stringify({ versao: 1, aparelho: { tema: "escuro" } }));
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      const resultado = put.apply(this, args);
+      if (this.name === "rodadas") this.transaction.abort();
+      return resultado;
+    };
+  } });
+});
+
+test("A05: após recargas, o provedor retoma o pagamento, o reenvio de repasse e o estorno", async () => {
+  await abrir(async (pagina) => {
+    const fin = () => pagina.evaluate(() => window.SeuZe.app.sessao().financeiro);
+    const avancar = async () => {
+      for (let i = 0; i < 5; i += 1) {
+        await pagina.evaluate(() => window.SeuZe.app.gravado());
+        await pagina.clock.runFor(1400);
+      }
+      await esperarRespostas(pagina);
+    };
+    await cenario(pagina, "Pós-serviço: valor, pagamento e avaliação");
+    await tocar(pagina, "Está certo");
+    await controleDemo(pagina, "Pausar confirmações");
+    await tocar(pagina, "Ver pagamento");
+    await tocar(pagina, "Pagar no teste");
+    await recarregar(pagina);
+    await avancar();
+    assert.equal(Object.values((await fin()).cobrancas)[0].estado, "pendente");
+    await controleDemo(pagina, "Falhar pagamento");
+    await avancar();
+    assert.equal(Object.values((await fin()).cobrancas)[0].estado, "falhou");
+    await recarregar(pagina);
+    await esperarRespostas(pagina);
+    await tocar(pagina, "Ver pagamento");
+    await tocar(pagina, "Gerar novo código");
+    await controleDemo(pagina, "Falhar repasse");
+    await tocar(pagina, "Ver pagamento");
+    await tocar(pagina, "Pagar no teste");
+    await avancar();
+    await recarregar(pagina);
+    assert.equal(Object.values((await fin()).repasses)[0].estado, "falhou");
+    await controleDemo(pagina, "Confirmar normalmente");
+    await controleDemo(pagina, "Operação");
+    await tocar(pagina, "Reenviar repasse");
+    await avancar();
+    assert.equal(Object.values((await fin()).repasses)[0].estado, "confirmado");
+    await controleDemo(pagina, "Cliente");
+    await digitar(pagina, "quero pedir estorno");
+    await tocar(pagina, "Solicitar análise");
+    await controleDemo(pagina, "Operação");
+    await tocar(pagina, "Aprovar devolução");
+    await avancar();
+    await recarregar(pagina);
+    const resultado = await fin();
+    assert.equal(Object.values(resultado.estornos)[0].estado, "estornado");
+    assert.equal(resultado.lancamentos.filter((l) => l.tipo === "repasse").length, 1);
+    assert.equal(Object.values(resultado.divergencias)[0].tipo, "estorno_pos_repasse");
+    await tocar(pagina, "Marcar conciliada");
+    assert.equal(Object.values((await fin()).divergencias)[0].estado, "resolvida");
+  }, { http: true, busca: QUARTA });
+});
+
+
+test("A06: renovar o Pro preserva a reserva e o padrão de quatro semanas após recarga", async () => {
+  await abrir(async (pagina) => {
+    await cenario(pagina, "Mudança de agenda com reserva");
+    await digitar(pagina, "quero saber do plano Pro");
+    await tocar(pagina, "Assinar");
+    async function pagar() {
+      await tocar(pagina, "Ver pagamento");
+      await tocar(pagina, "Pagar no teste");
+      await pagina.evaluate(() => window.SeuZe.app.gravado());
+      await pagina.clock.runFor(3000);
+      await esperarRespostas(pagina);
+    }
+    await pagar();
+    await digitar(pagina, "agenda em lote");
+    await tocar(pagina, "Manhãs, seg a sex");
+    await verTexto(pagina, /1 compromisso fica fora/);
+    await tocar(pagina, "Aplicar");
+    await digitar(pagina, "cancelar o plano");
+    await digitar(pagina, "renovar o plano");
+    await pagar();
+    await recarregar(pagina);
+    const sessao = await pagina.evaluate(() => window.SeuZe.app.sessao());
+    const periodos = Object.values(sessao.assinaturas.lista);
+    assert.equal(periodos.length, 2);
+    assert.equal(periodos[1].inicio, periodos[0].fim);
+    assert.equal(sessao.financeiro.lancamentos.filter((l) => l.tipo === "mensalidade_recebida").length, 2);
+    assert.equal(sessao.agenda.ajustes.h4.lote.ate, "2026-12-30");
+    assert.equal(sessao.pedidos.filter((p) => p.estado === "reserved").length, 1);
+  }, { http: true, busca: QUARTA });
+});
+
+test("A12: a Operação mantém filas e botões acessíveis com ampliação de 200%", async () => {
+  await abrir(async (pagina) => {
+    await cenario(pagina, "Pós-serviço: valor, pagamento e avaliação");
+    await tocar(pagina, "Tem algo errado");
+    await controleDemo(pagina, "Operação");
+    await pagina.evaluate(() => { document.documentElement.style.zoom = "2"; });
+    const tela = pagina.locator("#tela-operacao");
+    await tela.getByRole("button", { name: "Analisar" }).focus();
+    await pagina.keyboard.press("Enter");
+    await esperarRespostas(pagina);
+    await verTextoEm(tela, /Em análise/);
+    assert.ok(await pagina.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+  }, { http: true, largura: 1280, altura: 860, busca: QUARTA });
+});
+
+
+test("A11: o CSV registra ajuda e abandono e mede o tempo ativo da Operação", async () => {
+  await abrir(async (pagina) => {
+    await cenario(pagina, "Demonstração principal");
+    await digitar(pagina, REFERENCIA);
+    await controleDemo(pagina, "Registrar ajuda");
+    await controleDemo(pagina, "Abandono por dificuldade");
+    await controleDemo(pagina, "Operação");
+    await pagina.clock.runFor(2100);
+    await controleDemo(pagina, "Cliente");
+    await recarregar(pagina);
+    const eventos = await pagina.evaluate(() => window.SeuZe.app.sessao().eventos);
+    const abandono = eventos.find((e) => e.tipo === "abandono");
+    assert.equal(abandono.origem, "coordenador");
+    assert.equal(abandono.para, "dificuldade");
+    assert.ok(eventos.some((e) => e.tipo === "assistencia" && e.origem === "coordenador"));
+    assert.ok(eventos.some((e) => e.tipo === "operacao_fim" && e.duracaoMs >= 2100));
+    assert.ok(eventos.some((e) => e.tipo === "oferta_exibida" && Number.isFinite(e.monotonoMs) && e.duracaoMs >= 0));
+    const csv = await pagina.evaluate(() => window.SeuZe.eventos.exportarCsv(window.SeuZe.app.sessao()));
+    assert.match(csv, /instanteMonotonoMs,duracaoMs/);
+    assert.doesNotMatch(csv, /@|torneira|Mariana Alves/);
+  }, { http: true, busca: QUARTA });
 });
