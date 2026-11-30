@@ -76,7 +76,7 @@ async function abrir(exercicio, opcoes = {}) {
   const url = `${http ? urlHttp : urlArquivo}${busca}`;
   const contexto = await instancia.newContext({
     viewport: { width: largura, height: altura }, colorScheme: esquema, reducedMotion: movimento, locale: "pt-BR",
-    permissions: permissoes, geolocation: geolocalizacao,
+    permissions: permissoes, geolocation: geolocalizacao, acceptDownloads: true,
   });
   const pagina = await contexto.newPage();
   const erros = [];
@@ -614,6 +614,35 @@ test("Operação ZeTech: filas visíveis e uma contestação resolvida pela equi
     await verTexto(pagina, /Equipe ZeTech/);
     await verTexto(pagina, /Está certo\?/);
   }, { busca: QUARTA });
+});
+
+// V5: modo individual (a outra parte responde sozinha) e exportação de eventos sem dados pessoais.
+test("modo individual: o profissional ausente responde sozinho; o CSV sai sem dados pessoais", async () => {
+  await abrir(async (pagina) => {
+    await cenario(pagina, "Demonstração principal");
+    await pagina.locator("#campo").fill("");
+    await abrirPainel(pagina);
+    await painel(pagina).getByRole("button", { name: "Individual", exact: true }).click();
+    await painel(pagina).getByRole("button", { name: "SC · Tafarel", exact: true }).click();
+    assert.equal(await painel(pagina).getByRole("button", { name: /^Simular resposta/ }).count(), 0, "sem o botão de simular em duplicidade");
+    await fecharPainel(pagina);
+    await digitar(pagina, REFERENCIA);
+    await tocar(pagina, "Pedir à Lia");
+    // A resposta automática sai depois de um instante: avança o relógio até o pedido mudar de estado.
+    for (let volta = 0; volta < 20 && (await estadoDoPedido(pagina)) !== "accepted"; volta += 1) await pagina.clock.runFor(500);
+    await esperarRespostas(pagina);
+    await verTexto(pagina, /Posso confirmar\?/);
+    assert.equal(await estadoDoPedido(pagina), "accepted", "o cliente ativo ainda confirma");
+    await abrirPainel(pagina);
+    const download = pagina.waitForEvent("download");
+    await painel(pagina).getByRole("button", { name: "Exportar eventos (CSV)" }).click();
+    const arquivo = await download;
+    const caminho = await arquivo.path();
+    const csv = require("node:fs").readFileSync(caminho, "utf8");
+    assert.match(csv, /^﻿build,runId,scenarioId,eventoId,tipo,pedido,papel,persona,participante,origem/);
+    assert.match(csv, /,aceite,.*,automacao,/);
+    assert.doesNotMatch(csv, /@|Mariana|Lia Nunes|torneira|-29\.|blob:/);
+  }, { busca: QUARTA, downloads: true });
 });
 
 for (const [largura, altura] of [[360, 640], [375, 812], [412, 915]]) {

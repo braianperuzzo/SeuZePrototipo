@@ -30,7 +30,7 @@
       aparelho: {
         perfilCliente: aparelho.perfilCliente, perfilProfissional: aparelho.perfilProfissional, perspectiva: aparelho.perspectiva,
         relogio: relogio ? relogio.estado() : null, pendentes: aparelho.pendentes, materializados: aparelho.materializados, seq: aparelho.seq,
-        tema: aparelho.tema || "auto", atendimentoId: aparelho.atendimentoId || null, modo: aparelho.modo || "individual",
+        tema: aparelho.tema || "auto", atendimentoId: aparelho.atendimentoId || null, modo: aparelho.modo || "moderado",
         automacao: aparelho.automacao !== false,
       },
       contas: sessao.contas,
@@ -73,7 +73,7 @@
       perfilCliente: dados.aparelho.perfilCliente, perfilProfissional: dados.aparelho.perfilProfissional, perspectiva: dados.aparelho.perspectiva,
       pendentes: copia(dados.aparelho.pendentes), materializados: [...dados.aparelho.materializados], seq: { ...dados.aparelho.seq },
       tema: dados.aparelho.tema || "auto", atendimentoId: dados.aparelho.atendimentoId || null,
-      modo: dados.aparelho.modo || "individual", automacao: dados.aparelho.automacao !== false,
+      modo: dados.aparelho.modo || "moderado", automacao: dados.aparelho.automacao !== false,
     };
     sessao.avisos = { ...dados.avisos };
     return sessao;
