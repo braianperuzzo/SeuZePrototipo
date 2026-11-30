@@ -1,9 +1,9 @@
 # Seu Zé | Especificação funcional e técnica da V5
-**Para Claude Code · revisão de escopo de 29/11/2026 · FIAP Startup One**
+Revisão de escopo de 29/11/2026 · FIAP Startup One
 
-## Contrato de execução
+## Objetivo e limites
 
-Ao receber autorização do responsável para desenvolver, trabalhe no repositório braianperuzzo/SeuZePrototipo, em branch própria criada da principal atualizada. A referência auditada é c9dadff696c742f8dbc2b8eb0d43d14bdc3b6cf3 (PR #5). Confira eventuais mudanças posteriores. Faça commits por fatia funcional e abra PR com evidências. A aprovação deste arquivo como material de trabalho não equivale a aprovação de todas as políticas sugeridas. Não faça merge, deploy, cobrança, criação de conta externa, alteração de plano de hospedagem ou edição dos materiais acadêmicos. A publicação futura é manual. Use exclusivamente dados de avaliação.
+A referência inicial da V5 é o PR #5 (`c9dadff`). A publicação é manual. A demonstração usa dados fictícios, pagamentos locais e as políticas provisórias registradas em D1–D8.
 
 O resultado deve permitir que um visitante peça um conserto, encontre oferta compatível, combine condições, acompanhe o serviço, aprove o valor, faça um pagamento não pagável e consulte recibo e suporte. O prestador deve acompanhar o mesmo pedido, identificar a comissão e o repasse, decidir sobre o Pro e ver os efeitos. A equipe deve conseguir atuar quando a automação não resolve. Todo clique conclusivo altera um registro identificável. Uma resposta de chat nunca é prova de liquidação.
 
@@ -142,15 +142,6 @@ Funil por **pedidos distintos**, com denominadores explícitos: oferta/pedidos i
 
 Avaliação futura: 10 clientes (duas rodadas de 5 se útil), 6 profissionais, 3 operação, recortes RS/SC/PR; fichas individuais pseudônimas, tarefa neutra, build, estado inicial, fim observável, tempo, ajuda, observações e origem. Não preparar resultados. One-page de explicação das telas e demonstração de fluxo para a Parcial 4; manter pitch e roteiro intactos. Hipóteses de usabilidade: ≥80% concluem, mediana ≤3 min; ≥70% de profissionais decidem sem dados básicos adicionais; preferência por opções aderentes ≥70%, relevância da verificação ≥80%. Não misturar tempo da contratação simples com toda a jornada pós-serviço. Comercial: 15% exige ≥70% de ≥30 profissionais elegíveis aceitarem e ≥30 serviços realmente liquidados; Pro exige ≥5% conversão mensal, ≥20 pagantes e coorte de 60 dias, cancelamento adicional ≤5% ao mês. Isso fica fora da V5. Funil operacional 70%/50%/85%, seis vagas por profissional/mês e 30 profissionais por categoria são premissas, não obrigação de criar catálogo gigante.
 
-### Construção em fatias
-1. Congelar base, hashes e execução das suítes. Copiar o conjunto independente abaixo como casos imutáveis ANTES de alterar interpretação. Registrar resultado com lógica antiga, contexto, ator, texto, saída e estado. Não retocar expectativas para gerar verde.
-2. Persistência, migração, relógios separados, direitos por papel, registro idempotente, eventos e reset. Testar isolados antes de ligar à interface.
-3. Cadastro/retomada → profissional pendente → operação habilita → catálogo regional → cliente encontra profissional → solicitação e reserva. Usar cenário realista pequeno por região.
-4. Negociação/versionamento e agenda por intervalo; depois fechamento bilateral. Teste com duas contas e duas abas antes de construir o Pix.
-5. Motor financeiro + simulador + recibos + ganhos + fila de divergência + ciclo Pro. O mesmo registro precisa aparecer nas três perspectivas.
-6. Suporte com retorno, avaliação verificável, atualização da reputação, recontratação. Instrumentação, CSV e modo de avaliação.
-7. Gravação/anexos e fallback, revisão integral de texto, UI/acessibilidade, preparação de cenários e documentação técnica. A cada fatia, preservar estados anteriores e executar regressão.
-
 ### Portões de aceite
 | Caso | Procedimento e resultado exigido |
 |---|---|
@@ -204,8 +195,6 @@ Primeiro bloco: conversa nova, Bruno; N19/N20 na perspectiva profissional de Lia
 - **C06** (profissional_novo). “Trabalho com pequenos reparos em Pomerode, posso atender sábado.” → Guardar cidade, categoria e janela para o cadastro.
 - **C07** (pos_servico). “Como está aquela reclamação que eu abri?” → Consultar ocorrências do titular; informar se não há.
 - **C08** (retomada). “Troca a Lia pelo mais barato, mas não confirma sozinho.” → Exibir alternativas; não aceitar nem cancelar unilateralmente.
-
-**Entrega do desenvolvimento.** Resumir no PR o que foi executado, o que ficou sem verificação e as diferenças em relação à V4. Descrever como reproduzir as exceções, incluir capturas das três perspectivas, exemplos anônimos de extrato/CSV e resultados reais das suítes. Não incluir conversas privadas, documentos acadêmicos, credenciais, dados residenciais, resultados de participantes ou mocks rotulados como vendas.
 
 ## Notas de implementação que evitam ambiguidades
 

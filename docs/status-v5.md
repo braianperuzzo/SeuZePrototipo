@@ -1,60 +1,49 @@
-# Estado da V5
+# Encerramento da V5
 
-## Ponto de retomada
+Revisão de 30/11/2026 sobre a `main` em `c661101`, após o merge do [PR #8](https://github.com/braianperuzzo/SeuZePrototipo/pull/8). A [especificação funcional e técnica](especificacao-v5.md) conserva os critérios A01–A14 e as decisões D1–D8. O [registro de arquitetura](arquitetura-v5.md) descreve o comportamento implementado para cada política ainda em estudo.
 
-A branch `codex/v5-finalizacao` partiu da `main` em `34f40a81e90b6a36fb39ea5c85d293855f84e4ae`. A consulta ao remoto retornou esse mesmo SHA. Os PRs [#5](https://github.com/braianperuzzo/SeuZePrototipo/pull/5), [#6](https://github.com/braianperuzzo/SeuZePrototipo/pull/6) e [#7](https://github.com/braianperuzzo/SeuZePrototipo/pull/7) registram a base visual da V4, a entrada do núcleo V5 e as fatias de negociação, Pro, áudio e avaliação. As condições de aceite são as da [especificação original](../PROMPT-CLAUDE-CODE-SEUZE-V5.md).
+Os PRs #1–#3 registram o protótipo inicial e a V2. O #4 introduziu os formulários e a continuidade da conversa. O #5 estabeleceu as perspectivas e a apresentação da V4. Os PRs #6 e #7 introduziram o domínio e as jornadas da V5, e o #8 consolidou a retomada e as primeiras evidências de aceite. O GitHub conserva os autores e os commits dessas entregas. Não havia issues, comentários de revisão ou releases para atualizar na data da conferência. [Histórico dos PRs](https://github.com/braianperuzzo/SeuZePrototipo/pulls?q=is%3Apr+is%3Amerged)
 
-Os últimos pontos concluídos foram a reconstrução da negociação e do pagamento após recarga, o ajuste visual da Operação e a preservação do horário anterior durante a remarcação. A contratação direta de mão de obra, o pagamento de teste e a contestação estão reproduzíveis pelos cenários de fábrica. A homologação integral continua aberta nos itens abaixo.
+## Verificação técnica
 
-## Testes e evidência
+| Ensaio | Resultado |
+| --- | --- |
+| Node.js, conversa, domínio, persistência e publicação | 189 testes aprovados. A base integrada pelo PR #8 tinha 183. |
+| Auditoria independente | 32 de 32 expectativas N01–N24 e C01–C08 atendidas. Os casos, o texto de origem e as expectativas do arquivo JSON permanecem idênticos aos da base. A suíte falha se qualquer caso divergir. |
+| Navegador | 68 testes aprovados na execução com Chromium e WebKit. A verificação ampliada do Firefox foi executada à parte. |
+| Compatibilidade | Chromium e WebKit no Linux concluíram o cadastro e a recuperação de senha. Firefox concluiu cadastro e escolha de profissional na primeira passagem. A repetição com recuperação expirou ao inicializar uma página no ambiente restrito. |
+| Pacote e restauração | A versão integrada pelo #8 e o candidato foram preparados com o script em um remoto Git local. Os inventários SHA-256 conferiram os 66 arquivos do candidato e os 67 do build anterior. Após a troca de versão, o navegador abriu a mesma URL local em um contexto isolado e encontrou a oferta nos dois builds. A hospedagem pública continua dependente de autorização. |
 
-| Verificação | Base PR #7 | Retomada |
+Até a reserva, a conta recorrente ativa exigiu 3 ações e 4 mensagens do Seu Zé. Com a sessão expirada foram 6 ações e 5 mensagens. O cadastro novo exigiu 10 ações e 6 mensagens. Até a avaliação, o percurso de Bruno exigiu 26 toques, incluindo 6 nos controles, e o de Mariana exigiu 19, também com 6 nos controles. Todas as contagens vieram da automação da interface. Nenhuma pessoa foi recrutada ou avaliada nesta revisão.
+
+## Matriz de aceite
+
+| Critério | Estado | Evidência e limite |
 | --- | --- | --- |
-| Node.js, domínio e conversa | 175 aprovados | 183 aprovados |
-| Auditoria independente N01–N24 e C01–C08 | 13 de 32 expectativas atendidas | 32 de 32 expectativas atendidas, com o JSON original intacto |
-| Navegador | 54 aprovados, 1 falha e 1 pulado | 57 aprovados, 0 falhas, 1 pulado |
-| Publicação | Script validado em repositório temporário | Teste em repositório temporário cobre build, inventário, troca de versões e preservação do checkout |
+| A01 · Contratação direta | Atendido | Mariana e Lia percorrem solicitação, aceite, reserva, conclusão, aprovação, pagamento, recibo e avaliação. Uma cobrança de R$ 190 gera uma comissão de R$ 28,50 e um repasse de R$ 161,50. |
+| A02 · Negociação | Atendido | As duas perspectivas revisam a proposta antes de enviar. Preço, centavos, horário, diagnóstico e rubricas acompanham o acordo. Os testes exercitam contraproposta, recusa, expiração, acesso, recarga e restauração da reserva anterior. Rubricas com política pendente interrompem a cobrança. |
+| A03 · Concorrência | Atendido | Três jornadas com duas abas exercitam contrapropostas sobre a mesma revisão, contas distintas na mesma vaga e pagamento simultâneo. Uma revisão, uma reserva e um repasse prevalecem. As operações conferem a titularidade e conservam a perspectiva da aba. |
+| A04 · Divergência | Atendido | Contestação bloqueia a cobrança, abre protocolo e devolve a composição revisada à aprovação do cliente. Ausência de resposta entra na fila e admite um lembrete persistente. O silêncio mantém o fechamento pendente. |
+| A05 · Provedor | Atendido no simulador | Falha, pausa, vencimento, nova tentativa, valor divergente e eventos repetidos ou fora de ordem foram exercitados. Em navegador houve recarga com pagamento pendente, falho, confirmado e liquidado, falha e reenvio de repasse, devolução anterior à transferência e conciliação posterior. Os lançamentos originais e suas reversões permanecem rastreáveis. |
+| A06 · Pro | Atendido no simulador | Mensalidade de R$ 39,90 em cobrança própria, acesso após confirmação, renovação manual, cancelamento, expiração e confirmação duplicada. O navegador verificou a reserva anterior, o conflito mostrado na prévia da agenda em lote e as duas competências pagas. O teste de domínio conferiu o retorno à agenda básica após quatro semanas. |
+| A07 · Oferta e perfil | Atendido | A busca exercita as três categorias em todos os municípios do catálogo, com resultados de zero a três profissionais, janela urgente, preço, ausência de resposta e recontratação. Cadastro habilitado, suspensão, prioridade inalterada pelo Pro e revalidação antes de enviar, aceitar e reservar têm cobertura. |
+| A08 · Contas | Atendido no recorte local | Cadastro, duplicidade, acesso incorreto, troca de conta, sessão lembrada, saída, recuperação descartável, recargas e modo volátil. Uma transação IndexedDB foi abortada durante a migração. A origem V4 sobreviveu e a recarga seguinte concluiu a cópia. A recuperação passou em dois motores. |
+| A09 · Região e mídia | Parcial | Catálogo IBGE, bairro homônimo, CEP inválido, ausente e fora do recorte, seleção manual e GPS simulado. O Chromium gravou com microfone sintético nas duas perspectivas e aceitou WAV após recusar um arquivo incompatível. Transcrição real em pt-BR, microfone físico e diálogos de permissão no aparelho continuam sem evidência. |
+| A10 · Ocorrências e reputação | Atendido | Falta posterior ao horário, protocolo único, retorno da equipe e reabertura. A avaliação elegível entra uma vez no cálculo. Uma contestação conserva a nota durante a análise. Na decisão a equipe registra o fundamento. A avaliação no mês seguinte preserva a competência financeira. |
+| A11 · Evidência | Atendido na verificação técnica | Repetição de cenários com identificadores distintos, exportação por lista positiva, denominadores por pedido, base nula, pseudônimos, origens e competências. O teste de navegador conferiu o relógio monotônico, o tempo ativo da Operação, ajuda e abandono por dificuldade após recarga. O coordenador fixa a inclusão antes de cada rodada humana. |
+| A12 · Visual | Parcial | Quatro dimensões de apresentação, temas claro, escuro e automático, contraste, teclado e foco. A Operação aceitou ação de teclado com ampliação CSS de 200%. Safari e Chrome em aparelhos físicos, zoom nativo, teclado virtual, TalkBack e VoiceOver dependem de equipamentos. |
+| A13 · Regressão | Parcial | Suítes de domínio e navegador abrangem as três jornadas até avaliação, múltiplos pedidos, interpretação conservadora, armazenamento indisponível, navegação relativa, temas, fila e rolagem. A repetição ampliada em Firefox e as verificações físicas de A12 permanecem abertas. |
+| A14 · Publicação | Verificado localmente | Build identificável, inventário SHA-256 e retorno à versão anterior verificados em cópias separadas. A conferência da URL pública e do mapeamento real permanece para uma publicação autorizada. |
 
-Na base de navegador, `git archive` substituiu o marcador de versão pelo SHA e a expectativa de “Versão local” falhou por causa dessa forma de extração. A suíte da retomada roda no checkout e o pacote é verificado separadamente. No Debian 13, Firefox excedeu o tempo de inicialização e WebKit acusou bibliotecas de sistema ausentes. O teste de compatibilidade desses motores foi pulado. O conjunto independente é um relatório com verificações limitadas de texto e estado. Por exemplo, C05 confirma que a visita está marcada para amanhã. O teste adicional avança o relógio, registra uma falta e verifica que repetir o relato conserva um só protocolo.
+## Evidências da apresentação
 
-Regressões específicas acrescentadas nesta rodada cobrem preço e vaga na mesma proposta, retorno após acesso nos dois lados da negociação, retomada de proposta/cobrança após recarga, intervalos sobrepostos, competência após avaliação no mês seguinte, ausência de cobrança de materiais e exclusão de IA e script do funil observado.
+Capturas técnicas em Chromium, com dados fictícios, preparadas a partir do pacote do build `0741b89`. O CSV usa o tipo de participante `script` e identifica separadamente as ações do provedor.
 
-### Capturas e métricas
-
-As capturas vieram do Chromium 151 no pacote do build `0e79be4`, com estados e dados fictícios. A jornada do recibo também verificou 19.000 centavos de pagamento, 2.850 de comissão e 16.150 de repasse confirmado no simulador. O [CSV de exemplo](v5-evidencias/exemplo-eventos.csv) contém um recorte dos eventos dessa execução técnica.
-
-- [Cliente · 360×640 · claro](v5-evidencias/cliente-360-claro.jpg)
-- [Profissional · 375×812 · escuro](v5-evidencias/profissional-375-escuro.jpg)
-- [Cliente e recibo · 412×915 · automático com sistema escuro](v5-evidencias/recibo-412-auto-escuro.jpg)
-- [Ocorrência aberta na Operação · 1280×860 · claro](v5-evidencias/operacao-1280-claro.jpg)
-
-A suíte de métricas até a reserva registrou 3 ações e 4 mensagens do Seu Zé para a conta recorrente ativa, 6 e 5 para a recorrente com sessão expirada, 10 e 6 para o cadastro novo. A jornada técnica até a avaliação registrou 26 toques no percurso de Bruno (16 cliente, 4 profissional, 6 controles) e 19 no de Mariana (9 cliente, 4 profissional, 6 controles). Esses números são contagens automatizadas de interface, sem observações de participantes.
-
-## Portões de aceite
-
-| Portão | Estado | Evidência e lacuna |
-| --- | --- | --- |
-| A01 · Contratação direta | Atendido | Jornada com Lia e R$ 190, aceite, confirmação, conclusão, aprovação, recibo, comissão de R$ 28,50, repasse de R$ 161,50 e uma avaliação. Testes de domínio e navegador. |
-| A02 · Negociação | Parcialmente atendido | R$ 155 às 16h, resposta pelo destinatário, contraproposta, validade, sessão e recarga exercitadas. O fluxo ainda precisa de revisão explícita antes do envio em toda entrada textual, negociação de outras rubricas e integração da remarcação pós-reserva com o acordo versionado. A reserva anterior continua ocupada durante a remarcação e é restaurada na recusa. |
-| A03 · Concorrência | Parcialmente atendido | Testes cobrem intervalo sobreposto, disputa de revisão na persistência, titularidade e a mesma cobrança clicada em duas abas reais, com um pagamento e um repasse. Falta a jornada integrada de duas abas disputando a revisão da proposta e duas contas disputando a reserva. |
-| A04 · Divergência | Parcialmente atendido | Contestação antes da cobrança, revisão corrigida, Operação e aprovação do cliente exercitadas. Falta lembrete persistente para ausência do cliente e seu encaminhamento completo à fila. |
-| A05 · Provedor | Parcialmente atendido | Falha, expiração, nova tentativa, evento duplicado ou fora de ordem, valor divergente e estorno nos dois momentos cobertos no domínio. Recarga coberta para cobrança aberta. Falta navegador em todos os estados e conciliação/reenvio de repasse pela operação. |
-| A06 · Pro | Parcialmente atendido | Cobrança separada, ativação pelo provedor, benefício, cancelamento, expiração e idempotência exercitados. Falta validar em navegador a renovação e os conflitos de agenda em lote com preservação da agenda já aplicada. |
-| A07 · Oferta e perfil | Parcialmente atendido | Busca regional, zero oferta, preferência explícita em pedidos urgentes, perfis de fábrica, habilitação, suspensão e perda de vaga têm cobertura. Faltam prova integrada de todos os tamanhos de oferta por recorte e revisão da revalidação de elegibilidade em todos os comandos. |
-| A08 · Contas | Parcialmente atendido | Cadastro, acesso, recarga, isolamento, sessão real, modo volátil, recuperação no domínio e migração têm cobertura. Faltam interrupção real da migração e recuperação completa em mais de um navegador. |
-| A09 · Região e mídia | Parcialmente atendido | Catálogo IBGE, seleção manual, fallback após erro, GPS e áudio local no Chromium. Um ensaio adicional em Chromium recusou arquivo incompatível e aceitou um WAV com prévia e envio. Faltam CEP verificável, transcrição local, gravação nas duas perspectivas e permissões em dispositivo real. |
-| A10 · Casos e reputação | Parcialmente atendido | Relato sem antecipar a falta, protocolo sem duplicata, contestação, retorno da equipe, avaliação única e competência de novembro preservada. Falta uma jornada completa de reabertura pelo titular e moderação de avaliação. |
-| A11 · Evidência | Parcialmente atendido | CSV, pseudônimos, origem, denominadores, base nula, valores por evento, exclusão de IA/script do funil e persistência isolada de cenários repetidos têm cobertura. Faltam tempos monotônicos e trilha de assistência, abandono e tempo ativo da operação para as rodadas. |
-| A12 · Visual | Parcialmente atendido | Quatro capturas e inspeção em Chromium, temas claro/escuro/automático, layout, contraste e teclado nos testes. Safari/WebKit, Firefox, zoom de 200%, teclado virtual, leitores de tela e aparelhos reais seguem sem homologação. |
-| A13 · Regressão | Parcialmente atendido | As suítes existentes conservam segurança, proteção de acesso, três jornadas até avaliação, retomada, múltiplos pedidos, navegação relativa e fallback de armazenamento. Falta repetir a verificação de compatibilidade nos motores indisponíveis. |
-| A14 · Publicação | Parcialmente atendido | Build identificável e `SHA256SUMS` verificados pelo teste local. A conferência da hospedagem, o teste pós-publicação e a restauração nela dependem de autorização e execução futuras. |
-
-### Ordem para continuar
-
-1. **Antes de rodada sem supervisão.** Concluir a revisão bilateral e integrar todas as formas de remarcação à mesma trilha versionada, incluindo o vencimento. Adicionar os ensaios integrados de concorrência e de revalidação de elegibilidade. Essas são condições de integridade dos pedidos.
-2. **Antes do roteiro financeiro completo.** Exercitar retry, divergência, reabertura e repasse após reload em todas as perspectivas. Manter a discussão D1 a D7 conforme a [arquitetura](arquitetura-v5.md#limites-das-decisões).
-3. **Antes de comparar participantes.** Completar a instrumentação de tempo e assistência, fixar critérios de inclusão e revisar instrumentação e CSV antes de qualquer coleta. A revisão desta entrega alterou textos com efeitos funcionais, como cadastro, pagamentos, propostas e suporte. Ainda falta o inventário integral de microtexto, rótulos e estados vazios.
-4. **Antes de homologar visual e mídia.** Repetir casos em Firefox, Safari/WebKit e celular real. Ampliar a revisão de zoom, leitores de tela, seleção de arquivo, permissões, importação e áudio nos dois papéis.
+- [Cliente em 360 × 640, tema claro](v5-evidencias/cliente-360-claro.jpg)
+- [Profissional em 375 × 812, tema escuro](v5-evidencias/profissional-375-escuro.jpg)
+- [Recibo em 412 × 915, tema automático com sistema escuro](v5-evidencias/recibo-412-auto-escuro.jpg)
+- [Operação em 1280 × 860, tema claro](v5-evidencias/operacao-1280-claro.jpg)
+- [Amostra do CSV de eventos do pagamento](v5-evidencias/exemplo-eventos.csv)
 
 ## Publicação manual
 
