@@ -74,16 +74,15 @@ test("percurso 1: término, aprovação, pagamento de teste, liquidação, repas
   const pedido = c.ateOServico();
   c.tocar("Concluí", "profissional");
   c.tocar("Manter R$ 190", "profissional");
-  c.tocar("Teve material", "profissional");
-  c.executar({ tipo: "texto", conversa: "profissional", texto: "40" });
-  assert.match(c.textos("profissional"), /Total: R\$ 230\. A comissão do Seu Zé é 15% da mão de obra \(R\$ 28,50\), e você recebe R\$ 201,50\./);
-  assert.match(c.textos("cliente"), /Mão de obra: R\$ 190\nMateriais: R\$ 40\nTotal: R\$ 230\. Está certo\?/);
+  c.tocar("Só mão de obra", "profissional");
+  assert.match(c.textos("profissional"), /Total: R\$ 190\. Comissão de R\$ 28,50\. Repasse previsto: R\$ 161,50/);
+  assert.match(c.textos("cliente"), /Mão de obra: R\$ 190\nTotal: R\$ 190\. Está certo\?/);
   assert.equal(c.pedido(pedido.id).estado, "reserved", "sem aprovação, nada conclui nem cobra");
   assert.deepEqual(Object.keys(c.sessao.financeiro.cobrancas), []);
   c.tocar("Está certo", "cliente");
   assert.equal(c.pedido(pedido.id).estado, "completed");
   const cobranca = Object.values(c.sessao.financeiro.cobrancas)[0];
-  assert.equal(cobranca.valor, 23000);
+  assert.equal(cobranca.valor, 19000);
   assert.equal(cobranca.estado, "pendente");
   assert.ok(c.ultimas.some((item) => item.acoes.some((acao) => acao.comando.tipo === "abrir_pagamento" && acao.comando.cobrancaId === cobranca.id)));
   c.executar({ tipo: "pagamento", acao: "pagar", cobrancaId: cobranca.id });
@@ -92,9 +91,9 @@ test("percurso 1: término, aprovação, pagamento de teste, liquidação, repas
   const fin = c.sessao.financeiro;
   assert.equal(fin.cobrancas[cobranca.id].estado, "liquidada");
   const valores = Object.fromEntries(fin.lancamentos.map((item) => [item.tipo, item.valor]));
-  assert.deepEqual(valores, { comissao_reconhecida: 2850, obrigacao_profissional: 20150, pagamento_recebido: 23000, comissao_recebida: 2850, repasse: 20150 });
-  assert.ok(c.sessao.mensagens.some((item) => /Recibo de teste RC-C\d+ · R\$ 230 · SEM VALOR FINANCEIRO/.test(item.texto)));
-  assert.ok(c.sessao.mensagens.some((item) => item.conversa === "profissional" && /Repasse de R\$ 201,50 confirmado/.test(item.texto)));
+  assert.deepEqual(valores, { comissao_reconhecida: 2850, obrigacao_profissional: 16150, pagamento_recebido: 19000, comissao_recebida: 2850, repasse: 16150 });
+  assert.ok(c.sessao.mensagens.some((item) => /Recibo de teste RC-C\d+ · R\$ 190 · SEM VALOR FINANCEIRO/.test(item.texto)));
+  assert.ok(c.sessao.mensagens.some((item) => item.conversa === "profissional" && /Repasse de R\$ 161,50 confirmado/.test(item.texto)));
   c.tocar("5 Excelente", "cliente");
   assert.equal(Object.values(c.sessao.avaliacoes).length, 1, "avaliação verificável, uma por pedido");
   const tipos = c.sessao.eventos.map((item) => item.tipo);
@@ -417,4 +416,33 @@ test("A02: contraproposta após acesso mantém o horário da revisão respondida
   const revisao = Object.values(c.sessao.propostas).at(-1);
   assert.equal(revisao.maoDeObra, 17000);
   assert.equal(revisao.vaga.inicio, pedido.vaga.inicio);
+});
+
+test("D1: fechamento com material guarda a composição sem criar cobrança ou comissão", () => {
+  const c = new Conversa();
+  const pedido = c.ateOServico();
+  c.tocar("Concluí", "profissional");
+  c.tocar("Manter R$ 190", "profissional");
+  c.tocar("Teve material", "profissional");
+  c.executar({ tipo: "texto", conversa: "profissional", texto: "40" });
+  const fechamento = Object.values(c.sessao.financeiro.fechamentos)[0];
+  assert.equal(fechamento.composicao.itens.materiais, 4000);
+  c.tocar("Está certo", "cliente");
+  assert.match(c.textos("cliente"), /política.*pendente/i);
+  assert.equal(c.pedido(pedido.id).estado, "reserved");
+  assert.deepEqual(Object.values(c.sessao.financeiro.cobrancas), []);
+  assert.deepEqual(c.sessao.financeiro.lancamentos, []);
+});
+
+test("A10: avaliação em dezembro preserva a competência de novembro", () => {
+  const pedidos = require("../public/js/pedidos.js");
+  const model = require("../public/js/model.js");
+  const novembro = clock.interpretarRelogio("2026-11-30T12:00");
+  const dezembro = clock.interpretarRelogio("2026-12-01T12:00");
+  const pedido = model.criarPedido("P1", {
+    profissionalId: "h4", estado: "completed", valorFinal: 190, avaliacao: 5,
+    atualizadoEm: dezembro, eventos: [{ tipo: "completed", em: novembro, por: "cliente" }],
+  });
+  assert.equal(pedidos.ganhosDoMes([pedido], "h4", novembro, config).liquido, 161.5);
+  assert.equal(pedidos.ganhosDoMes([pedido], "h4", dezembro, config).total, 0);
 });

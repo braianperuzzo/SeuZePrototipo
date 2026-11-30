@@ -531,7 +531,7 @@
         regiao: conta.regiao,
         historico: repositorio.historico(ctx.s.pedidos, conta).filter((item) => item.estado === "completed").map((item) => ({
           pedidoId: item.id, profissionalId: item.profissionalId, problemaId: item.problemaId, categoria: item.categoria,
-          concluidoEm: item.atualizadoEm, avaliacao: item.avaliacao,
+          concluidoEm: repositorio.concluidoEm(item), avaliacao: item.avaliacao,
         })),
       };
     }
@@ -3776,7 +3776,7 @@
       proMsg(ctx, ctx.s.proAtivo, "Neste mês você ainda não tem serviço concluído pelo Seu Zé.");
       return;
     }
-    proBotoes(ctx, ctx.s.proAtivo, `Neste mês: ${quantos} ${quantos === 1 ? "serviço concluído" : "serviços concluídos"}, ${moeda(resumo.total, true)} de valor final. Comissão (${Math.round(ctx.config.COMISSAO * 100)}%): ${moeda(resumo.comissao, true)}. Você recebe: ${moeda(resumo.liquido, true)}.`, [
+    proBotoes(ctx, ctx.s.proAtivo, `Neste mês: ${quantos} ${quantos === 1 ? "serviço concluído" : "serviços concluídos"}, ${moeda(resumo.total, true)} de valor final. Comissão (${Math.round(ctx.config.COMISSAO * 100)}%): ${moeda(resumo.comissao, true)}. Líquido estimado: ${moeda(resumo.liquido, true)}.`, [
       { titulo: "Ver detalhes", comando: { tipo: "pro_conta_ganhos" } },
     ], null, { longa: true });
   }
@@ -3862,7 +3862,7 @@
       return;
     }
     if (intencao === "comissao" || (PRO.pagamento.test(normal) && !conta)) {
-      proMsg(ctx, proId, `A comissão do Seu Zé é ${ctx.config.PERCENTUAL_COMISSAO}% da mão de obra aprovada pelo cliente (com deslocamento e adicionais, menos descontos). Materiais discriminados ficam fora. Não há mensalidade obrigatória; o Plano Pro é opcional.`);
+      proMsg(ctx, proId, `A comissão do Seu Zé é ${ctx.config.PERCENTUAL_COMISSAO}% nos atendimentos só com mão de obra aprovada. A política para materiais e outros valores está em estudo. Não há mensalidade obrigatória; o Plano Pro é opcional.`);
       return;
     }
     // V5 (D4): Plano Pro de verdade na demonstração (assinar, indicadores, agenda em lote, cancelar).
