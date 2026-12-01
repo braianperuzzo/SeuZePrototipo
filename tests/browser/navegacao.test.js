@@ -157,6 +157,28 @@ async function tocar(pagina, nome) {
   await esperarRespostas(pagina);
 }
 
+async function registrarContestacao(pagina) {
+  await tocar(pagina, "Tem algo errado");
+  await tocar(pagina, "Contestar valor");
+  const flow = pagina.locator("#flow");
+  await flow.getByLabel("Motivo", { exact: true }).selectOption("diferente");
+  await flow.getByRole("button", { name: "Registrar", exact: true }).click();
+  await pagina.clock.runFor(500);
+  await esperarRespostas(pagina);
+}
+
+async function justificarComposicao(pagina) {
+  await controleDemo(pagina, /^Lia Nunes/);
+  await tocar(pagina, "Justificar valor");
+  await tocar(pagina, "Abrir revisão");
+  const flow = pagina.locator("#flow");
+  await flow.getByLabel("Justificativa").selectOption("escopo");
+  await tocar(pagina, "Conferir revisão");
+  await tocar(pagina, "Enviar revisão");
+  await esperarRespostas(pagina);
+  await controleDemo(pagina, "Cliente");
+}
+
 async function escolherNaLista(pagina, rotulo, linha) {
   await botao(pagina, rotulo).last().click();
   const folha = pagina.locator("#folha");
@@ -816,26 +838,31 @@ test("foto antes da busca pede descrição; depois do envio vai para o profissio
 });
 
 // V5: terceira perspectiva, a da Operação ZeTech, com as mesmas regras e registros da conversa.
-test("Operação ZeTech: filas visíveis e uma contestação resolvida pela equipe chega às duas conversas", async () => {
+test("Operação ZeTech: filas visíveis e proposta mediada aguarda as duas partes", async () => {
   await abrir(async (pagina) => {
     await cenario(pagina, "Pós-serviço: valor, pagamento e avaliação");
-    await tocar(pagina, "Tem algo errado");
-    await verTexto(pagina, /protocolo ZT-\d{4}-\d{4}/);
+    await registrarContestacao(pagina);
+    await verTexto(pagina, /protocolo ZT-\d{4}-\d{4}/i);
+    await tocar(pagina, "Pedir ajuda");
     await controleDemo(pagina, "Operação ZeTech");
     const tela = pagina.locator("#tela-operacao");
     assert.equal(await tela.isVisible(), true);
     assert.equal(await pagina.locator("#tela-conversa").isVisible(), false);
     await verTextoEm(tela, /Divergência de valor/);
     await verTextoEm(tela, /Indicadores de \d{4}-\d{2}/);
-    await tela.getByRole("button", { name: "Analisar" }).click();
-    await esperarRespostas(pagina);
     await verTextoEm(tela, /Em análise/);
-    await tela.getByRole("button", { name: "Manter valor" }).click();
+    await tela.getByLabel("Justificativa").selectOption("conciliacao");
+    await tela.locator("summary", { hasText: "Preparar proposta mediada" }).click();
+    await tela.getByRole("button", { name: "Enviar proposta ao prestador" }).click();
     await esperarRespostas(pagina);
-    await verTextoEm(tela, /Resolvida/);
+    await verTextoEm(tela, /Prestador responde à proposta/);
+    await controleDemo(pagina, /^Lia Nunes/);
+    await tocar(pagina, "Aceitar proposta da ZeTech");
     await controleDemo(pagina, "Cliente");
-    await verTexto(pagina, /Equipe ZeTech/);
-    await verTexto(pagina, /Está certo\?/);
+    await tocar(pagina, "Continuo sem concordar");
+    await controleDemo(pagina, "Operação ZeTech");
+    await verTextoEm(tela, /ZeTech acompanha/);
+    assert.equal(await pagina.evaluate(() => Object.keys(SeuZe.app.sessao().financeiro.cobrancas).length), 0);
   }, { busca: QUARTA });
 });
 
@@ -1046,6 +1073,59 @@ test("A03: a mesma cobrança paga em duas abas gera um pagamento e um repasse", 
     }
     assert.equal(Object.values(financeiro.repasses)[0].estado, "confirmado");
     await outra.close();
+  }, { http: true, busca: QUARTA });
+});
+
+test("V6-08: duas abas disputam aceite e mediação da mesma revisão após recarga", async () => {
+  await abrir(async (pagina, contexto) => {
+    await cenario(pagina, "Pós-serviço: valor, pagamento e avaliação");
+    await registrarContestacao(pagina);
+    await justificarComposicao(pagina);
+    await pagina.evaluate(() => SeuZe.app.gravado());
+    const outra = await abrirSegundaAba(pagina, contexto);
+    await esperarRespostas(outra);
+    const aprovar = await botao(pagina, "Aprovar valor revisado").last().elementHandle();
+    const discordar = await botao(outra, "Continuo sem concordar").last().elementHandle();
+    assert.ok(await aprovar.isEnabled() && await discordar.isEnabled());
+    await Promise.all([aprovar.dispatchEvent("click"), discordar.dispatchEvent("click")]);
+    await Promise.all([pagina, outra].map((aba) => aba.evaluate(() => SeuZe.app.gravado())));
+    await recarregar(pagina);
+    const { casos, tipos, total } = await pagina.evaluate(() => {
+      const s = SeuZe.app.sessao();
+      return { casos: Object.values(s.ocorrencias), tipos: s.eventos.map(e => e.tipo), total: Object.values(s.financeiro.cobrancas).length };
+    });
+    assert.equal(casos.length, 1);
+    assert.equal(tipos.filter((tipo) => tipo === "conclusao_fisica").length, 1);
+    assert.equal(tipos.filter((tipo) => ["valor_aprovado", "divergencia_persistente"].includes(tipo)).length, 1);
+    assert.equal(total, casos[0].status === "resolvida" ? 1 : 0);
+    await outra.close();
+  }, { http: true, busca: QUARTA });
+});
+
+test("V6-08: sessão vencida retoma revisão na conta do prestador e recusa controle histórico", async () => {
+  await abrir(async (pagina) => {
+    await cenario(pagina, "Pós-serviço: valor, pagamento e avaliação");
+    await registrarContestacao(pagina);
+    await controleDemo(pagina, /^Lia Nunes/);
+    await controleDemo(pagina, "Expirar sessão agora");
+    await tocar(pagina, "Corrigir valor");
+    await restaurarAcesso(pagina);
+    await tocar(pagina, "Abrir revisão");
+    const flow = pagina.locator("#flow");
+    assert.equal(await flow.getByLabel("Mão de obra (R$)").inputValue(), "190");
+    await flow.getByLabel("Mão de obra (R$)").fill("182,50");
+    await flow.getByLabel("Justificativa").selectOption("erro");
+    await tocar(pagina, "Conferir revisão");
+    await verTextoEm(flow, /Total revisado: R\$ 182,50/);
+    await tocar(pagina, "Enviar revisão");
+    await esperarRespostas(pagina);
+    await controleDemo(pagina, "Cliente");
+    assert.equal(await botao(pagina, "Está certo").last().isEnabled(), false);
+    await controleDemo(pagina, /^Helena Martins/);
+    assert.equal(await botao(pagina, "Aprovar valor revisado").count(), 0);
+    await controleDemo(pagina, /^Mariana Alves/);
+    await tocar(pagina, "Aprovar valor revisado");
+    assert.equal(await pagina.evaluate(() => Object.values(SeuZe.app.sessao().financeiro.cobrancas)[0].valor), 18250);
   }, { http: true, busca: QUARTA });
 });
 
@@ -2042,14 +2122,17 @@ test("V6-05: pagamento do Pro retoma na mesma conta após recarga e sessão expi
 test("A12: a Operação mantém filas e botões acessíveis com ampliação de 200%", async () => {
   await abrir(async (pagina) => {
     await cenario(pagina, "Pós-serviço: valor, pagamento e avaliação");
-    await tocar(pagina, "Tem algo errado");
+    await registrarContestacao(pagina);
+    await tocar(pagina, "Pedir ajuda");
     await controleDemo(pagina, "Operação ZeTech");
     await pagina.evaluate(() => { document.documentElement.style.zoom = "2"; });
     const tela = pagina.locator("#tela-operacao");
-    await tela.getByRole("button", { name: "Analisar" }).focus();
+    await tela.getByLabel("Justificativa").selectOption("conciliacao");
+    await tela.getByRole("button", { name: "Registrar manifestação" }).focus();
     await pagina.keyboard.press("Enter");
     await esperarRespostas(pagina);
     await verTextoEm(tela, /Em análise/);
+    await verTextoEm(tela, /Acompanhamento da ZeTech/);
     assert.ok(await pagina.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
   }, { http: true, largura: 1280, altura: 860, busca: QUARTA });
 });
@@ -2095,17 +2178,15 @@ test("A05: recarga entre confirmação e liquidação e devolução antes do rep
     await pagina.clock.runFor(920);
     await aguardarGravacao();
     assert.equal(Object.values((await estado()).cobrancas)[0].estado, "liquidada");
-    await recarregar(pagina);
-    // Antes da resposta do repasse, o cliente pede conferência e a operação bloqueia a transferência.
-    await pagina.locator("#campo").fill("quero pedir estorno");
-    await pagina.locator("#campo").press("Enter");
-    await aguardarGravacao();
-    // O controle do provedor permite manter o repasse pendente durante a conversa.
+    // Fixe o estado antes que a recarga e a digitação avancem o relógio do simulador.
     await pagina.locator("#barra-demo-abrir").click();
     await (await demo.botao(pagina, "Pausar confirmações")).click();
-    await esperarRespostas(pagina);
-    await fecharPainel(pagina);
+    await aguardarGravacao();
+    await recarregar(pagina);
+    assert.equal(Object.values((await estado()).repasses)[0].estado, "pendente");
+    await digitar(pagina, "quero pedir estorno");
     await tocar(pagina, "Solicitar análise");
+    assert.equal(Object.values((await estado()).repasses)[0].estado, "bloqueado");
     await controleDemo(pagina, "Operação ZeTech");
     await tocar(pagina, "Aprovar devolução");
     await recarregar(pagina);

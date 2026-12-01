@@ -999,14 +999,19 @@
     ui.operacao.renderizar({
       estado: store.estadoOperacao(),
       aoAgir: (acao) => {
-        const { campo, ...dados } = acao;
-        if (campo) {
-          dados.maoDeObra = Number(campo.value.trim().replace(",", "."));
-          if (!/^\d{1,4}(?:[,.]\d{1,2})?$/.test(campo.value.trim()) || !SeuZe.model.valorValido(dados.maoDeObra)) {
-            ui.folhas.aviso("Informe a mão de obra entre R$ 50 e R$ 2.000, com até duas casas decimais.");
-            campo.focus();
+        const { campos, ...dados } = acao;
+        for (const [nome, campo] of Object.entries(campos || {})) dados[nome] = campo.value;
+        if (dados.acao === "propor_mediacao") {
+          const revisao = SeuZe.flows.comporRevisao(dados, null, false);
+          if (!revisao.ok) {
+            ui.folhas.aviso(revisao.erro);
+            campos[revisao.campo]?.focus();
             return;
           }
+        } else if (campos?.justificativa && !dados.justificativa) {
+          ui.folhas.aviso("Escolha uma justificativa.");
+          campos.justificativa.focus();
+          return;
         }
         const resultado = store.entrada({ tipo: "operacao", ...dados });
         processar(resultado);
@@ -1160,7 +1165,7 @@
     },
     avancar24: () => {
       relogio.avancarPara(relogio.agoraMs() + 24 * 60 * clock.MINUTO);
-      store.entrada({ tipo: "sistema", acao: "perspectiva", perspectiva: perspectiva() });
+      processar(store.entrada({ tipo: "prazos" }));
       atualizarSeparadores();
       ui.folhas.aviso("Relógio da demonstração avançou 24 horas.");
       atualizarDemo();
@@ -1226,7 +1231,10 @@
   }
 
   function conferirPrazos() {
-    if (Object.values(store.sessao().propostas || {}).some((p) => p.estado === "enviada" && p.validaAte <= relogio.agoraMs())) {
+    const sessao = store.sessao();
+    const agora = relogio.agoraMs();
+    if (Object.values(sessao.propostas || {}).some((p) => p.estado === "enviada" && p.validaAte <= agora)
+        || SeuZe.conversaPagamento.casosParaLembrar(sessao, agora, config).length) {
       processar(store.entrada({ tipo: "prazos" }));
     }
   }
@@ -1256,6 +1264,7 @@
   mostrarConversa();
   avisarArmazenamento();
   retomarProvedor();
+  conferirPrazos();
 
   // Ganchos somente para inspeção nos testes automatizados (sem dados pessoais).
   SeuZe.app = {

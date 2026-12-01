@@ -17,6 +17,7 @@
   const contas = dep("contas", "./contas.js");
   const model = dep("model", "./model.js");
   const financeiro = dep("financeiro", "./negocio/financeiro.js");
+  const ocorrencias = dep("ocorrencias", "./negocio/ocorrencias.js");
   const repositorio = dep("pedidos", "./pedidos.js");
 
   const DIA_MS = 24 * 3600 * 1000;
@@ -46,7 +47,9 @@
     }
     const itens = [];
     for (const pedido of lista) {
-      if (dados.tipo === "cliente" && pedido.estado === "draft" && pedido.ofertasAnteriores?.length) itens.push({ pedidoId: pedido.id, tipo: "busca" });
+      const casoAtivo = ocorrencias.lista(sessao).some((caso) => caso.pedidoId === pedido.id && caso.status !== "resolvida" && ["divergencia_valor", "servico_incompleto"].includes(caso.motivo));
+      if (casoAtivo) itens.push({ pedidoId: pedido.id, tipo: "ocorrencia" });
+      else if (dados.tipo === "cliente" && pedido.estado === "draft" && pedido.ofertasAnteriores?.length) itens.push({ pedidoId: pedido.id, tipo: "busca" });
       else if (tipos[pedido.estado]) itens.push({ pedidoId: pedido.id, tipo: tipos[pedido.estado] });
       else if (dados.tipo === "cliente" && pedido.estado === "completed") {
         const cobranca = sessao.financeiro && financeiro.cobrancaVigente(sessao.financeiro, pedido.id);

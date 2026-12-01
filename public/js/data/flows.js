@@ -326,7 +326,38 @@
     ],
   };
 
-  const lista = Object.freeze([cadastroCliente, acesso, contaCliente, cadastroProfissional, contaProfissional]);
+  const contestacaoValor = {
+    id: "contestacao_valor", titulo: "Conferir valor", exigeSessao: true, telas: [{
+      id: "motivo", titulo: "Motivo da contestação",
+      componentes: [
+        { tipo: "TextBody", texto: "{{resumo}}" },
+        { tipo: "Dropdown", nome: "motivo", rotulo: "Motivo", obrigatorio: true, fonte: "motivos" },
+        { tipo: "TextInput", entrada: "text", formato: "livre", nome: "descricao", rotulo: "Detalhes (opcional)", maximo: 120, ocultoSe: "reabertura" },
+        { tipo: "TextCaption", texto: "Os detalhes ficam nesta aba. Evite informar dados pessoais.", ocultoSe: "reabertura" },
+      ],
+      rodape: { rotulo: "Registrar", acao: { tipo: "complete", campos: ["motivo", "descricao"] } },
+    }],
+  };
+
+  const camposValor = [["maoDeObra", "Mão de obra (R$)"], ["deslocamento", "Deslocamento (R$)"], ["adicionais", "Adicionais (R$)"], ["materiais", "Materiais (R$)"], ["desconto", "Desconto (R$)"]];
+  const camposRevisao = [...camposValor.map(([nome]) => nome), "justificativa"];
+  const revisaoValor = {
+    id: "revisao_valor", titulo: "Revisar composição", exigeSessao: true, telas: [{
+      id: "editar", titulo: "Revisar composição",
+      componentes: [
+        { tipo: "TextBody", texto: "{{resumo}}" },
+        ...camposValor.map(([nome, rotulo]) => ({ tipo: "TextInput", entrada: "text", formato: "moeda", nome, inicial: nome, rotulo, obrigatorio: true, ocultoSe: "manter" })),
+        { tipo: "Dropdown", nome: "justificativa", rotulo: "Justificativa", obrigatorio: true, fonte: "justificativas" },
+      ],
+      rodape: { rotulo: "Conferir revisão", acao: { tipo: "data_exchange", nome: "previa_revisao", tela: "conferir", campos: camposRevisao } },
+    }, {
+      id: "conferir", titulo: "Confira antes de enviar",
+      componentes: [{ tipo: "TextBody", fonte: "previa" }],
+      rodape: { rotulo: "Enviar revisão", acao: { tipo: "complete", campos: camposRevisao } },
+    }],
+  };
+
+  const lista = Object.freeze([cadastroCliente, acesso, contaCliente, cadastroProfissional, contaProfissional, contestacaoValor, revisaoValor]);
 
   const definicoesFlows = Object.freeze({
     lista,

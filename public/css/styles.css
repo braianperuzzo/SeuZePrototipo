@@ -607,7 +607,7 @@ h1, h2, h3, p { margin: 0; }
   gap: 8px;
   margin-top: 8px;
 }
-.operacao-botao, .operacao-campo input {
+.operacao-botao, .operacao-campo input, .operacao-campo select {
   min-height: 44px;
   padding: 8px 12px;
   border: 1px solid var(--wa-campo-borda);
@@ -625,7 +625,9 @@ h1, h2, h3, p { margin: 0; }
   min-width: 0;
   font-size: .875rem;
 }
-.operacao-campo input { min-width: 0; width: 100%; }
+.operacao-campo input, .operacao-campo select { min-width: 0; width: 100%; }
+.operacao-acoes details { flex-basis: 100%; max-width: 100%; }
+.operacao-acoes summary { cursor: pointer; padding-block: .5rem; }
 
 .lista-conversas { overflow-y: auto; }
 .item-conversa {

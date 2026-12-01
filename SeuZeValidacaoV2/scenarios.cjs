@@ -400,48 +400,61 @@ module.exports = [
   },
   {
     id: "contestacao-valor-operacao",
-    title: "Contestar o valor e receber a resolução simulada da Operação",
+    title: "Mediar uma contestação com aceite do prestador e do cliente",
     persona: "Mariana e Lia, perfis fictícios, com atendimento já preparado após o serviço",
     sourceFeedback: [
-      "Roteiro solicitado: contestação de valor resolvida pela Operação e comunicada às partes."
+      "Divergência persistente, proposta mediada e aceite identificado das duas partes."
     ],
     run: async h => {
       await prepare(h, "Pós-serviço: valor, pagamento e avaliação");
       h.note("O cenário começa com atendimento preparado após o serviço. Seus eventos de preparação não provam uma jornada completa executada nesta rodada.");
       await h.capture("cliente_antes_de_contestar_valor");
-      await h.click("Tem algo errado");
-      await h.check("A contestação informa um protocolo ao cliente",
-        /protocolo ZT-\d{4}-\d{4}/.test(await h.readText()));
+      await h.contestarValor();
+      await h.check("A contestação informa um protocolo ao cliente", /protocolo ZT-\d{4}-\d{4}/i.test(await h.readText()));
       let state = await h.state();
       const caso = values(state.sessao.ocorrencias).filter(item => item.status === "aberta").at(-1);
       await h.check("A contestação cria uma ocorrência aberta", Boolean(caso));
       await h.capture("contestacao_aberta_com_protocolo");
+      await h.profile(/^Lia Nunes/);
+      await h.revisarValor(null, "escopo");
+      state = await h.state();
+      const justificada = values(state.sessao.financeiro.fechamentos).at(-1);
+      await h.check("Prestadora justifica a composição sem alterar os valores", justificada.autor === "profissional" && justificada.justificativa === "escopo"
+        && justificada.composicao.total === state.sessao.financeiro.fechamentos[caso.contestadaId].composicao.total);
+      await h.control("Cliente");
+      await h.click("Continuo sem concordar");
       await h.control("Operação ZeTech");
       const operation = h.page.locator("#tela-operacao");
       await h.check("A Operação exibe a divergência de valor",
         await operation.isVisible() && /Divergência de valor/.test(await operation.innerText()));
       await h.capture("operacao_recebe_contestacao");
-      await h.click("Analisar", operation);
       state = await h.state();
       await h.check("A ocorrência passa para análise",
         state.sessao.ocorrencias?.[caso.id]?.status === "em_analise");
-      await h.click("Manter valor", operation);
+      const card = operation.locator(".operacao-cartao").filter({ hasText: caso.protocolo });
+      await card.getByLabel("Justificativa").selectOption("conciliacao");
+      await card.locator("summary").click();
+      await card.getByLabel("Mão de obra (R$)").fill("185");
+      await h.click("Enviar proposta ao prestador", card);
       state = await h.state();
-      const resolved = state.sessao.ocorrencias?.[caso.id];
-      await h.check("A decisão simulada resolve a ocorrência mantendo o valor",
-        resolved?.status === "resolvida" && resolved.decisao?.codigo === "valor_mantido");
-      await h.capture("operacao_registra_resolucao");
-      await h.control("Cliente");
-      const clientText = await h.readText();
-      await h.check("O cliente recebe a resolução da equipe e pode conferir o valor novamente",
-        /Equipe ZeTech/.test(clientText) && /Está certo\?/.test(clientText)
-          && clientText.includes(caso.protocolo));
-      await h.capture("resolucao_entregue_ao_cliente");
+      const proposta = values(state.sessao.financeiro.fechamentos).at(-1);
+      await h.check("Proposta de autoria da Operação permanece aberta e sem cobrança", proposta.autor === "operador" && proposta.estado === "proposta"
+        && !proposta.respostaProfissional && state.sessao.ocorrencias[caso.id].proximoPasso === "aceite_prestador" && values(state.sessao.financeiro.cobrancas).length === 0);
+      await h.capture("operacao_registra_proposta");
       await h.profile(/^Lia Nunes/);
-      const professionalText = await h.readText();
-      await h.check("A profissional recebe a comunicação da equipe com o mesmo protocolo",
-        /Equipe ZeTech/.test(professionalText) && professionalText.includes(caso.protocolo));
-      await h.capture("resolucao_entregue_a_profissional");
+      await h.click("Aceitar proposta da ZeTech");
+      state = await h.state();
+      await h.check("Só a prestadora registra o próprio aceite", state.sessao.financeiro.fechamentos[proposta.id].respostaProfissional?.autorId === caso.partes[1]
+        && state.sessao.financeiro.fechamentos[proposta.id].respostaProfissional?.aceitar === true && state.sessao.ocorrencias[caso.id].proximoPasso === "cliente");
+      await h.control("Cliente");
+      await h.capture("cliente_confere_proposta_mediada");
+      await h.click("Aprovar valor revisado");
+      state = await h.state();
+      const resolvida = state.sessao.ocorrencias[caso.id];
+      await h.check("Titular aceita a proposta, encerra o caso e habilita um Pix de R$ 185", resolvida.status === "resolvida"
+        && resolvida.decisao?.autorId === caso.autorId && resolvida.decisao?.revisaoId === proposta.id
+        && values(state.sessao.financeiro.cobrancas).length === 1 && values(state.sessao.financeiro.cobrancas)[0].valor === 18500);
+      await h.check("A mediação não repete conclusão física", state.sessao.eventos.filter(e => e.pedidoId === caso.pedidoId && e.tipo === "conclusao_fisica").length === 1);
     }
   }
 ];

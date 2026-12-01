@@ -18,6 +18,10 @@
 
   const SITUACOES = { em_analise: "Em análise", pendencia: "Com pendência", aprovado: "Aprovado", rejeitado: "Não aprovado", suspenso: "Suspenso", inativo: "Inativo" };
   const STATUS = { aberta: "Aberta", em_analise: "Em análise", aguardando_parte: "Aguardando uma das partes", aguardando_provedor: "Aguardando o provedor", resolvida: "Resolvida" };
+  const PASSO = { prestador: "Prestador revisa o valor", cliente: "Cliente confere a revisão", aceite_prestador: "Prestador responde à proposta", operacao: "ZeTech acompanha", financeiro: "ZeTech confere o pagamento" };
+  const SITUACAO_FINANCEIRA = { pendente: "pendente", confirmada: "confirmada", liquidada: "liquidada", falhou: "falhou", expirada: "expirada", cancelada: "cancelada", estornada: "estornada",
+    aguardando_liquidacao: "aguarda liquidação", bloqueado: "bloqueado", confirmado: "confirmado", cancelado: "cancelado" };
+  const SITUACAO_REVISAO = { contestado: "Contestada", proposta: "Aguarda prestador", recusada: "Proposta encerrada" };
   const pct = (razao) => (razao && razao.valor !== null ? `${Math.round(razao.valor * 1000) / 10}% (${razao.numerador}/${razao.denominador})` : "sem dados");
 
   let aoAgir = null;
@@ -66,22 +70,11 @@
   }
 
   function caso(item) {
+    if (item.motivo === "divergencia_valor") return divergenciaValor(item);
     const botoes = [];
     if (item.status === "aberta") botoes.push(botao("Analisar", { acao: "analisar", ocorrenciaId: item.id }));
     if (item.status !== "resolvida") {
-      if (item.motivo === "divergencia_valor") {
-        botoes.push(botao("Manter valor", { acao: "decidir", ocorrenciaId: item.id, decisao: "valor_mantido" }));
-        // Valor corrigido da mão de obra, combinado pela equipe com as partes.
-        const rotulo = el("label", "operacao-campo", "Mão de obra corrigida (R$)");
-        const campo = el("input");
-        campo.type = "text";
-        campo.inputMode = "decimal";
-        campo.maxLength = 7;
-        campo.value = item.maoDeObra ? String(item.maoDeObra).replace(".", ",") : "";
-        rotulo.appendChild(campo);
-        botoes.push(rotulo);
-        botoes.push(botao("Corrigir valor", { acao: "decidir", ocorrenciaId: item.id, decisao: "valor_corrigido", campo }));
-      } else if (item.motivo === "contestacao_avaliacao") {
+      if (item.motivo === "contestacao_avaliacao") {
         botoes.push(botao("Manter avaliação", { acao: "decidir", ocorrenciaId: item.id, decisao: "nota_confirmada" }));
         botoes.push(botao("Retirar por pedido incorreto", { acao: "decidir", ocorrenciaId: item.id, decisao: "nota_pedido_incorreto" }));
       } else if (item.motivo === "devolucao" && !item.devolucaoDecidida) {
@@ -96,6 +89,58 @@
       `${item.protocolo} · ${item.motivoTexto}`, `Situação: ${STATUS[item.status] || item.status}`,
       item.cliente || item.profissional ? `Pedido ${item.pedidoId}: ${item.cliente || ""} com ${item.profissional || ""}` : null,
       item.valor ? `Valor informado: ${item.valor}` : null, bloqueio, item.decisao ? `Decisão: ${item.decisao}` : null,
+    ], botoes);
+  }
+
+  function divergenciaValor(item) {
+    const botoes = [];
+    if (item.status !== "resolvida" && item.itens) {
+      const base = { ocorrenciaId: item.id, versaoCaso: item.versaoCaso, fechamentoId: item.fechamentoId };
+      const rotulo = el("label", "operacao-campo", "Justificativa");
+      const justificativa = el("select");
+      for (const [value, titulo] of Object.entries(SeuZe.ocorrencias.JUSTIFICATIVAS)) {
+        const opcao = el("option", null, titulo);
+        opcao.value = value;
+        justificativa.appendChild(opcao);
+      }
+      justificativa.selectedIndex = -1;
+      rotulo.appendChild(justificativa);
+      botoes.push(rotulo, botao("Registrar manifestação", { ...base, acao: "registrar_manifestacao", campos: { justificativa } }));
+      if (item.fase === "operacao" && item.trataPagamento) botoes.push(botao("Encaminhar pagamento", { ...base, acao: "encaminhar_financeiro", campos: { justificativa } }));
+      if (item.fase === "financeiro" && item.podeRetomarMediacao) botoes.push(botao("Retomar mediação", { ...base, acao: "retomar_mediacao", campos: { justificativa } }));
+      if (!item.fase || item.fase === "operacao") {
+        botoes.push(botao("Pedir esclarecimentos", { ...base, acao: "solicitar_esclarecimentos", campos: { justificativa } }),
+          botao("Orientar revisão", { ...base, acao: "orientar_revisao", campos: { justificativa } }));
+        const proposta = el("details");
+        proposta.appendChild(el("summary", null, "Preparar proposta mediada"));
+        const campos = { justificativa };
+        for (const [rubrica, nome] of Object.entries(SeuZe.financeiro.NOMES_RUBRICAS)) {
+          const etiqueta = el("label", "operacao-campo", `${nome} (R$)`);
+          const campo = el("input");
+          campo.inputMode = "decimal";
+          campo.maxLength = 7;
+          campo.value = String(item.itens[rubrica] / 100).replace(".", ",");
+          etiqueta.appendChild(campo);
+          campos[rubrica] = campo;
+          proposta.appendChild(etiqueta);
+        }
+        proposta.appendChild(botao("Enviar proposta ao prestador", { ...base, acao: "propor_mediacao", campos }));
+        botoes.push(proposta);
+      }
+    }
+    const rubricas = (linhas) => linhas?.map((l) => `${l.nome} ${SeuZe.financeiro.formatar(l.valor)}`).join(" · ");
+    return cartao([
+      `${item.protocolo} · ${item.motivoTexto}`, `Pedido ${item.pedidoId} · ${item.cliente} / ${item.profissional}`,
+      `Situação: ${STATUS[item.status]}`, item.status !== "resolvida" && `Próximo passo: ${PASSO[item.fase] || PASSO.operacao}`,
+      item.execucao, item.acordo && `Combinado: ${item.acordo}${item.itensAcordados ? ` · ${rubricas(item.itensAcordados)}` : ""}`,
+      item.valor && `Composição vigente: ${item.valor}`, item.motivoValor && `Motivo: ${item.motivoValor}`, item.descricao,
+      `Cobrança: ${SITUACAO_FINANCEIRA[item.pagamento] || "não emitida"} · repasse: ${SITUACAO_FINANCEIRA[item.repasse] || "não emitido"}`,
+      item.bloqueios.cobranca && "Cobrança pausada", item.bloqueios.repasse && "Repasse pausado",
+      item.atrasado && (item.lembrete ? "Em acompanhamento · lembrete enviado" : "Em acompanhamento · resposta pendente"),
+      ...item.revisoes.map((r) => [`Revisão ${r.rev} · ${r.valor} · ${r.autor === "operador" ? "ZeTech" : r.autor === "profissional" ? "Prestador" : "Autoria histórica indisponível"}`, rubricas(r.linhas), r.justificativa, SITUACAO_REVISAO[r.estado],
+        r.aceitePro === true && "Aceita pelo prestador", r.aceitePro === false && "Recusada pelo prestador", r.aceiteCliente && "Aceita pelo cliente"].filter(Boolean).join(" · ")),
+      ...item.historico.map((h) => `${h.acao === "reaberta" ? "Reabertura" : "Acompanhamento da ZeTech"} · ${h.autor}${h.motivo ? ` · ${h.motivo}` : ""}`),
+      item.decisao && `Decisão: ${item.decisao}`,
     ], botoes);
   }
 

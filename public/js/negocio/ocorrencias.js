@@ -32,6 +32,7 @@
   const DECISOES = Object.freeze({
     valor_corrigido: { titulo: "Valor corrigido pelo profissional", cliente: "A equipe registrou o valor corrigido. Confira a nova composição e aprove para seguir com o pagamento.", profissional: "A composição revisada foi enviada ao cliente para aprovação." },
     valor_mantido: { titulo: "Valor declarado mantido", cliente: "Conferimos a composição com a profissional e o valor declarado foi mantido. Você pode aprovar ou falar de novo com a equipe.", profissional: "O valor declarado foi mantido. Aguarde a aprovação do cliente." },
+    valor_aceito: { titulo: "Composição aceita pelo cliente" },
     nota_confirmada: { titulo: "Avaliação conferida e mantida", cliente: "A equipe conferiu o atendimento e manteve sua avaliação.", profissional: "A avaliação corresponde ao atendimento e foi mantida." },
     nota_pedido_incorreto: { titulo: "Avaliação vinculada ao pedido incorreto", cliente: "A equipe verificou que a avaliação se referia a outro atendimento e retirou a nota deste pedido.", profissional: "A avaliação correspondia a outro pedido e saiu do cálculo da sua nota." },
     estorno_integral: { titulo: "Estorno integral", cliente: "Aprovamos a devolução integral do pagamento de teste.", profissional: "A equipe aprovou a devolução de teste. Você pode acompanhar o resultado por aqui." },
@@ -39,6 +40,14 @@
     contato_realizado: { titulo: "Contato com as partes", cliente: "Falamos com a outra parte e registramos o combinado no pedido.", profissional: "Falamos com o cliente e registramos o combinado no pedido." },
     recuperacao_manual: { titulo: "Tratamento manual pela equipe", cliente: "Como o valor já tinha sido repassado, a equipe vai tratar a devolução manualmente e te atualiza por aqui.", profissional: "Há uma devolução em tratamento manual pela equipe sobre um valor já repassado. Nada foi debitado automaticamente." },
     sem_procedencia: { titulo: "Sem procedência", cliente: "Analisamos o caso e não encontramos motivo para mudar o pedido. Se quiser, você pode reabrir.", profissional: "Analisamos o caso e o pedido segue como estava." },
+  });
+
+  const MOTIVOS_VALOR = Object.freeze({
+    diferente: "Valor diferente do combinado", nao_autorizado: "Item não autorizado", calculo: "Erro de cálculo ou duplicidade", outro: "Outro motivo",
+  });
+  const JUSTIFICATIVAS = Object.freeze({
+    acordo: "Ajuste para o valor combinado", erro: "Correção de erro ou duplicidade", item: "Ajuste de item da composição",
+    escopo: "Valor dos itens e do serviço informados", conciliacao: "Proposta para chegar a um acordo",
   });
 
   function garantir(sessao) {
@@ -78,37 +87,41 @@
     const ocorrencia = {
       id, protocolo: protocolo(sessao.ocorrenciasSeq, em), pedidoId, autorId, autorPapel, partes: [...new Set([autorId, ...partes])].filter(Boolean),
       motivo, acaoEsperada, status: "aberta", bloqueios: { cobranca: Boolean(bloqueios.cobranca), repasse: Boolean(bloqueios.repasse) },
-      abertaEm: em, atualizadaEm: em, decisao: null, historico: [{ em, autor: autorPapel, acao: "aberta", status: "aberta" }],
+      abertaEm: em, atualizadaEm: em, decisao: null, historico: [{ em, autor: autorPapel, autorId, acao: "aberta", status: "aberta" }],
     };
     sessao.ocorrencias[id] = ocorrencia;
     return { ok: true, ocorrencia };
   }
 
-  function transicionar(sessao, { ocorrenciaId, status, autor, em, decisao = null, fundamento = null, proximoPasso = null }) {
+  function transicionar(sessao, { ocorrenciaId, status, autor, autorId, em, decisao = null, fundamento = null, proximoPasso = null, acao, revisaoId }) {
     const ocorrencia = sessao.ocorrencias && sessao.ocorrencias[ocorrenciaId];
     if (!ocorrencia || !STATUS[status]) return { ok: false };
     if (status === "resolvida") {
       if (!decisao || !DECISOES[decisao]) return { ok: false, motivo: "decisao_obrigatoria" };
-      ocorrencia.decisao = { codigo: decisao, autor, fundamento: fundamento || DECISOES[decisao].titulo, em };
+      ocorrencia.decisao = { codigo: decisao, autor, autorId, fundamento: fundamento || decisao, em, revisaoId };
       ocorrencia.bloqueios = { cobranca: false, repasse: false };
     }
     ocorrencia.status = status;
     ocorrencia.atualizadaEm = em;
     ocorrencia.proximoPasso = proximoPasso;
-    ocorrencia.historico.push({ em, autor, acao: status === "resolvida" ? `resolvida: ${DECISOES[decisao].titulo}` : status, status });
+    ocorrencia.historico.push({ em, autor, autorId, acao: acao || status, decisao, fundamento, revisaoId, status });
     return { ok: true, ocorrencia };
   }
 
-  function reabrir(sessao, { ocorrenciaId, autor, em }) {
+  function reabrir(sessao, { ocorrenciaId, autor, autorId, motivo, em }) {
     const ocorrencia = sessao.ocorrencias && sessao.ocorrencias[ocorrenciaId];
     if (!ocorrencia || ocorrencia.status !== "resolvida") return { ok: false };
     ocorrencia.status = "aberta";
     ocorrencia.atualizadaEm = em;
-    ocorrencia.historico.push({ em, autor, acao: "reaberta", status: "aberta" });
+    ocorrencia.historico.push({ em, autor, autorId, acao: "reaberta", fundamento: motivo, status: "aberta" });
     return { ok: true, ocorrencia };
   }
 
-  const ocorrencias = { MOTIVOS, STATUS, DECISOES, garantir, protocolo, lista, doTitular, abertaDoPedido, abrir, transicionar, reabrir };
+  function financeiraDoPedido(sessao, pedidoId) {
+    return lista(sessao).find((caso) => caso.pedidoId === pedidoId && caso.motivo === "divergencia_valor" && caso.status !== "resolvida") || null;
+  }
+
+  const ocorrencias = { MOTIVOS, MOTIVOS_VALOR, JUSTIFICATIVAS, STATUS, DECISOES, garantir, protocolo, lista, doTitular, abertaDoPedido, financeiraDoPedido, abrir, transicionar, reabrir };
   SeuZe.ocorrencias = ocorrencias;
   if (typeof module === "object" && module.exports) module.exports = ocorrencias;
 })(globalThis);

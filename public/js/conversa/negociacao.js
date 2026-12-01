@@ -251,6 +251,34 @@
       const item = pessoa(ctx, pedido.profissionalId);
       const base = ctx.s.propostas?.[propostaId];
       const vigente = propostas.vigente(ctx.s, pedido.id);
+      if (pedido.estado === "reserved") {
+        if (vigente || propostaId || origem !== "participante" || !model.valorValido(valor)
+            || (ctx.s.financeiro && financeiro.fechamentoVigente(ctx.s.financeiro, pedido.id))) {
+          proMsg(ctx, item.id, "O ajuste não está mais disponível. Confira as condições atuais do atendimento.");
+          return;
+        }
+        const termos = combinarTermos(ctx.s.propostas?.[pedido.acordoId]?.termos, condicao.termos);
+        if ((termos?.itens.desconto || 0) > valor * 100) {
+          proMsg(ctx, item.id, "Confira o desconto informado antes de enviar.");
+          return;
+        }
+        if (!confirmado) {
+          proBotoes(ctx, item.id, `Enviar ajuste para ${nomeClienteDoPedido(ctx, pedido)} no pedido ${pedido.id}? Mão de obra: ${reais(valor * 100)}${resumoTermos(termos)}. Aguarde o aceite antes do trabalho adicional.`, [
+            { titulo: "Enviar proposta", comando: { tipo: "pro_contraproposta", pedidoId: pedido.id, valor, confirmado: true, termos } },
+            { titulo: "Descartar", comando: { tipo: "pro_descartar_proposta" } },
+          ], vinculoPedido(pedido, ["reserved"]));
+          return;
+        }
+        const { proposta } = enviar(ctx, pedido, "profissional", valor, pedido.vaga, origem, "ajuste_execucao", termos);
+        if (!proposta) {
+          limite(ctx, pedido, vigente, "profissional");
+          return;
+        }
+        registrar(ctx, pedido, origem, "profissional", proposta.maoDeObra);
+        proMsg(ctx, item.id, "Enviei o ajuste. Aguarde a resposta do cliente antes de executar o trabalho adicional.");
+        naConversaDe(ctx, pedido, () => ofertaAoCliente(ctx, pedido, proposta));
+        return;
+      }
       if ((vigente?.id || null) !== (propostaId || null) || !["pending", "accepted"].includes(pedido.estado)
         || (base && (!podeResponder(ctx, pedido, base, contaDoPro(pedido)) || base.estado !== "enviada" || base.validaAte <= ctx.agora))) {
         proMsg(ctx, item.id, "Essa proposta não está mais aberta.");
@@ -291,6 +319,13 @@
     function ofertaAoCliente(ctx, pedido, proposta) {
       const item = pessoa(ctx, pedido.profissionalId);
       const horario = `, ${agenda.descreverVaga(proposta.vaga || pedido.vaga, ctx.agora)}`;
+      if (proposta.finalidade === "ajuste_execucao") {
+        zeBotoes(ctx, `Ajuste do pedido ${pedido.id} com ${oNome(item)}. Mão de obra: ${reais(proposta.maoDeObra)}${resumoTermos(proposta.termos)}. Responda até ${clock.hora(proposta.validaAte)}.`, [
+          { titulo: "Aceitar ajuste", comando: { tipo: "proposta_cliente", pedidoId: pedido.id, propostaId: proposta.id, aceitar: true } },
+          { titulo: "Recusar ajuste", comando: { tipo: "proposta_cliente", pedidoId: pedido.id, propostaId: proposta.id, aceitar: false } },
+        ], vinculoPedido(pedido, ["reserved"]), { propostaId: proposta.id });
+        return;
+      }
       zeBotoes(ctx, `${capitalizar(oNome(item))} propôs ${reais(proposta.maoDeObra)} de mão de obra${resumoTermos(proposta.termos)}${horario}. Responda até ${clock.hora(proposta.validaAte)}.`, [
         { titulo: `Aceitar ${reais(proposta.maoDeObra)}`, comando: { tipo: "proposta_cliente", propostaId: proposta.id, aceitar: true } },
         { titulo: "Recusar", comando: { tipo: "proposta_cliente", propostaId: proposta.id, aceitar: false } },
@@ -312,6 +347,17 @@
     // Cliente responde à contraproposta do profissional.
     function clienteResponde(ctx, pedido, comando) {
       const proposta = ctx.s.propostas?.[comando.propostaId];
+      if (proposta?.finalidade === "ajuste_execucao") {
+        if (pedido.estado !== "reserved" || proposta.pedidoId !== pedido.id || propostas.vigente(ctx.s, pedido.id)?.id !== proposta.id
+            || (ctx.s.financeiro && financeiro.fechamentoVigente(ctx.s.financeiro, pedido.id))) return;
+        const resposta = propostas.responder(ctx.s, { propostaId: proposta.id, contaId: pedido.clienteId, aceitar: comando.aceitar === true, em: ctx.agora });
+        if (!resposta.ok) return;
+        if (comando.aceitar) combinar(ctx, pedido, proposta);
+        else eventos.registrar(ctx.s, { tipo: "proposta_respondida", pedidoId: pedido.id, papel: "cliente", para: "recusada", emReal: ctx.agoraReal, emDemo: ctx.agora });
+        ze(ctx, comando.aceitar ? `Você aceitou o ajuste do pedido ${pedido.id}. Avisei o prestador.` : `Você recusou o ajuste. O acordo do pedido ${pedido.id} continua como estava.`);
+        proMsg(ctx, pedido.profissionalId, comando.aceitar ? `O cliente aceitou o ajuste do pedido ${pedido.id}.` : `O cliente recusou o ajuste do pedido ${pedido.id}. Siga apenas o acordo anterior.`);
+        return;
+      }
       if (!podeResponder(ctx, pedido, proposta, pedido.clienteId)) return;
       if (comando.aceitar && proposta.estado === "enviada" && proposta.validaAte > ctx.agora && !vagaDaPropostaLivre(ctx, pedido, proposta)) {
         propostas.expirarProposta(proposta, ctx.agora);

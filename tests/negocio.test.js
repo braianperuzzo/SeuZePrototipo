@@ -130,7 +130,11 @@ test("contestação: bloqueia o repasse liberável; o profissional envia nova re
   const primeira = financeiro.declararFechamento(fin, { pedidoId: "P1", profissionalId: "h4", clienteId: "conta-0002", itens: { maoDeObra: 21000 }, acordado: 19000, em: NOV30 }).fechamento;
   assert.equal(financeiro.contestarFechamento(fin, { fechamentoId: primeira.id, clienteId: "conta-0002", em: NOV30 }).ok, true);
   assert.equal(financeiro.aprovarFechamento(fin, { fechamentoId: primeira.id, clienteId: "conta-0002", em: NOV30 }).ok, false, "contestada não aprova");
-  const segunda = financeiro.declararFechamento(fin, { pedidoId: "P1", profissionalId: "h4", clienteId: "conta-0002", itens: { maoDeObra: 19000 }, em: NOV30 + MIN }).fechamento;
+  assert.equal(financeiro.declararFechamento(fin, { pedidoId: "P1", profissionalId: "h4", clienteId: "conta-0002", itens: { maoDeObra: 19000 }, em: NOV30 + MIN }).ok, false);
+  const segunda = financeiro.revisarFechamento(fin, { fechamentoId: primeira.id, profissionalId: "h4", autorId: "conta-0004", itens: { maoDeObra: 19000 }, justificativa: "acordo", em: NOV30 + MIN }).fechamento;
+  assert.equal(segunda.anteriorId, primeira.id);
+  assert.equal(segunda.conclusaoEm, primeira.conclusaoEm);
+  assert.equal(segunda.acordado, 19000);
   assert.equal(primeira.estado, "substituido");
   assert.equal(segunda.rev, 2);
   assert.equal(financeiro.aprovarFechamento(fin, { fechamentoId: segunda.id, clienteId: "conta-0003", em: NOV30 }).motivo, "sem_permissao");

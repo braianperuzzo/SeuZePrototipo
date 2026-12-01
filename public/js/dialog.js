@@ -686,7 +686,7 @@
     ctx.s.flowTokens[proposito] = token;
     const retomaPendente = pendente?.proposito === flowId;
     if (retomaPendente) pendente.flowToken = token;
-    ctx.s.flowsAbertos[token] = { flowId, perfil, conversa, proposito, criadoEm: ctx.agora, vinculo, retomaPendente, acessoPorEmail: extra.acessoPorEmail === true };
+    ctx.s.flowsAbertos[token] = { flowId, perfil, conversa, proposito, criadoEm: ctx.agora, vinculo, retomaPendente, acessoPorEmail: extra.acessoPorEmail === true, comandoValor: extra.comandoValor };
     return emitir(ctx, {
       conversa,
       profissionalId: conversa === "profissional" ? ctx.s.proAtivo : null,
@@ -696,6 +696,31 @@
       flow: { id: flowId, token, dadosIniciais: dadosIniciais || {}, telaInicial: extra.telaInicial || null, semVolta: extra.semVolta === true },
       vinculo,
     });
+  }
+
+  const opcoesValor = (opcoes) => Object.entries(opcoes).map(([id, titulo]) => ({ id, titulo }));
+
+  function vinculoValorValido(ctx, pedido, comando) {
+    if (!pedido) return false;
+    if (comando.tipo === "reabrir_divergencia") {
+      const caso = ctx.s.ocorrencias[comando.ocorrenciaId];
+      return caso?.status === "resolvida" && caso.pedidoId === pedido.id && (caso.versao ?? 0) === comando.versaoCaso
+        && !ocorrenciasV5.financeiraDoPedido(ctx.s, pedido.id)
+        && financeiroV5.fechamentoVigente(ctx.s.financeiro, pedido.id)?.id === comando.fechamentoId;
+    }
+    return pag().atualPara(ctx, pedido, comando);
+  }
+
+  function abrirContestacao(ctx, conversa, pedido, comando, reabertura = null) {
+    if (!pedido) return;
+    const fechamento = financeiroV5.fechamentoVigente(financeiroV5.garantir(ctx.s), pedido.id);
+    if (!fechamento) return;
+    const resumo = reabertura ? `Reabrir protocolo ${reabertura.protocolo} · pedido ${pedido.id}`
+      : `Pedido ${pedido.id} · valor apresentado: ${financeiroV5.formatar(fechamento.composicao.total)}`;
+    const comandoValor = reabertura ? { tipo: "reabrir_divergencia", ocorrenciaId: reabertura.id, versaoCaso: reabertura.versao ?? 0, fechamentoId: fechamento.id } : comando;
+    abrirFlow(ctx, conversa, "contestacao_valor", resumo, reabertura ? "Informar motivo" : "Contestar valor",
+      { resumo, reabertura: Boolean(reabertura), motivos: opcoesValor(ocorrenciasV5.MOTIVOS_VALOR) },
+      vinculoPedido(pedido, ["reserved", "completed"]), { comandoValor });
   }
 
   function abrirCadastroCliente(ctx, extra = {}) {
@@ -1688,6 +1713,7 @@
   }
 
   function pedirConclusao(ctx, pedido) {
+    if (pag().retomarPrestador(ctx, pedido)) return;
     const item = pessoa(ctx, pedido.profissionalId);
     proBotoes(ctx, item.id, "Conseguiu finalizar o serviço?", [{ titulo: "Concluí", comando: { tipo: "pro_concluir" } }], vinculoPedido(pedido, ["reserved"]));
   }
@@ -1940,6 +1966,7 @@
 
   function assuntoDoPedido(normal) {
     if (/\b(estorno|estornar|devolucao do pagamento)\b/.test(normal)) return "estorno";
+    if (/\b(servico incompleto|servico nao (?:foi )?concluido|nao (?:terminou|concluiu) o servico)\b/.test(normal)) return "incompleto";
     if (/\b(contest\w*|de onde vieram|cobrou .+ mas)\b/.test(normal)) return "contestar";
     if (/\b(reclamacao|ocorrencia|protocolo)\b/.test(normal)) return "ocorrencias";
     if (/\b(nao veio|nem veio|nao apareceu|nem apareceu|nao chegou|nem chegou)\b/.test(normal)) return "falta";
@@ -1953,6 +1980,7 @@
       estorno: "Não encontrei um pagamento deste atendimento para pedir a devolução.",
       pagamento: "Não encontrei pagamento ou recibo para esse atendimento.",
       contestar: "Não encontrei uma cobrança ou um pedido para conferir esse valor.",
+      incompleto: "Não encontrei o atendimento. Você pode consultar seus pedidos ou falar com a ZeTech.",
       falta: "Não encontrei um atendimento marcado para registrar a falta.",
       ocorrencias: "Não encontrei ocorrência ou protocolo para esse atendimento.",
     }[assunto];
@@ -1969,6 +1997,10 @@
       const lista = pedidoId ? casos.filter((caso) => caso.pedidoId === pedidoId) : casos;
       const linhas = lista.slice(0, 5).map((caso) => `${caso.protocolo} · ${ocorrenciasV5.MOTIVOS[caso.motivo]} · ${ocorrenciasV5.STATUS[caso.status]}`);
       const resolvidas = lista.filter((caso) => caso.status === "resolvida").slice(0, 10);
+      for (const caso of lista.slice(0, 10).filter((o) => o.motivo === "divergencia_valor" && o.status !== "resolvida")) {
+        const atendimento = pedidoPorId(ctx, caso.pedidoId);
+        if (atendimento) pag().retomar(ctx, atendimento);
+      }
       if (resolvidas.length) {
         zeLista(ctx, linhas.join("\n"), "Reabrir caso", [{ titulo: "Casos resolvidos", linhas: resolvidas.map((caso) => ({
           titulo: caso.protocolo, descricao: ocorrenciasV5.MOTIVOS[caso.motivo], comando: { tipo: "reabrir_caso", ocorrenciaId: caso.id },
@@ -1977,8 +2009,10 @@
       return;
     }
     const estados = assunto === "falta" ? ["reserved", "cancelled"] : ["reserved", "completed"];
+    const financeiro = financeiroV5.garantir(ctx.s);
     const candidatos = meus(ctx).filter((pedido) => pedido.vaga && estados.includes(pedido.estado)
-      && (assunto !== "estorno" || ["confirmada", "liquidada"].includes(financeiroV5.cobrancaVigente(financeiroV5.garantir(ctx.s), pedido.id)?.estado))
+      && (assunto !== "estorno" || ["confirmada", "liquidada"].includes(financeiroV5.cobrancaVigente(financeiro, pedido.id)?.estado))
+      && (assunto !== "contestar" || financeiroV5.fechamentoVigente(financeiro, pedido.id))
       && (!pedidoId || pedido.id === pedidoId)
       && (!profissionalId || pedido.profissionalId === profissionalId)
       && (!dia || pedido.vaga.dia === dia));
@@ -2015,8 +2049,12 @@
       ze(ctx, `Registrei a falta no protocolo ${aberta.ocorrencia.protocolo}. A equipe da ZeTech vai conferir e te responder por aqui.`);
       return;
     }
-    const financeiro = financeiroV5.garantir(ctx.s);
     const fechamento = financeiroV5.fechamentoVigente(financeiro, pedido.id);
+    if (assunto === "incompleto") {
+      if (fechamento?.estado === "declarado") comandoCliente(ctx, { tipo: "servico_incompleto", pedidoId: pedido.id, fechamentoId: fechamento.id });
+      else if (!pag().retomar(ctx, pedido)) ze(ctx, semPedido);
+      return;
+    }
     if (assunto === "estorno") {
       const cobranca = financeiroV5.cobrancaVigente(financeiro, pedido.id);
       if (!cobranca || !["confirmada", "liquidada"].includes(cobranca.estado)) ze(ctx, semPedido);
@@ -2028,17 +2066,18 @@
     if (assunto === "contestar") {
       const acordado = fechamento?.acordado ?? Math.round(pedido.estimativa * 100);
       const valor = `A estimativa de mão de obra era ${financeiroV5.formatar(acordado)}.`;
-      if (fechamento?.estado === "declarado") {
-        ze(ctx, `${valor} O valor informado no fechamento foi ${financeiroV5.formatar(fechamento.composicao.total)}.`);
+      if (["declarado", "aprovado"].includes(fechamento?.estado) && !ocorrenciasV5.financeiraDoPedido(ctx.s, pedido.id)) {
         comandoCliente(ctx, { tipo: "contestar_valor", pedidoId: pedido.id, fechamentoId: fechamento.id });
         return;
       }
+      if (pag().retomar(ctx, pedido)) return;
       ze(ctx, `${valor} ${pag().frasePagamento(ctx, pedido) || "Ainda não há valor final para contestar. Se precisar, chame a equipe da ZeTech."}`);
       return;
     }
     const cobranca = financeiroV5.cobrancaVigente(financeiro, pedido.id);
     const status = pag().frasePagamento(ctx, pedido) || "Ainda não há pagamento ou recibo para esse atendimento. O valor final precisa ser informado e aprovado.";
-    if (cobranca && ["pendente", "confirmada", "liquidada"].includes(cobranca.estado)) pag().mostrarCobranca(ctx, pedido, cobranca, status);
+    if (ocorrenciasV5.financeiraDoPedido(ctx.s, pedido.id)) pag().retomar(ctx, pedido);
+    else if (cobranca && ["pendente", "confirmada", "liquidada"].includes(cobranca.estado)) pag().mostrarCobranca(ctx, pedido, cobranca, status);
     else ze(ctx, status);
   }
 
@@ -2078,7 +2117,7 @@
       }
       return;
     }
-    const assunto = assuntoDoPedido(normal);
+    const assunto = assuntoDoPedido(nlu.normalizar(texto)) || assuntoDoPedido(normal);
     if (assunto && !ctx.s.aguardandoRelato) {
       const profissionalId = nlu.nomesCitados(normal, ctx.lista)[0] || null;
       const dia = /\bontem\b/.test(normal) ? clock.somarDias(clock.chaveDia(ctx.agora), -1) : null;
@@ -3604,9 +3643,12 @@
       case "reabrir_caso": {
         if (!exigir(ctx, "ver_ocorrencias", comando)) return;
         const caso = ocorrenciasV5.doTitular(ctx.s, contaIdCliente(ctx)).find((item) => item.id === comando.ocorrenciaId);
-        if (caso && ocorrenciasV5.reabrir(ctx.s, { ocorrenciaId: caso.id, autor: "cliente", em: ctx.agora }).ok) {
+        if (caso?.status === "resolvida" && caso.motivo === "divergencia_valor") {
+          abrirContestacao(ctx, "cliente", pedidoPorId(ctx, caso.pedidoId), comando, caso);
+          return;
+        }
+        if (caso && pag().reabrirCaso(ctx, pedidoPorId(ctx, caso.pedidoId), caso, "cliente", contaIdCliente(ctx), "problema_persistente")) {
           ze(ctx, `Reabri o caso ${caso.protocolo}. A equipe vai conferir o que ficou pendente.`);
-          registrarEvento(ctx, "ocorrencia_reaberta", pedidoPorId(ctx, caso.pedidoId), { papel: "cliente" });
         }
         return;
       }
@@ -3621,7 +3663,7 @@
         neg().clientePropoe(ctx, pedido, comando);
         return;
       case "proposta_cliente":
-        if (!pedido || !exigir(ctx, "propor_valor_cliente", { ...comando, pedidoId: pedido.id }, pedido)) return;
+        if (!pedido || (pedido.estado === "reserved" && ctx.s.aparelho.perspectiva !== "cliente") || !exigir(ctx, "propor_valor_cliente", { ...comando, pedidoId: pedido.id }, pedido)) return;
         neg().clienteResponde(ctx, pedido, comando);
         return;
       case "descartar_proposta":
@@ -3631,13 +3673,20 @@
         ze(ctx, fraseStatus(ctx));
         return;
       case "aprovar_valor":
-        if (!pedido || !exigir(ctx, "aprovar_valor", { tipo: "aprovar_valor", fechamentoId: comando.fechamentoId, pedidoId: pedido.id }, pedido)) return;
-        pag().aprovar(ctx, pedido, comando.fechamentoId);
-        return;
       case "contestar_valor":
-        if (!pedido || !exigir(ctx, "contestar_valor", { tipo: "contestar_valor", fechamentoId: comando.fechamentoId, pedidoId: pedido.id }, pedido)) return;
-        pag().contestar(ctx, pedido, comando.fechamentoId);
+      case "servico_incompleto":
+      case "ajuda_valor": {
+        if (!pedido || ctx.s.aparelho.perspectiva !== "cliente" || !exigir(ctx, comando.tipo === "aprovar_valor" ? "aprovar_valor" : "contestar_valor", { ...comando, pedidoId: pedido.id }, pedido)) return;
+        if (!pag().atualPara(ctx, pedido, comando)) {
+          ze(ctx, "Esse valor foi atualizado. Confira a mensagem mais recente.");
+          return;
+        }
+        if (comando.tipo === "aprovar_valor") pag().aprovar(ctx, pedido, comando, contaIdCliente(ctx));
+        if (comando.tipo === "contestar_valor") abrirContestacao(ctx, "cliente", pedido, comando);
+        if (comando.tipo === "servico_incompleto") pag().servicoIncompleto(ctx, pedido, comando, contaIdCliente(ctx));
+        if (comando.tipo === "ajuda_valor") pag().encaminhar(ctx, pedido, comando, "cliente", contaIdCliente(ctx));
         return;
+      }
       case "deu_certo": {
         if (!pedido || pedido.estado !== "completed") {
           ze(ctx, fraseStatus(ctx));
@@ -3866,6 +3915,7 @@
     const pedido = pedidoPorId(ctx, mensagem.vinculo?.pedidoId || comando.pedidoId);
     if (comando.tipo === "cancelar_pedido") return Boolean(pedido && pedido.versao === comando.versao && pedido.clienteId === contasDemo.contaIdDe(mensagem.perfil) && model.ativoOuReservado(pedido));
     if (!pedido) return true;
+    if (aberto?.comandoValor && !vinculoValorValido(ctx, pedido, aberto.comandoValor)) return false;
     const vigente = propostasV5.vigente(ctx.s, pedido.id);
     const propostaId = comando.propostaId || mensagem.propostaId;
     if (propostaId && (vigente?.id !== propostaId || vigente.validaAte <= ctx.agora)) return false;
@@ -3894,13 +3944,19 @@
         return livre(comando.vaga);
       case "pro_proposta":
       case "proposta_cliente":
+        if (vigente?.finalidade === "ajuste_execucao") return pedido.estado === "reserved" && !financeiroV5.fechamentoVigente(ctx.s.financeiro || financeiroV5.vazio(), pedido.id);
         return !(comando.aceitar || comando.acao === "aceitar") || livre(vigente?.vaga || pedido.vaga);
       case "propor_valor_texto":
       case "pro_contraproposta":
         return !comando.vaga || livre(comando.vaga);
       case "aprovar_valor":
       case "contestar_valor":
-        return ctx.s.financeiro?.fechamentos[comando.fechamentoId]?.estado === "declarado";
+      case "servico_incompleto":
+      case "ajuda_valor":
+      case "pro_revisar_valor":
+      case "pro_responder_mediacao":
+      case "pro_ajuda_valor":
+        return pag().atualPara(ctx, pedido, comando);
     }
     return true;
   }
@@ -3923,6 +3979,8 @@
     if (!escolhida || mensagem.usada) return;
     if (mensagem.conversa === "cliente" && mensagem.perfil !== perfilCliente(ctx)) return;
     if (mensagem.conversa === "profissional" && mensagem.profissionalId !== ctx.s.proAtivo) return;
+    if (["aprovar_valor", "contestar_valor", "servico_incompleto", "ajuda_valor", "reabrir_caso", "pro_reabrir_caso", "pro_revisar_valor", "pro_responder_mediacao", "pro_ajuda_valor"].includes(escolhida.comando.tipo)
+        && ctx.s.aparelho.perspectiva !== mensagem.conversa) return;
     if (["pro_plano", "pro_plano_acao"].includes(escolhida.comando.tipo)
         && (ctx.s.aparelho.perspectiva !== "profissional" || mensagem.profissionalId !== ctx.s.proAtivo)) return;
     if (["abrir_localizacao", "abrir_flow", "abrir_pagamento"].includes(escolhida.comando.tipo)) return;
@@ -3962,12 +4020,14 @@
   const OPERACAO_PRO = {
     pro_aceitar: "aceitar", pro_recusar: "recusar", pro_outro: "propor_horario", pro_propor: "propor_horario",
     pro_concluir: "concluir", pro_valor_manter: "informar_valor", pro_valor_outro: "informar_valor", pro_proposta: "propor_valor", pro_contraproposta: "propor_valor",
+    pro_revisar_valor: "informar_valor", pro_responder_mediacao: "informar_valor", pro_ajuda_valor: "abrir_ocorrencia_pro",
   };
 
   function comandoProfissional(ctx, comando, mensagem = {}) {
     const vinculado = comando.pedidoId || (mensagem.vinculo && mensagem.vinculo.pedidoId);
     const pedido = vinculado ? pedidoPorId(ctx, vinculado) : pedidoDoProfissional(ctx, ctx.s.proAtivo);
     const proId = ctx.s.proAtivo;
+    if (["pro_revisar_valor", "pro_responder_mediacao", "pro_ajuda_valor"].includes(comando.tipo) && ctx.s.aparelho.perspectiva !== "profissional") return;
     const bloqueados = ["pro_aceitar", "pro_outro", "pro_propor", "pro_concluir", "pro_proposta", "pro_contraproposta"];
     if (ctx.s.emergenciaPro && bloqueados.includes(comando.tipo)) {
       lembrarEmergencia(ctx, "profissional");
@@ -3979,6 +4039,25 @@
       if (!exigir(ctx, operacao, { ...comando, pedidoId: pedido.id }, pedido)) return;
     }
     switch (comando.tipo) {
+      case "pro_revisar_valor": {
+        if (!pag().atualPara(ctx, pedido, comando)) {
+          proMsg(ctx, proId, VENCIDA_PRO);
+          return;
+        }
+        const f = ctx.s.financeiro.fechamentos[comando.fechamentoId];
+        const caso = ctx.s.ocorrencias[comando.ocorrenciaId];
+        const resumo = `Pedido ${pedido.id} · ${caso.protocolo}. Valor atual: ${financeiroV5.formatar(f.composicao.total)}.`;
+        const valores = Object.fromEntries(financeiroV5.RUBRICAS.map((r) => [r, String(f.composicao.itens[r] / 100).replace(".", ",")]));
+        abrirFlow(ctx, "profissional", "revisao_valor", resumo, "Abrir revisão", { ...valores, resumo, manter: comando.manter === true,
+          justificativas: opcoesValor(ocorrenciasV5.JUSTIFICATIVAS) }, vinculoPedido(pedido, ["reserved", "completed"]), { comandoValor: comando });
+        return;
+      }
+      case "pro_responder_mediacao":
+        if (!pag().responderMediacao(ctx, pedido, comando, contaPro(ctx)?.id)) proMsg(ctx, proId, VENCIDA_PRO);
+        return;
+      case "pro_ajuda_valor":
+        if (!pag().encaminhar(ctx, pedido, comando, "profissional", contaPro(ctx)?.id)) proMsg(ctx, proId, VENCIDA_PRO);
+        return;
       case "pro_aceitar":
         if (pedido.estado !== "pending") {
           proMsg(ctx, proId, VENCIDA_PRO);
@@ -4020,12 +4099,13 @@
           proMsg(ctx, proId, `O atendimento está marcado para ${agenda.descreverVaga(pedido.vaga, ctx.agora)}. Depois desse horário, você pode me avisar por aqui.`);
           return;
         }
-        perguntarValor(ctx, pedido);
+        if (!pag().retomarPrestador(ctx, pedido)) perguntarValor(ctx, pedido);
         return;
       case "pro_descartar_proposta":
         proMsg(ctx, proId, "Descartei a contraproposta. As condições do pedido continuam as mesmas.");
         return;
       case "pro_contraproposta":
+        if (pedido.estado === "reserved" && ctx.s.aparelho.perspectiva !== "profissional") return;
         neg().proContrapoe(ctx, pedido, comando.valor, comando.propostaId, "participante", comando.confirmado, comando);
         return;
       case "pro_proposta":
@@ -4079,6 +4159,10 @@
       case "pro_protocolos": {
         if (!exigirPro(ctx, "abrir_ocorrencia_pro", comando)) return;
         const casos = ocorrenciasV5.doTitular(ctx.s, contaPro(ctx).id).slice(0, 10);
+        for (const caso of casos.filter((c) => c.motivo === "divergencia_valor" && c.status !== "resolvida")) {
+          const atendimento = pedidoPorId(ctx, caso.pedidoId);
+          if (atendimento) pag().retomarPrestador(ctx, atendimento);
+        }
         const resolvidos = casos.filter((c) => c.status === "resolvida");
         const resumo = casos.map((c) => `${c.protocolo} · ${ocorrenciasV5.MOTIVOS[c.motivo]} · ${ocorrenciasV5.STATUS[c.status]}`).join("\n");
         if (resolvidos.length) proLista(ctx, proId, resumo, "Reabrir caso", [{ titulo: "Casos resolvidos", linhas: resolvidos.map((c) => ({
@@ -4090,9 +4174,12 @@
       case "pro_reabrir_caso": {
         if (!exigirPro(ctx, "abrir_ocorrencia_pro", comando)) return;
         const caso = ocorrenciasV5.doTitular(ctx.s, contaPro(ctx).id).find((c) => c.id === comando.ocorrenciaId);
-        if (caso && ocorrenciasV5.reabrir(ctx.s, { ocorrenciaId: caso.id, autor: "profissional", em: ctx.agora }).ok) {
+        if (caso?.status === "resolvida" && caso.motivo === "divergencia_valor") {
+          abrirContestacao(ctx, "profissional", pedidoPorId(ctx, caso.pedidoId), comando, caso);
+          return;
+        }
+        if (caso && pag().reabrirCaso(ctx, pedidoPorId(ctx, caso.pedidoId), caso, "profissional", contaPro(ctx).id, "problema_persistente")) {
           proMsg(ctx, proId, `Reabri o protocolo ${caso.protocolo}. A equipe vai conferir o atendimento.`);
-          registrarEvento(ctx, "ocorrencia_reaberta", pedidoPorId(ctx, caso.pedidoId), { papel: "profissional" });
         }
         return;
       }
@@ -4423,6 +4510,17 @@
     }
     const base = ctx.s.aguardandoContraproposta;
     const negociando = base?.pedidoId === pedido.id;
+    if (pedido.estado === "reserved" && /\b(propor|proponho|proposta|autorizar|autorizacao|ajuste|adicional|adicionais)\b/.test(normal)
+        && !ctx.s.aguardandoValor && !ctx.s.aguardandoMateriais) {
+      const termos = conversaNegociacao.condicoes(texto);
+      const valor = conversaNegociacao.valorProposto(normal, texto) ?? (Object.keys(termos.itens || {}).length ? pedido.estimativa : null);
+      if (!model.valorValido(valor) || termos.incompleta || /\bou\b/.test(normal)) {
+        proMsg(ctx, proId, "Informe uma composição para o cliente autorizar antes do serviço adicional. Exemplo: propor mão de obra 190 e adicional 40.");
+        return;
+      }
+      comandoProfissional(ctx, { tipo: "pro_contraproposta", pedidoId: pedido.id, valor, termos });
+      return;
+    }
     const oferta = ["pending", "accepted"].includes(pedido.estado)
       ? ((negociando ? nlu.lerValor(texto) : null) ?? conversaNegociacao.valorProposto(normal, texto)) : null;
     if (negociando || oferta != null) {
@@ -4609,8 +4707,8 @@
     pro_aceitar: ["pending"], pro_recusar: ["pending"], pro_outro: ["pending"], pro_propor: ["pending"], pro_concluir: ["reserved"],
     pro_valor_manter: ["reserved"], pro_valor_outro: ["reserved"], pro_valor: ["reserved"], pro_endereco: ["pending", "countered", "accepted", "reserved"],
     pro_pergunta_memoria: ["pending", "countered", "accepted", "reserved"],
-    propor_valor_texto: ["pending", "accepted"], proposta_cliente: ["pending", "accepted"],
-    pro_proposta: ["pending", "accepted"], pro_contraproposta: ["pending", "accepted"],
+    propor_valor_texto: ["pending", "accepted"], proposta_cliente: ["pending", "accepted", "reserved"],
+    pro_proposta: ["pending", "accepted"], pro_contraproposta: ["pending", "accepted", "reserved"],
   };
 
   const ACAO_PENDENTE = {
@@ -4734,6 +4832,10 @@
       falarNaConversa(ctx, conversa, "O pedido mudou. Veja as opções atuais na conversa.");
       return { ok: true, fechar: true, aplicado: false };
     }
+    if (aberto.comandoValor && (ctx.s.aparelho.perspectiva !== conversa || !vinculoValorValido(ctx, pedidoPorId(ctx, aberto.vinculo?.pedidoId), aberto.comandoValor))) {
+      falarNaConversa(ctx, conversa, "Esse valor foi atualizado. Confira a mensagem mais recente.");
+      return { ok: true, fechar: true, aplicado: false };
+    }
     const definicao = definicoesFlows.porId(aberto.flowId);
     const contaId = contasDemo.contaIdDe(aberto.perfil);
     // 3. Sessão, para Flows que exigem.
@@ -4746,6 +4848,28 @@
     const validacao = motorFlows.validarResposta(definicao, resposta, { config: ctx.config });
     if (!validacao.ok) return erroFlow(validacao.erro, validacao.campo);
     switch (aberto.flowId) {
+      case "contestacao_valor":
+      case "revisao_valor": {
+        const pedido = pedidoPorId(ctx, aberto.vinculo.pedidoId);
+        const comando = aberto.comandoValor;
+        const operacao = conversa === "cliente" ? "contestar_valor" : "informar_valor";
+        if (!contas.exigirSessao(ctx.s, contaId, operacao, ctx.agoraReal, { config: ctx.config, pedido, abaId: ctx.abaId }).ok) {
+          return { ok: true, fechar: true, aplicado: false };
+        }
+        let aplicado;
+        if (comando.tipo === "reabrir_divergencia") {
+          aplicado = pag().reabrirCaso(ctx, pedido, ctx.s.ocorrencias[comando.ocorrenciaId], conversa, contaId, resposta.motivo);
+        } else if (aberto.flowId === "contestacao_valor") {
+          aplicado = pag().contestar(ctx, pedido, comando, contaId, resposta.motivo, resposta.descricao?.trim());
+        } else {
+          const f = ctx.s.financeiro.fechamentos[comando.fechamentoId];
+          const revisao = motorFlows.comporRevisao(resposta, f.composicao, comando.manter);
+          if (!revisao.ok) return erroFlow(revisao.erro, revisao.campo);
+          aplicado = pag().revisar(ctx, pedido, comando, contaId, revisao.composicao.itens, resposta.justificativa);
+        }
+        delete ctx.s.flowTokens[aberto.proposito];
+        return { ok: true, fechar: true, aplicado };
+      }
       case "cadastro_cliente": {
         const cadastro = contas.cadastrarCliente(ctx.s.contas, aberto.perfil, {
           nome: resposta.nome, email: resposta.email, regiao: resposta.regiao, lembrar: resposta.lembrar === true, manterConectado: resposta.manterConectado === true,
@@ -5004,6 +5128,20 @@
     }
     const conta = ctx.s.contas[contasDemo.contaIdDe(aberto.perfil)];
     if (!conta || !contas.sessaoAtiva(conta, ctx.agoraReal, ctx.config, ctx.abaId)) return { ok: false, erro: "Sessão encerrada" };
+    if (entrada.acao === "previa_revisao" && aberto.flowId === "revisao_valor") {
+      const comando = aberto.comandoValor;
+      const pedido = pedidoPorId(ctx, aberto.vinculo?.pedidoId);
+      if (ctx.s.aparelho.perspectiva !== "profissional" || !vinculoValorValido(ctx, pedido, comando)) return { ok: false, erro: FLOW_ANTIGO };
+      const f = ctx.s.financeiro.fechamentos[comando.fechamentoId];
+      const revisao = motorFlows.comporRevisao(entrada.dados || {}, f.composicao, comando.manter);
+      if (!revisao.ok) return revisao;
+      return { ok: true, linhas: [
+        ...financeiroV5.linhasComposicao(revisao.composicao).map((l) => `${l.nome}: ${financeiroV5.formatar(Math.abs(l.valor))}`),
+        `Total revisado: ${financeiroV5.formatar(revisao.composicao.total)}`,
+        `Antes: ${financeiroV5.formatar(f.composicao.total)}`,
+        `Justificativa: ${ocorrenciasV5.JUSTIFICATIVAS[entrada.dados.justificativa]}`,
+      ] };
+    }
     if (entrada.acao === "previa_agenda") {
       const item = pessoa(ctx, conta.profissional.id);
       if (!item) return { ok: true, linhas: ["Esses horários vão ficar no seu cadastro para quando ele for habilitado."] };
@@ -5118,7 +5256,7 @@
   }
 
   function retomarPedidoProfissional(ctx, pedido, tipo) {
-    if (neg().retomar(ctx, pedido, "profissional")) return;
+    if (neg().retomar(ctx, pedido, "profissional") || pag().retomarPrestador(ctx, pedido)) return;
     const cliente = nomeClienteDoPedido(ctx, pedido);
     switch (tipo) {
       case "pendente":
@@ -5686,8 +5824,8 @@
   function pag() {
     if (!pagamentoConversa) {
       pagamentoConversa = conversaPagamento.criar({
-        ze, zeBotoes, zeLista, proMsg, emitir, salvar, pessoa, pedidoPorId, naConversaDe, oNome, daONome, capitalizar, vinculoPedido, fluxo,
-        nomeClienteDoPedido, model, NOMES_NOTA,
+        ze, zeBotoes, zeLista, proMsg, proBotoes, emitir, salvar, pessoa, pedidoPorId, naConversaDe, oNome, daONome, capitalizar, vinculoPedido, fluxo,
+        nomeClienteDoPedido, model, motorFlows, NOMES_NOTA,
       });
     }
     return pagamentoConversa;
@@ -5713,6 +5851,7 @@
   function responder(sessao, entrada, contexto) {
     const ctx = criarCtx(sessao || criarSessao(), contexto || {});
     const ultimoEvento = Number(ctx.s.eventos?.at(-1)?.id.slice(1)) || 0;
+    if (entrada.tipo === "prazos" || (entrada.tipo === "demo" && entrada.acao === "avancar_servico")) pag().lembretes(ctx);
     if (Object.values(ctx.s.assinaturas?.lista || {}).some((a) => ["ativa", "cancelamento_agendado"].includes(a.estado) && a.fim <= ctx.agora)) {
       planoPro().conferirVencimento(ctx, ctx.s.proAtivo);
     }
@@ -5792,7 +5931,7 @@
           break;
         }
         const pedido = cobranca && pedidoPorId(ctx, cobranca.objetoId);
-        if (!pedido || pedido.clienteId !== contaIdCliente(ctx)) break;
+        if (!pedido || ctx.s.aparelho.perspectiva !== "cliente" || pedido.clienteId !== contaIdCliente(ctx)) break;
         ctx.s.atualId = pedido.id;
         if (!exigir(ctx, "pagar", { tipo: "pagar", cobrancaId: cobranca.id, pedidoId: pedido.id }, pedido)) break;
         if (entrada.acao === "pagar") pag().pagar(ctx, cobranca.id);
