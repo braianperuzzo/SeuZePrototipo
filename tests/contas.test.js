@@ -21,6 +21,9 @@ const DIA = 24 * HORA;
 const BRUNO = contasDemo.contaIdDe("bruno");
 const LIA = contasDemo.contaIdDe("lia");
 const CRED = Object.freeze({ versao: 1, iteracoes: 1, sal: "c2FsLWRlLXRlc3Rl", verificador: "dmVyaWZpY2Fkb3ItdGVzdGU=" });
+const SENHA = "café com pão de queijo!";
+const SENHA_NOVA = "Fogueira azul na praia! 2027";
+const OUTRA_SENHA = "Nuvens roxas sobre pinheiros! 2028";
 
 function cliente(criadaEm = agora, extra = {}, opcoes = {}) {
   const resultado = contas.cadastrarCliente({}, "bruno", { nome: "Bruno Teste", email: "Bruno@Exemplo.test", regiao: "centro", credencial: CRED, ...extra }, criadaEm, { config, ...opcoes });
@@ -91,29 +94,65 @@ test("entrar: certo, errado com erro genérico, bloqueio depois de 5 erros e fim
   assert.equal(contas.conferirSenha(fabrica, LIA, { email: fabrica[LIA].email, verificador: "x" }, agora, { config }).motivo, "sem_senha");
 });
 
+test("login continua aceitando uma credencial legada abaixo do novo mínimo", async () => {
+  const credencialLegada = await acesso.criarCredencial("Teste1234", { iteracoes: 1000 });
+  const mapa = cliente(agora, { credencial: credencialLegada });
+  const login = await segredos.preparar("acesso", { acao: "entrar", email: "bruno@exemplo.test", senha: "Teste1234" }, mapa[BRUNO]);
+  assert.equal(login.ok, true);
+  assert.equal(contas.conferirSenha(mapa, BRUNO, login.resposta, agora, { config }).ok, true);
+});
+
 test("recuperação: código descartável troca a senha, gera outro código e não serve duas vezes", async () => {
-  const preparado = await segredos.preparar("cadastro_cliente", { nome: "Bruno Teste", email: "bruno@exemplo.test", senha: "teste2026x", confirmacao: "teste2026x" }, null, { iteracoes: 1000 });
+  const preparado = await segredos.preparar("cadastro_cliente", { nome: "Bruno Teste", email: "bruno@exemplo.test", senha: SENHA, confirmacao: SENHA }, null, { iteracoes: 1000 });
   assert.equal(preparado.ok, true);
   assert.match(preparado.codigo, /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{2}$/);
   assert.equal(preparado.resposta.senha, undefined, "senha em claro some antes do diálogo");
-  assert.doesNotMatch(JSON.stringify(preparado.resposta), /teste2026x|K7QP/);
+  assert.ok(!JSON.stringify(preparado.resposta).includes(SENHA));
+  assert.doesNotMatch(JSON.stringify(preparado.resposta), /K7QP/);
   let mapa = contas.cadastrarCliente({}, "bruno", { ...preparado.resposta, regiao: "centro" }, agora, { config }).contas;
   // Entrar com a senha derivada de verdade (PBKDF2).
-  const login = await segredos.preparar("acesso", { acao: "entrar", email: "bruno@exemplo.test", senha: "teste2026x" }, mapa[BRUNO]);
+  const login = await segredos.preparar("acesso", { acao: "entrar", email: "bruno@exemplo.test", senha: SENHA }, mapa[BRUNO]);
   assert.equal(contas.conferirSenha(mapa, BRUNO, login.resposta, agora, { config }).ok, true);
   const erradaLogin = await segredos.preparar("acesso", { acao: "entrar", email: "bruno@exemplo.test", senha: "outra2026x" }, mapa[BRUNO]);
   assert.equal(contas.conferirSenha(mapa, BRUNO, erradaLogin.resposta, agora, { config }).ok, false);
   // Recuperar com o código.
-  const rec = await segredos.preparar("acesso", { acao: "recuperar", email: "bruno@exemplo.test", codigo: preparado.codigo.toLowerCase(), novaSenha: "nova2026x", novaConfirmacao: "nova2026x" }, mapa[BRUNO], { iteracoes: 1000 });
+  const fraca = await segredos.preparar("acesso", { acao: "recuperar", email: "bruno@exemplo.test", codigo: preparado.codigo, novaSenha: "curta1", novaConfirmacao: "curta1" }, mapa[BRUNO], { iteracoes: 1000 });
+  assert.equal(fraca.ok, false);
+  assert.equal(fraca.erro, "Use 15 caracteres ou mais");
+  const rec = await segredos.preparar("acesso", { acao: "recuperar", email: "bruno@exemplo.test", codigo: preparado.codigo.toLowerCase(), novaSenha: SENHA_NOVA, novaConfirmacao: SENHA_NOVA }, mapa[BRUNO], { iteracoes: 1000 });
   const recuperado = contas.recuperar(mapa, BRUNO, rec.resposta, agora, { config });
   assert.equal(recuperado.ok, true);
   assert.notEqual(recuperado.contas[BRUNO].recuperacao.verificador, mapa[BRUNO].recuperacao.verificador, "código novo");
   mapa = recuperado.contas;
-  const deNovo = await segredos.preparar("acesso", { acao: "recuperar", email: "bruno@exemplo.test", codigo: preparado.codigo, novaSenha: "outra2026x", novaConfirmacao: "outra2026x" }, mapa[BRUNO], { iteracoes: 1000 });
+  const deNovo = await segredos.preparar("acesso", { acao: "recuperar", email: "bruno@exemplo.test", codigo: preparado.codigo, novaSenha: OUTRA_SENHA, novaConfirmacao: OUTRA_SENHA }, mapa[BRUNO], { iteracoes: 1000 });
   assert.equal(contas.recuperar(mapa, BRUNO, deNovo.resposta, agora, { config }).ok, false, "o código antigo não serve mais");
-  const novaSenha = await segredos.preparar("acesso", { acao: "entrar", email: "bruno@exemplo.test", senha: "nova2026x" }, mapa[BRUNO]);
+  const novaSenha = await segredos.preparar("acesso", { acao: "entrar", email: "bruno@exemplo.test", senha: SENHA_NOVA }, mapa[BRUNO]);
   assert.equal(contas.conferirSenha(mapa, BRUNO, novaSenha.resposta, agora, { config }).ok, true);
   assert.ok(acesso.iguais("abc", "abc") && !acesso.iguais("abc", "abd"));
+});
+
+test("alteração: valida a nova senha, confirma a senha atual e mantém login apenas com a credencial nova", async () => {
+  const preparado = await segredos.preparar("cadastro_cliente", { nome: "Bruno Teste", email: "bruno@exemplo.test", senha: SENHA, confirmacao: SENHA }, null, { iteracoes: 1000 });
+  let mapa = contas.cadastrarCliente({}, "bruno", { ...preparado.resposta, regiao: "centro" }, agora, { config }).contas;
+  const conta = mapa[BRUNO];
+  const fraca = await segredos.preparar("conta_cliente", { acao: "senha", senha: SENHA, novaSenha: "passwordpassword", novaConfirmacao: "passwordpassword" }, conta, { iteracoes: 1000 });
+  assert.equal(fraca.ok, false);
+  assert.equal(fraca.erro, "Escolha uma senha menos comum");
+  const alterada = await segredos.preparar("conta_cliente", { acao: "senha", senha: SENHA, novaSenha: SENHA_NOVA, novaConfirmacao: SENHA_NOVA }, conta, { iteracoes: 1000 });
+  assert.equal(alterada.ok, true);
+  assert.equal(alterada.resposta.senha, undefined);
+  assert.equal(alterada.resposta.novaSenha, undefined);
+  const incorreta = await segredos.preparar("conta_cliente", { acao: "senha", senha: OUTRA_SENHA, novaSenha: SENHA_NOVA, novaConfirmacao: SENHA_NOVA }, conta, { iteracoes: 1000 });
+  const rejeitada = contas.conferirSenha(mapa, BRUNO, { email: conta.email, verificador: incorreta.resposta.verificadorAtual }, agora, { config });
+  assert.equal(rejeitada.ok, false);
+  const autenticada = contas.conferirSenha(mapa, BRUNO, { email: conta.email, verificador: alterada.resposta.verificadorAtual }, agora, { config });
+  assert.equal(autenticada.ok, true);
+  mapa = contas.trocarSenha(autenticada.contas, BRUNO, alterada.resposta.credencial, agora, { config });
+  const loginAntigo = await segredos.preparar("acesso", { acao: "entrar", email: conta.email, senha: SENHA }, mapa[BRUNO]);
+  assert.equal(contas.conferirSenha(mapa, BRUNO, loginAntigo.resposta, agora, { config }).ok, false);
+  const loginNovo = await segredos.preparar("acesso", { acao: "entrar", email: conta.email, senha: SENHA_NOVA }, mapa[BRUNO]);
+  assert.equal(contas.conferirSenha(mapa, BRUNO, loginNovo.resposta, agora, { config }).ok, true);
+  assert.ok(!JSON.stringify(mapa).includes(SENHA_NOVA));
 });
 
 test("profissional cadastrado fica em análise; só a operação habilita e marca identidade verificada", () => {

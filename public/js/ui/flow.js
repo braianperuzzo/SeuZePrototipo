@@ -122,9 +122,10 @@
         if (componente.entrada === "senha") {
           // Senha da demonstração: oculta por padrão; colar e gerenciador de senhas funcionam.
           entrada.type = "password";
-          entrada.maxLength = 64;
+          entrada.maxLength = motor.SENHA_MAX * 2;
           entrada.autocomplete = componente.nova || componente.confirma ? "new-password" : "current-password";
           entrada.setAttribute("autocapitalize", "off");
+          entrada.setAttribute("autocorrect", "off");
           entrada.spellcheck = false;
         } else if (componente.entrada === "passcode") {
           entrada.type = "password";
@@ -163,7 +164,7 @@
           if (!atual || !dialogo().contains(entrada)) return;
           const valor = atual.valores[componente.nome];
           if (!String(valor || "").trim() && !atual.tocados.has(componente.nome)) return;
-          definirErro(componente.nome, motor.erroDoCampo(componente, valor));
+          definirErro(componente.nome, motor.erroDoCampo(componente, valor, { ...dadosDaTela(), ...atual.valores }));
         });
         entrada.addEventListener("focus", () => atual && atual.tocados.add(componente.nome));
         // Enter avança para o próximo campo; no último, aciona o Footer.
@@ -186,6 +187,7 @@
             const visivel = entrada.type === "password";
             entrada.type = visivel ? "text" : "password";
             mostrar.textContent = visivel ? "Ocultar" : "Mostrar";
+            mostrar.setAttribute("aria-label", `${visivel ? "Ocultar" : "Mostrar"} ${componente.rotulo.toLowerCase()}`);
             mostrar.setAttribute("aria-pressed", String(visivel));
           });
           caixa.classList.add("flow-campo-senha");

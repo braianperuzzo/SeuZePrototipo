@@ -38,14 +38,28 @@
    */
   async function preparar(flowId, resposta, conta, opcoes = {}) {
     const iteracoes = opcoes.iteracoes;
-    if (!["cadastro_cliente", "cadastro_profissional", "acesso"].includes(flowId)) return { ok: true, resposta };
+    const alterarSenha = ["conta_cliente", "conta_profissional"].includes(flowId) && resposta.acao === "senha";
+    if (!["cadastro_cliente", "cadastro_profissional", "acesso"].includes(flowId) && !alterarSenha) return { ok: true, resposta };
     if (!acesso.disponivel()) {
       if (flowId === "acesso") return { ok: false, erro: "Entrar não funciona aqui", campo: "senha" };
+      if (alterarSenha) return { ok: false, erro: "Alteração indisponível", campo: "senha" };
       return { ok: true, resposta: { ...semClaro(resposta), convidado: true }, convidado: true };
+    }
+    if (alterarSenha) {
+      if (!conta || !conta.credencial) return { ok: false, erro: "Esta conta não tem senha", campo: "senha" };
+      if (!String(resposta.senha || "")) return { ok: false, erro: "Digite a senha atual", campo: "senha" };
+      const erro = acesso.erroSenha(resposta.novaSenha, { ...conta, ...resposta });
+      if (erro) return { ok: false, erro, campo: "novaSenha" };
+      if (resposta.novaSenha !== resposta.novaConfirmacao) return { ok: false, erro: "As senhas não conferem", campo: "novaConfirmacao" };
+      const [verificadorAtual, credencial] = await Promise.all([
+        acesso.verificadorPara(resposta.senha, conta.credencial),
+        acesso.criarCredencial(resposta.novaSenha, { iteracoes }),
+      ]);
+      return { ok: true, resposta: { ...semClaro(resposta), verificadorAtual, credencial } };
     }
     if (flowId === "acesso") {
       if (resposta.acao === "recuperar") {
-        const erro = acesso.erroSenha(resposta.novaSenha);
+        const erro = acesso.erroSenha(resposta.novaSenha, { ...(conta || {}), ...resposta });
         if (erro) return { ok: false, erro, campo: "novaSenha" };
         if (resposta.novaSenha !== resposta.novaConfirmacao) return { ok: false, erro: "As senhas não conferem", campo: "novaConfirmacao" };
         const base = conta && conta.recuperacao ? conta.recuperacao : { sal: acesso.sal(), iteracoes: acesso.ITERACOES[acesso.VERSAO] };
@@ -62,7 +76,7 @@
       const verificador = await acesso.verificadorPara(String(resposta.senha || ""), base);
       return { ok: true, resposta: { ...semClaro(resposta), verificador } };
     }
-    const erro = acesso.erroSenha(resposta.senha);
+    const erro = acesso.erroSenha(resposta.senha, { ...(conta || {}), ...resposta });
     if (erro) return { ok: false, erro, campo: "senha" };
     if (resposta.senha !== resposta.confirmacao) return { ok: false, erro: "As senhas não conferem", campo: "confirmacao" };
     const codigo = acesso.codigoRecuperacao();

@@ -61,21 +61,54 @@ test("campos de texto só com formato de validação; nenhum TextArea; todo OptI
 test("senha: regras na criação, confirmação conferida e resposta com senha em claro recusada", () => {
   const cadastro = definicoes.porId("cadastro_cliente").telas[0];
   const senha = cadastro.componentes.find((item) => item.nome === "senha");
+  const valida = "café com pão de queijo!";
   assert.equal(senha.entrada, "senha");
-  assert.equal(flows.erroDoCampo(senha, "curta1"), "Use 8 caracteres ou mais");
-  assert.equal(flows.erroDoCampo(senha, "somenteletras"), "Use letras e números");
-  assert.equal(flows.erroDoCampo(senha, "teste2026x"), "");
-  const erros = flows.validarTela(cadastro, { nome: "Bruno Lima", email: "bruno@exemplo.test", senha: "teste2026x", confirmacao: "teste2026y", regiao: "4305108", termos: true }, {});
+  assert.equal(flows.erroDoCampo(senha, "curta1"), "Use 15 caracteres ou mais");
+  assert.equal(flows.erroDoCampo(senha, "passwordpassword"), "Escolha uma senha menos comum");
+  assert.equal(flows.erroDoCampo(senha, "123456789012345"), "Evite sequências previsíveis");
+  assert.equal(flows.erroDoCampo(senha, " ".repeat(15)), "Evite sequências previsíveis");
+  assert.equal(flows.erroDoCampo(senha, "!".repeat(15)), "Evite sequências previsíveis");
+  assert.equal(flows.erroDoCampo(senha, "Bruno gosta de estrelas!", { nome: "Bruno Lima" }), "Não use dados da sua conta");
+  assert.equal(flows.erroDoCampo(senha, valida), "");
+  const erros = flows.validarTela(cadastro, { nome: "Bruno Lima", email: "bruno@exemplo.test", senha: valida, confirmacao: `${valida}?`, regiao: "4305108", termos: true }, {});
   assert.deepEqual(erros, { confirmacao: "As senhas não conferem" });
   const credencial = { versao: 1, iteracoes: 1, sal: "c2FsLWRlLXRlc3Rl", verificador: "dmVyaWZpY2Fkb3ItdGVzdGU=" };
   const definicao = definicoes.porId("cadastro_cliente");
   const base = { nome: "Bruno Lima", email: "bruno@exemplo.test", regiao: "4305108", termos: true };
   assert.equal(flows.validarResposta(definicao, { ...base, credencial }).ok, true);
-  assert.equal(flows.validarResposta(definicao, { ...base, credencial, senha: "teste2026x" }).ok, false, "senha em claro nunca passa");
+  assert.equal(flows.validarResposta(definicao, { ...base, credencial, senha: valida }).ok, false, "senha em claro nunca passa");
   assert.equal(flows.validarResposta(definicao, base).campo, "senha", "sem credencial derivada não cria conta");
   const acesso = definicoes.porId("acesso");
   assert.equal(flows.validarResposta(acesso, { acao: "entrar", email: "bruno@exemplo.test", verificador: "abc" }).ok, true);
-  assert.equal(flows.validarResposta(acesso, { acao: "entrar", email: "bruno@exemplo.test", senha: "teste2026x" }).ok, false);
+  assert.equal(flows.validarResposta(acesso, { acao: "entrar", email: "bruno@exemplo.test", senha: valida }).ok, false);
+});
+
+test("política de senha: aceita 15 e 128 caracteres, acentos e espaços, limita em codepoints e não exige categorias", () => {
+  const senha = definicoes.porId("cadastro_cliente").telas[0].componentes.find((item) => item.nome === "senha");
+  const maximo = Array.from({ length: 128 }, (_, indice) => String.fromCodePoint(0x4e00 + indice)).join("");
+  const astral = Array.from({ length: 128 }, (_, indice) => String.fromCodePoint(0x1f300 + indice)).join("");
+  const acimaDoMaximo = `${maximo}一`;
+  assert.equal(flows.SENHA_MAX, 128);
+  assert.equal(flows.erroDoCampo(senha, "frasecompridacomletras"), "");
+  assert.equal(flows.erroDoCampo(senha, "  café com pão! "), "");
+  assert.equal(flows.erroDoCampo(senha, maximo), "");
+  assert.equal(astral.length, 256);
+  assert.equal(flows.erroDoCampo(senha, astral), "");
+  assert.equal(flows.erroDoCampo(senha, acimaDoMaximo), "Use até 128 caracteres");
+  assert.equal(flows.erroDoCampo(senha, "banana verde no quintal!", { email: "ana@exemplo.test" }), "");
+});
+
+test("alteração de senha aparece apenas em contas com credencial e nunca envia campos em claro", () => {
+  for (const id of ["conta_cliente", "conta_profissional"]) {
+    const definicao = definicoes.porId(id);
+    const menu = definicao.telas[0].componentes.find((item) => item.tipo === "NavigationList");
+    const troca = definicao.telas.find((tela) => tela.id === "senha");
+    assert.ok(flows.opcoesDe(menu, { senhaPropria: true }).some((item) => item.id === "senha"));
+    assert.ok(!flows.opcoesDe(menu, { senhaPropria: false }).some((item) => item.id === "senha"));
+    assert.equal(troca.componentes.find((item) => item.nome === "novaSenha").ajuda, "15 a 128 caracteres; evite senhas comuns e dados da conta. Frases funcionam.");
+    assert.equal(flows.validarResposta(definicao, { acao: "senha", verificadorAtual: "verificador", credencial: { versao: 1, iteracoes: 1, sal: "sal", verificador: "hash" } }).ok, true);
+    assert.equal(flows.validarResposta(definicao, { acao: "senha", senha: "segredo em claro", verificadorAtual: "verificador", credencial: { versao: 1, iteracoes: 1, sal: "sal", verificador: "hash" } }).ok, false);
+  }
 });
 
 test("validação dos campos digitáveis: nome, e-mail e ponto de referência", () => {

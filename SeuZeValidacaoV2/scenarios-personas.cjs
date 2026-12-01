@@ -2,7 +2,7 @@
 
 const personas = require("./personas.cjs");
 const original = require("./scenarios.cjs");
-const PASSWORD = "teste2026x";
+const PASSWORD = "Vento leve sobre a serra! 2026";
 const REF = "Oi, preciso de um encanador para consertar uma torneira que está pingando. Moro no Centro de Caxias do Sul e queria amanhã à tarde.";
 const names = { bruno: "Bruno Lima", mariana: "Mariana Alves", helena: "Helena Martins", otavio: "Otávio Moreira", carlos: "Carlos Mendes", lia: "Lia Nunes", joana: "Joana Prado", ana: "Ana Paula Ribeiro", nina: "Nina Valim", rita: "Rita de Cássia Souza" };
 const values = value => Object.values(value || {});
@@ -46,7 +46,7 @@ async function customerSignup(h, name, alias) {
   const f = h.page.locator("#flow");
   if (name) await f.getByLabel("Nome", { exact: true }).fill(name);
   await access(h, alias);
-  await f.getByLabel("Li e aceito os termos e a privacidade do teste").check();
+  await f.getByLabel("Li e aceito os termos e a privacidade").check();
   await h.finishFlow("Criar conta e enviar pedido");
   await h.closeRecovery();
 }

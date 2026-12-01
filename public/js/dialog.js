@@ -4638,6 +4638,8 @@
   function concluirContaCliente(ctx, aberto, resposta, contaId) {
     const conta = ctx.s.contas[contaId];
     switch (resposta.acao) {
+      case "senha":
+        return concluirTrocaSenha(ctx, "cliente", aberto, resposta, contaId);
       case "texto":
         return { ok: true, fechar: true, aplicado: false, texto: String(resposta.texto || "").slice(0, 120) };
       case "dados":
@@ -4674,6 +4676,8 @@
   function concluirContaProfissional(ctx, aberto, resposta, contaId) {
     const conta = ctx.s.contas[contaId];
     switch (resposta.acao) {
+      case "senha":
+        return concluirTrocaSenha(ctx, "profissional", aberto, resposta, contaId);
       case "texto":
         return { ok: true, fechar: true, aplicado: false, texto: String(resposta.texto || "").slice(0, 120) };
       case "agenda":
@@ -4707,6 +4711,27 @@
       default:
         return { ok: false, erro: "Ação desconhecida" };
     }
+  }
+
+  function concluirTrocaSenha(ctx, conversa, aberto, resposta, contaId) {
+    const conta = ctx.s.contas[contaId];
+    const opcoes = { config: ctx.config, abaId: ctx.abaId };
+    const autenticacao = contas.conferirSenha(ctx.s.contas, contaId, {
+      email: conta && conta.email, verificador: resposta.verificadorAtual,
+    }, ctx.agoraReal, opcoes);
+    ctx.s.contas = autenticacao.contas;
+    if (!autenticacao.ok) {
+      if (autenticacao.motivo === "bloqueada") {
+        const hora = clock.hora(autenticacao.liberaEm);
+        return { ok: false, erro: `Tente novamente às ${hora}.`, campo: "senha", bloqueadoAte: hora };
+      }
+      if (autenticacao.motivo === "sem_senha") return erroFlow("Esta conta não tem senha", "senha");
+      return erroFlow("Senha atual incorreta", "senha");
+    }
+    ctx.s.contas = contas.trocarSenha(autenticacao.contas, contaId, resposta.credencial, ctx.agoraReal, opcoes);
+    delete ctx.s.flowTokens[aberto.proposito];
+    respostaDeFlow(ctx, conversa, "Senha alterada ✓", "");
+    return { ok: true, fechar: true, aplicado: true };
   }
 
   // 6.9: excluir cancela antes os pedidos ativos (avisando a outra parte) e marca o nome como removido nos registros dela.
@@ -4773,7 +4798,7 @@
       };
     }
     if (dados.perfil) dados.perfil = { ...dados.perfil, nome: nomeDaConta(ctx, conta.id) };
-    return { ok: true, ...dados };
+    return { ok: true, ...dados, senhaPropria: Boolean(conta.credencial) };
   }
 
   // ---------- Retomada depois de recarregar (seção 6.9) ----------
