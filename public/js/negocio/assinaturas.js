@@ -38,7 +38,7 @@
 
   function atual(estado, profissionalId) {
     const lista = doProfissional(estado, profissionalId);
-    return lista[lista.length - 1] || null;
+    return lista.filter(item => item.estado !== "desistida").at(-1) || null;
   }
 
   // Atualiza vencimentos pelo relógio demonstrativo.
@@ -76,7 +76,7 @@
     estado.seq += 1;
     const renovacao = Boolean(anterior && ["cancelamento_agendado", "expirada"].includes(anterior.estado) && anterior.fim && anterior.fim > em);
     const assinatura = {
-      id: `A${String(estado.seq).padStart(4, "0")}`, profissionalId, plano: "pro", valor: VALOR_CENTAVOS, ciclo: anterior ? anterior.ciclo + 1 : 1,
+      id: `A${String(estado.seq).padStart(4, "0")}`, profissionalId, plano: "pro", valor: VALOR_CENTAVOS, ciclo: (doProfissional(estado, profissionalId).at(-1)?.ciclo || 0) + 1,
       estado: "aguardando_pagamento", criadaEm: em, inicioPrevisto: renovacao ? anterior.fim : null, inicio: null, fim: null, canceladaEm: null, cobrancaId: null,
     };
     estado.lista[assinatura.id] = assinatura;

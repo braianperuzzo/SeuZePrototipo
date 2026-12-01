@@ -263,6 +263,10 @@ test("percurso 4: profissional novo se cadastra, a operação habilita e ele rec
   const cadastro = painel.cadastros.find((item) => item.nome === "Carlos Mendes");
   assert.equal(cadastro.situacao, "em_analise");
   assert.deepEqual(cadastro.cidades, ["Caxias do Sul"]);
+  c.executar({ tipo: "texto", conversa: "profissional", texto: "Quero assinar o Pro" });
+  assert.match(c.textos("profissional"), /em análise.*cadastro habilitado/s);
+  assert.ok(!c.ultimas.some(m => m.acoes.some(a => a.titulo === "Assinar")));
+  assert.equal(Object.keys(c.sessao.financeiro?.cobrancas || {}).length, 0);
   c.executar({ tipo: "sistema", acao: "perspectiva", perspectiva: "operacao" });
   c.executar({ tipo: "operacao", acao: "pendencia", contaId: cadastro.contaId });
   c.executar({ tipo: "sistema", acao: "perfil", perfil: "carlos" });
@@ -428,6 +432,75 @@ test("Pro não muda a ordem das indicações", () => {
   com.executar({ tipo: "sistema", acao: "perfil", perfil: "mariana" });
   com.executar({ tipo: "texto", conversa: "cliente", texto: cenarios.REFERENCIA });
   assert.deepEqual(com.ultimas.find((item) => item.opcoes).acoes.map((acao) => acao.titulo), ordemSem);
+});
+
+test("V6-05: confirmar falha, recuperar código vencido e pagar uma única vez", () => {
+  const c = new Conversa("lia");
+  const perguntar = texto => c.executar({ tipo: "texto", conversa: "profissional", texto });
+  const pagar = id => c.executar({ tipo: "pagamento", acao: "pagar", cobrancaId: id });
+  const cobrancas = () => Object.values(c.sessao.financeiro?.cobrancas || {});
+  const assinatura = () => Object.values(c.sessao.assinaturas.lista)[0];
+  for (const texto of ["Quanto custa o plano?", "O que eu ganho com o Pro?", "Como faço para contratar?", "Vale a pena assinar?", "Como renovar o plano?"]) {
+    perguntar(texto);
+    assert.match(c.textos("profissional"), /39,90.*renovação manual/s, texto);
+    assert.equal(cobrancas().length, 0);
+  }
+  const oferta = c.ultimas.find(m => m.acoes.some(a => a.titulo === "Assinar"));
+  const adesao = { tipo: "acao", mensagemId: oferta.id, acaoId: oferta.acoes.find(a => a.titulo === "Assinar").id };
+  c.executar({ tipo: "sistema", acao: "perfil", perfil: "joana" });
+  c.executar(adesao);
+  c.executar({ tipo: "sistema", acao: "perspectiva", perspectiva: "cliente" });
+  c.executar(adesao);
+  assert.equal(cobrancas().length, 0, "a oferta pertence ao canal e ao perfil que a receberam");
+  c.executar({ tipo: "sistema", acao: "perfil", perfil: "lia" });
+  c.tocar("Assinar", "profissional");
+  const primeira = cobrancas()[0];
+  perguntar("Minha assinatura está ativa?");
+  assert.match(c.textos("profissional"), /aguarda o pagamento/);
+  assert.equal(cobrancas().length, 1);
+  c.executar({ tipo: "sistema", acao: "perspectiva", perspectiva: "cliente" });
+  pagar(primeira.id);
+  assert.equal(cobrancas()[0].solicitadaEm, null);
+  c.executar({ tipo: "sistema", acao: "perspectiva", perspectiva: "profissional" });
+  pagar(primeira.id);
+  c.executar({ tipo: "provedor", evento: { id: "falha-pro", tipo: "pagamento_falhou", cobrancaId: primeira.id } });
+  assert.match(c.textos("profissional"), /pagamento de teste falhou/);
+  c.tocar("Gerar novo código", "profissional");
+  const segunda = cobrancas()[1];
+  c.agora = segunda.venceEm;
+  perguntar("Quando meu plano vence?");
+  assert.match(c.textos("profissional"), /código de teste venceu/);
+  assert.equal(assinatura().estado, "aguardando_pagamento");
+  c.tocar("Gerar novo código", "profissional");
+  assert.equal(cobrancas().length, 3);
+  const terceira = cobrancas()[2];
+  pagar(terceira.id);
+  pagar(terceira.id);
+  const confirmar = valor => ({ tipo: "pagamento_confirmado", cobrancaId: terceira.id, valor });
+  c.executar({ tipo: "provedor", evento: { id: "valor-incorreto", ...confirmar(3900) } });
+  assert.equal(assinatura().estado, "aguardando_pagamento");
+  const evento = { id: "confirmado", ...confirmar(3990) };
+  c.executar({ tipo: "provedor", evento });
+  c.executar({ tipo: "provedor", evento });
+  assert.equal(assinatura().estado, "ativa");
+  assert.equal(Object.keys(c.sessao.assinaturas.lista).length, 1);
+  assert.equal(c.sessao.financeiro.lancamentos.filter(l => l.tipo === "mensalidade_recebida").length, 1);
+  perguntar("Como faço para cancelar minha assinatura?");
+  assert.equal(assinatura().estado, "ativa");
+  perguntar("Quero cancelar minha assinatura");
+  assert.equal(assinatura().estado, "cancelamento_agendado");
+  const fimPago = assinatura().fim;
+  perguntar("Quero renovar o plano");
+  perguntar("Quando meu plano vence?");
+  assert.match(c.textos("profissional"), /período pago continua até/);
+  c.tocar("Desistir da adesão", "profissional");
+  assert.equal(assinatura().fim, fimPago);
+  assert.equal(assinatura().estado, "cancelamento_agendado");
+  const desistida = Object.values(c.sessao.assinaturas.lista).at(-1);
+  assert.equal(desistida.estado, "desistida");
+  assert.equal(c.sessao.financeiro.cobrancas[desistida.cobrancaId].estado, "cancelada");
+  pagar(desistida.cobrancaId);
+  assert.equal(c.sessao.financeiro.lancamentos.filter(l => l.tipo === "mensalidade_recebida").length, 1);
 });
 
 // ---------- Áudio (percurso 6) ----------

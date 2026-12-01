@@ -7,7 +7,7 @@
  *   gravado numa única transação readwrite com conferência de revisão
  *   (compare-and-set). Se outra aba gravou antes, a gravação é recusada e a
  *   aba recebe o estado atual para recarregar. BroadcastChannel só avisa.
- * - sessionStorage: identificador desta aba e seleção de perfis da rodada.
+ * - sessionStorage: identificador da aba, seleção de perfis e escolhas estruturadas do cadastro.
  * - localStorage: só para ler e apagar a chave da V4 na migração.
  *
  * Nada é gravado sem passar por limpar(), uma lista positiva de campos:
@@ -24,6 +24,7 @@
   }
   const catalogo = dep("catalogo", "./data/catalogo.js");
   const contasDemo = dep("contasDemo", "./data/contas-demo.js");
+  const flows = dep("flows", "./flows.js");
 
   const BANCO = "seuze";
   const VERSAO = 2;
@@ -637,6 +638,39 @@
       }
     }
     const ouvintes = new Set();
+    const cadastros = new Map();
+    const prefixoCadastro = "seuze.cadastro.";
+
+    function rascunhoProfissional(rodada, perfil) {
+      const chave = `${prefixoCadastro}${rodada}.${perfil}`;
+      return {
+        ler() {
+          if (cadastros.has(chave)) return cadastros.get(chave);
+          try { return flows.rascunhoProfissional(JSON.parse(root.sessionStorage?.getItem(chave) || "null")); }
+          catch { return {}; }
+        },
+        salvar(valores) {
+          const escolhas = flows.rascunhoProfissional(valores);
+          cadastros.set(chave, { ...escolhas, nome: valores.nome, email: valores.email });
+          try { root.sessionStorage?.setItem(chave, JSON.stringify(escolhas)); }
+          catch { /* A aba conserva o rascunho em memória. */ }
+        },
+        limpar() {
+          cadastros.delete(chave);
+          try { root.sessionStorage?.removeItem(chave); } catch { /* Armazenamento indisponível. */ }
+        },
+      };
+    }
+
+    function limparCadastros(rodada) {
+      const prefixo = rodada ? `${prefixoCadastro}${rodada}.` : prefixoCadastro;
+      for (const chave of cadastros.keys()) if (chave.startsWith(prefixo)) cadastros.delete(chave);
+      try {
+        for (const chave of Object.keys(root.sessionStorage || {})) {
+          if (chave.startsWith(prefixo)) root.sessionStorage.removeItem(chave);
+        }
+      } catch { /* A parte em memória já foi limpa. */ }
+    }
     let runId = cod(await backend.lerMeta("ativa")) || RODADA_PADRAO;
     let revisao = 0;
     if (canal) {
@@ -652,6 +686,7 @@
       get runId() { return runId; },
       get revisao() { return revisao; },
       abaId: opcoes.abaId || abaDoNavegador(),
+      rascunhoProfissional,
       /*
        * Lê a rodada ativa. Sem dado V5, migra a chave da V4 (se houver): grava,
        * relê, confere e só então apaga a origem.
@@ -736,13 +771,15 @@
         return backend.listar();
       },
       // Restaurar demonstração: apaga só a rodada ativa.
-      async apagar() {
+      async apagar(rodadaCadastro = runId) {
         await backend.apagar(runId);
+        limparCadastros(rodadaCadastro);
         revisao = 0;
       },
       // Encerrar teste: apaga todas as rodadas e as chaves antigas.
       async apagarTudo() {
         for (const chave of await backend.listar()) await backend.apagar(chave);
+        limparCadastros();
         runId = RODADA_PADRAO;
         revisao = 0;
         await backend.gravarMeta("ativa", runId);

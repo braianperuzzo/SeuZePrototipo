@@ -31,7 +31,7 @@ O cabeçalho, o perfil comercial e a lista identificam **Seu Zé** ou **Seu Zé 
 | 3 | Serviço confirmado | Aviso com o nome do cliente, o horário e a região; o endereço vem quando o profissional pergunta. |
 | 4 | Conclusão e valor | Depois do horário, **Concluí** abre a composição. O cliente recebe o valor para aprovação. A conversa do profissional acompanha o repasse. |
 | 5 | Cadastro do profissional | Quatro telas de Flow: seus dados, o que você faz, onde e quando, e valor e termos; depois, análise e aprovação pela equipe. |
-| 6 | Conta do profissional | Flow com pedidos, agenda, ganhos do mês, perfil e Plano Pro (proposta em estudo). |
+| 6 | Conta do profissional | Flow com pedidos, agenda, ganhos, perfil e Plano Pro. A tela do plano mostra a situação atual e o preço mensal. **Gerenciar plano** abre as opções disponíveis na conversa, incluindo pagamento de teste, cancelamento e renovação manual. |
 
 ## Operação ZeTech
 

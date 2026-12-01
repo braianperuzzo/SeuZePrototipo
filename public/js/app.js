@@ -93,29 +93,9 @@
 
   // ---------- Flows ----------
 
-  const cadastrosEmAndamento = new Map();
-
   function rascunhoProfissional() {
     const sessao = store.sessao();
-    const chave = `seuze.cadastro.${sessao.rodada.runId}.${sessao.aparelho.perfilProfissional}`;
-    return {
-      ler() {
-        if (cadastrosEmAndamento.has(chave)) return cadastrosEmAndamento.get(chave);
-        try { return SeuZe.flows.rascunhoProfissional(JSON.parse(root.sessionStorage.getItem(chave))); }
-        catch { return {}; }
-      },
-      salvar(valores) {
-        const escolhas = SeuZe.flows.rascunhoProfissional(valores);
-        // Nome e e-mail sobrevivem ao fechamento do formulário somente em memória.
-        const { nome, email } = valores;
-        cadastrosEmAndamento.set(chave, { ...escolhas, nome, email });
-        try { root.sessionStorage.setItem(chave, JSON.stringify(escolhas)); } catch {}
-      },
-      limpar() {
-        cadastrosEmAndamento.delete(chave);
-        try { root.sessionStorage.removeItem(chave); } catch {}
-      },
-    };
+    return armazenamento.rascunhoProfissional(sessao.rodada.runId, sessao.aparelho.perfilProfissional);
   }
 
   function abrirFlow(mensagemId, origem) {
@@ -133,7 +113,10 @@
       aoDados: (acao, dados) => store.entrada({ tipo: "flow_dados", flowToken: token, acao, dados }).fluxo,
       aoConcluir: (resposta) => {
         // Senhas (D5): a interface troca a senha pelo verificador antes de o diálogo ver qualquer coisa.
-        if (!SeuZe.segredos.CAMPOS_EM_CLARO.some((campo) => resposta[campo] !== undefined)) return concluirFlow(token, resposta, null);
+        if (!SeuZe.segredos.CAMPOS_EM_CLARO.some((campo) => resposta[campo] !== undefined)) {
+          const limparAoSair = definicao.id === "conta_profissional" && ["encerrar", "excluir"].includes(resposta.acao);
+          return concluirFlow(token, resposta, null, limparAoSair ? rascunhoProfissional() : rascunho);
+        }
         const conta = mensagem.flow.dadosIniciais.acessoPorEmail
           ? SeuZe.contas.profissionalPorEmail(store.sessao().contas, resposta.email)
           : contaDoPerfilAtivo();
@@ -660,7 +643,10 @@
       ui.folhas.aviso("Esse pagamento não é desta conta.");
       return;
     }
-    ui.folhas.pagamento(dados, { aoPagar: () => processar(store.entrada({ tipo: "pagamento", acao: "pagar", cobrancaId })) }, origem);
+    const assinatura = dados.finalidade === "assinatura";
+    if (assinatura && dados.estado === "pendente" && relogio.agoraMs() >= dados.venceEm) dados.estado = "expirada";
+    const acao = assinatura && ["falhou", "expirada"].includes(dados.estado) ? "renovar_codigo" : "pagar";
+    ui.folhas.pagamento(dados, { aoPagar: () => processar(store.entrada({ tipo: "pagamento", acao, cobrancaId })) }, origem);
   }
 
   /*
@@ -819,8 +805,8 @@
     voltar: () => ui.telas.mostrarLista(resumoConversa(), () => {
       rolarFim();
       $('[data-acao="voltar"]').focus();
-    }, (canal) => canal === "profissional" ? abrirCanalPrestadores() : trocarPerspectiva(canal)),
-    "canal-prestadores": () => abrirCanalPrestadores(),
+    }, trocarPerspectiva),
+    "canal-prestadores": () => trocarPerspectiva("profissional"),
     perfil: (origem) => abrirPerfil(origem),
     video: () => ui.folhas.aviso(AVISOS.chamadas),
     ligar: () => ui.folhas.aviso(AVISOS.chamadas),
@@ -1035,13 +1021,6 @@
     capturaVoz?.cancelar();
     ui.folhas.fecharTudo();
     store.entrada({ tipo: "sistema", acao: "perspectiva", perspectiva: nova });
-    mostrarConversa();
-  }
-
-  function abrirCanalPrestadores() {
-    capturaVoz?.cancelar();
-    ui.folhas.fecharTudo();
-    store.entrada({ tipo: "sistema", acao: "canal_prestadores" });
     mostrarConversa();
   }
 

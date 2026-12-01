@@ -305,7 +305,7 @@
       {
         id: "perfil", titulo: "Perfil",
         componentes: [
-          { tipo: "TextBody", texto: "{{perfil.verificadoTexto}}" },
+          { tipo: "TextBody", texto: "{{perfil.situacaoTexto}}" },
           { tipo: "CheckboxGroup", nome: "regioes", rotulo: "Cidades que atende", obrigatorio: true, fonte: "cidadesDoRecorte", inicial: "perfil.regioes", visivelSe: "perfil.editavel" },
           { tipo: "TextInput", entrada: "number", nome: "valorBase", rotulo: "Valor base (R$)", obrigatorio: true, minimo: 80, maximo: 400, ajuda: "Mão de obra, de 80 a 400. Aparece aos clientes como estimativa", inicial: "perfil.valorBase", visivelSe: "perfil.editavel" },
           { tipo: "TextBody", texto: "Nesta demonstração, o perfil dos profissionais de exemplo é fixo.", ocultoSe: "perfil.editavel" },
@@ -316,10 +316,10 @@
       {
         id: "plano", titulo: "Plano Pro",
         componentes: [
-          { tipo: "TextBody", texto: "O Plano Pro é uma proposta em estudo: um plano opcional de R$ 39,90 por mês, com perfil e agenda." },
-          { tipo: "TextBody", texto: "Ele nunca muda a ordem em que você aparece para os clientes. Nesta demonstração nada é cobrado e não existe assinatura." },
+          { tipo: "TextBody", texto: "{{planoResumo}}" },
+          { tipo: "TextBody", texto: "R$ 39,90 por mês, com renovação manual. Inclui agenda em lote, perfil ampliado e indicadores mensais. Você pode consultar as opções na conversa." },
         ],
-        rodape: voltar,
+        rodape: { rotulo: "Gerenciar plano", acao: { tipo: "complete", resposta: { acao: "texto", texto: "Meu Plano Pro" } } },
       },
       encerrarTela,
       excluirTela("Isso cancela seus pedidos em andamento (avisando os clientes) e apaga sua conta desta demonstração. Nos registros dos clientes, seu nome vira profissional removido."),

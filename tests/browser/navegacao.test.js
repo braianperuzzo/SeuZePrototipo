@@ -1353,10 +1353,12 @@ test("identifica corretamente os canais, as imagens e o perfil no celular e no d
 test("atalhos entre canais preservam perfis, pedido e conversa até o retorno", async () => {
   await abrir(async (pagina) => {
     await cenario(pagina, "Profissional com pedido recebido");
-    const antes = await pagina.evaluate(() => {
+    const estadoDosCanais = () => pagina.evaluate(() => {
       const s = window.SeuZe.app.sessao();
-      return { cliente: s.aparelho.perfilCliente, profissional: s.aparelho.perfilProfissional, pedidos: s.pedidos.map(p => [p.id, p.estado]) };
+      return { cliente: s.aparelho.perfilCliente, profissional: s.aparelho.perfilProfissional,
+        sessoes: Object.values(s.contas).map(c => [c.id, c.sessao]), pedidos: s.pedidos.map(p => [p.id, p.estado, p.versao]) };
     });
+    const antes = await estadoDosCanais();
     await digitar(pagina, "Sou eletricista e quero oferecer meus serviços");
     assert.equal(await pagina.evaluate(() => window.SeuZe.app.perspectiva()), "cliente");
     await tocar(pagina, "Abrir Profissional");
@@ -1364,11 +1366,12 @@ test("atalhos entre canais preservam perfis, pedido e conversa até o retorno", 
     await digitar(pagina, "Preciso contratar alguém para consertar uma torneira");
     assert.equal(await pagina.evaluate(() => window.SeuZe.app.perspectiva()), "profissional");
     await tocar(pagina, "Abrir Cliente");
-    const depois = await pagina.evaluate(() => {
-      const s = window.SeuZe.app.sessao();
-      return { cliente: s.aparelho.perfilCliente, profissional: s.aparelho.perfilProfissional, pedidos: s.pedidos.map(p => [p.id, p.estado]) };
-    });
-    assert.deepEqual(depois, antes);
+    await tocar(pagina, "Voltar para as conversas");
+    await tocar(pagina, "Seu Zé | Prestadores");
+    await verTexto(pagina, "Preciso contratar alguém para consertar uma torneira");
+    await tocar(pagina, "Voltar para as conversas");
+    await tocar(pagina, "Seu Zé");
+    assert.deepEqual(await estadoDosCanais(), antes);
     await verTexto(pagina, "Sou eletricista e quero oferecer meus serviços");
   });
 });
@@ -1528,6 +1531,7 @@ async function jornadaCompleta(pagina, { texto, entrada }) {
     pedidosDeAcesso = await botao(pagina, "Entrar").count();
   }
   assert.equal(await pagina.evaluate(() => window.SeuZe.app.estadoDemo().atendimento.estado), "pending", "pedido enviado");
+  const pedidoId = await pagina.evaluate(() => window.SeuZe.app.sessao().atualId);
   await toque(new RegExp(`^Abrir conversa d[ao] ${profissional}`), pagina.locator("#barra-demo"));
   assert.equal(await pagina.evaluate(() => window.SeuZe.app.perspectiva()), "profissional");
   await verTexto(pagina, /Novo pedido de /);
@@ -1563,9 +1567,16 @@ async function jornadaCompleta(pagina, { texto, entrada }) {
   await escolherNaLista(pagina, "Avaliar", /^5 /);
   toques += 3;
   await semPedidoDeAcesso();
-  const final = await pagina.evaluate(() => window.SeuZe.app.sessao().pedidos.filter((pedido) => pedido.estado === "completed").pop());
+  await pagina.waitForFunction(id => window.SeuZe.app.sessao().pedidos.find(p => p.id === id)?.avaliacao === 5, pedidoId);
+  await pagina.evaluate(() => window.SeuZe.app.gravado());
+  await pagina.reload();
+  await pagina.waitForFunction(() => window.SeuZe?.app);
+  const final = await pagina.evaluate(id => window.SeuZe.app.sessao().pedidos.find(p => p.id === id), pedidoId);
+  assert.equal(final.estado, "completed");
   assert.equal(final.avaliacao, 5, "avaliação registrada");
-  return toques;
+  await digitar(pagina, "Qual foi o último serviço que pedi?");
+  await verTexto(pagina, /avaliado com 5/);
+  return { toques, area: final.categoria };
 }
 
 const JORNADAS = [
@@ -1581,8 +1592,7 @@ for (const jornada of JORNADAS) {
         await cenario(pagina, jornada.cenario);
         await pagina.locator("#campo").fill("");
       }
-      const toques = await jornadaCompleta(pagina, jornada);
-      const area = await pagina.evaluate(() => window.SeuZe.app.sessao().pedidos.filter((item) => item.estado === "completed").pop().categoria);
+      const { toques, area } = await jornadaCompleta(pagina, jornada);
       assert.equal(area, jornada.area);
       assert.ok(toques <= 30, `${toques} toques`);
     }, { busca: QUARTA });
@@ -1977,6 +1987,42 @@ test("A06: renovar o Pro preserva a reserva e o padrão de quatro semanas após 
     assert.equal(sessao.financeiro.lancamentos.filter((l) => l.tipo === "mensalidade_recebida").length, 2);
     assert.equal(sessao.agenda.ajustes.h4.lote.ate, "2026-12-30");
     assert.equal(sessao.pedidos.filter((p) => p.estado === "reserved").length, 1);
+  }, { http: true, busca: QUARTA });
+});
+
+test("V6-05: pagamento do Pro retoma na mesma conta após recarga e sessão expirada", async () => {
+  await abrir(async (pagina) => {
+    await cenario(pagina, "Mudança de agenda com reserva");
+    await digitar(pagina, "Quero assinar o Pro");
+    await tocar(pagina, "Assinar");
+    const cobrancas = () => pagina.evaluate(() => Object.values(SeuZe.app.sessao().financeiro.cobrancas).filter(c => c.finalidade === "assinatura"));
+    const [original] = await cobrancas();
+    await recarregar(pagina);
+    await controleDemo(pagina, "Expirar sessão agora");
+    await digitar(pagina, "Minha assinatura está ativa?");
+    assert.equal(await botao(pagina, "Entrar").last().isVisible(), true);
+    assert.equal(await botao(pagina, "Ver pagamento").count(), 0);
+    await restaurarAcesso(pagina);
+    await controleDemo(pagina, "Pausar confirmações");
+    await tocar(pagina, "Ver pagamento");
+    await verTextoEm(pagina.locator("#folha"), "Mensalidade do Plano Pro");
+    await tocar(pagina, "Pagar no teste");
+    await recarregar(pagina);
+    await digitar(pagina, "Minha assinatura está ativa?");
+    await verTexto(pagina, /Aguardando confirmação do provedor/);
+    await tocar(pagina, "Ver pagamento");
+    await verTextoEm(pagina.locator("#folha"), /Aguardando confirmação/);
+    assert.equal(await botao(pagina, "Pagar no teste").count(), 0);
+    await pagina.locator("#folha").getByRole("button", { name: "Fechar" }).click();
+    await controleDemo(pagina, "Confirmar normalmente");
+    await pagina.clock.runFor(3000);
+    await pagina.waitForFunction(() => Object.values(SeuZe.app.sessao().assinaturas.lista).some(a => a.estado === "ativa"));
+    await recarregar(pagina);
+    await digitar(pagina, "Quando meu plano vence?");
+    await verTexto(pagina, /Plano Pro está ativo até/);
+    assert.deepEqual((await cobrancas()).map(c => c.id), [original.id]);
+    assert.equal(await pagina.evaluate(() => SeuZe.app.sessao().financeiro.lancamentos.filter(l => l.tipo === "mensalidade_recebida").length), 1);
+
   }, { http: true, busca: QUARTA });
 });
 

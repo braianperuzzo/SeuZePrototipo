@@ -439,6 +439,7 @@
     nota.setAttribute("role", "note");
     corpo.appendChild(nota);
     const resumo = el("div", "pagamento-resumo");
+    if (dados.finalidade === "assinatura") resumo.appendChild(el("p", "pagamento-linha", "Mensalidade do Plano Pro"));
     for (const linha of dados.linhas) resumo.appendChild(el("p", "pagamento-linha", linha));
     resumo.appendChild(el("p", "pagamento-total", `Total: ${dados.valorTexto}`));
     corpo.appendChild(resumo);
@@ -448,6 +449,10 @@
       corpo.appendChild(el("p", "pagamento-recibo", `Recibo de teste ${dados.recibo} · ${dados.valorTexto} · SEM VALOR FINANCEIRO`));
     } else if (dados.estado === "estornada") {
       corpo.appendChild(el("p", "pagamento-estado", "Pagamento de teste estornado."));
+    } else if (dados.finalidade === "assinatura" && dados.estado === "cancelada") {
+      corpo.appendChild(el("p", "pagamento-estado", "Adesão cancelada. Este código de teste foi encerrado."));
+    } else if (dados.finalidade === "assinatura" && dados.estado === "pendente" && dados.solicitadaEm != null) {
+      corpo.appendChild(el("p", "pagamento-estado", "Pagamento enviado. Aguardando confirmação do provedor de teste."));
     } else {
       const desenho = el("div", "pagamento-desenho");
       desenho.setAttribute("role", "img");

@@ -229,8 +229,7 @@ module.exports = [
       await h.send("Eu preciso usar o WhatsApp ou posso pedir por esta página?");
       const answer = await lastBot(h);
       await h.capture("Helena: pergunta sobre o canal");
-      if (!/demonstra|protótipo|whatsapp|página|navegador/i.test(answer)) await finding(h,"M02-helena-canal","A pergunta sobre canal não recebeu orientação explícita","Explicar o ambiente e como continuar",answer);
-      else h.note(`Orientação de canal capturada: ${answer}. A compreensão precisa de avaliação humana.`);
+      h.check("Helena pode pedir pela página e continua no canal cliente", /pedir.*(?:página|navegador)/i.test(answer) && (await h.state()).perspectiva === "cliente");
     });
     await h.step("Descrever reparo e limite de horário", "Preservar Timbó e depois das 15h", async () => {
       await h.send("A água pinga do sifão aqui em Timbó. Dá pra vir amanhã depois das três?");
@@ -401,10 +400,11 @@ module.exports = [
 
   attach("X01", "Exploração dos canais e navegação por teclado", ["A12","A13"], ["M02"], "Daniela usa Otávio em Curitiba; ensaio exploratório com teclado de computador", async h => {
     await start(h,"otavio");
+    h.check("Daniela usa a conta de ensaio prevista em Curitiba", (await h.state()).sessao.aparelho.perfilCliente === "otavio");
     await h.step("Perguntar onde o serviço funciona", "Registrar clareza e limitações do canal", async () => {
       await h.send("Isso funciona pelo WhatsApp ou tenho que usar outro aplicativo?");
       const answer=await lastBot(h);await h.capture("Daniela: pergunta sobre canais");
-      if(!/demonstra|protótipo|whatsapp|aplicativo|página/i.test(answer)) await finding(h,"M02-diana","Orientação de canal não explícita","Explicar o canal desta demonstração",answer);
+      h.check("Daniela identifica o navegador e pode continuar o pedido", /navegador/i.test(answer) && /pedir.*página/i.test(answer));
     });
     await h.step("Abrir e fechar os dados por teclado", "Identificar a demonstração e retornar à conversa", async () => {
       await button(h,"Dados de Seu Zé").focus();await h.page.keyboard.press("Enter");
@@ -482,10 +482,11 @@ module.exports = [
     await h.step("Procurar o plano em Minha conta", "Registrar se existe uma entrada direta nessa tela", async () => {
       await h.send("minha conta");await h.click("Abrir minha conta");
       const f=h.page.locator("#flow");await h.capture("Joana: Minha conta");
-      const entry=f.getByRole("button",{name:/Pro|plano|assinatura/i});
-      if(!(await entry.count())) await finding(h,"M04-minha-conta","Plano não aparece como ação em Minha conta","Avaliar se esta entrada deve orientar para assinatura",(await f.innerText()).slice(0,1200));
-      else h.note("Há uma ação relacionada ao Pro na conta; esta exploração registra sua presença sem presumir usabilidade.");
-      await h.closeFlow();
+      await h.click("Plano Pro", f);
+      h.check("A conta apresenta o preço e a situação gratuita", /39,90/.test(await f.innerText()) && /gratuito/.test(await f.innerText()));
+      await h.capture("Joana: situação do plano em Minha conta");
+      await h.finishFlow("Gerenciar plano");
+      h.check("Gerenciar abre a oferta sem criar cobrança", await visible(h,"Assinar") && !values((await h.state()).sessao.financeiro?.cobrancas).length);
     });
     await h.step("Perguntar pela assinatura por texto", "Exibir preço e opção de adiar sem cobrança", async () => {
       await h.send("quero assinar o plano Pro");h.check("Entrada por texto oferece Assinar",await visible(h,"Assinar"));

@@ -1160,18 +1160,13 @@
     return curta ? `⭐ ${nota} (${item.avaliacoesSimuladas})` : `⭐ ${nota} em ${item.avaliacoesSimuladas} avaliações · ${item.servicosSimulados} serviços`;
   }
 
-  function verificado(item) {
-    return !item.cadastrado && item.identidadeVerificada !== false;
-  }
-
   function especialidadeRelevante(ctx, item, pedido) {
     const problema = pedido.problemaId && ctx.catalogo.problema(pedido.problemaId);
     if (!problema || !problema.especialidade || !item.especialidades.includes(problema.especialidade)) return "";
     return (ctx.catalogo.especialidades[problema.especialidade] || "").slice(0, 30);
   }
 
-  // Frase de verificação que fecha a primeira linha da mensagem de opções.
-  const VERIFICADOS = / (Todos com|Com) identidade verificada:$/;
+  const CADASTROS_HABILITADOS = / Cadastro habilitado:$/;
 
   /*
    * Mensagem de opções curta (10.6): cabe com a saudação em 375 x 812 e
@@ -1179,7 +1174,6 @@
    */
   function textoOpcoes(ctx, pedido, opcoes, cabecalho) {
     const regiao = regiaoDe(ctx, pedido.regiao);
-    const todosVerificados = opcoes.every((opcao) => verificado(pessoa(ctx, opcao.profissionalId)));
     const primeiro = pessoa(ctx, opcoes[0].profissionalId);
     const quantos = profissionalPlural(ctx, pedido.categoria, opcoes.length, primeiro);
     const quando = quandoPreferencia(ctx, pedido);
@@ -1187,7 +1181,7 @@
     const personalizado = fluxo(ctx, pedido).personalizado || [];
     const onde = personalizado.includes("regiao") && !pedido.bairro ? `no seu endereço, ${regiao.em}` : lugarDe(ctx, pedido);
     const intro = cabecalho || `Achei ${quantos} ${paraProblema(ctx, pedido)}, ${onde}, ${quando === "o horário mais cedo" ? "com o horário mais cedo" : quando}.`;
-    linhas.push(`${intro}${todosVerificados ? ` ${opcoes.length > 1 ? "Todos com" : "Com"} identidade verificada:` : ""}`);
+    linhas.push(`${intro} Cadastro habilitado:`);
     // O dia só aparece na linha quando muda em relação ao que a primeira frase já disse.
     const mesmoDia = pedido.preferencia.dia && opcoes.every((opcao) => opcao.vaga.dia === pedido.preferencia.dia);
     const especialidades = opcoes.map((opcao) => especialidadeRelevante(ctx, pessoa(ctx, opcao.profissionalId), pedido));
@@ -1197,7 +1191,6 @@
       const anos = item.anosExperiencia ? ` · ${item.anosExperiencia} anos` : "";
       const segunda = [mesmoDia ? opcao.vaga.hora : vagaCurta(ctx, opcao.vaga), moeda(opcao.estimativa)];
       if (especialidades[indice] && !todasIguais) segunda.push(especialidades[indice]);
-      if (!todosVerificados && !verificado(item)) segunda.push("identidade não verificada");
       linhas.push("", `*${item.nome}* ${linhaAvaliacao(item)}${anos}`, segunda.join(" · "));
     });
     linhas.push("", "Valores: estimativa de mão de obra, sem materiais. Tocar no nome envia o pedido; nada fica reservado até a pessoa aceitar e você confirmar.");
@@ -1273,19 +1266,19 @@
     else if (opcoes.reordenado) cabecalho = { preco: "Ordenei pelo menor valor estimado:", cedo: "Ordenei pelo horário mais cedo:", avaliacao: "Ordenei pela melhor avaliação:" }[estado.ordem] || null;
     if (opcoes.saudacaoNome) {
       const intro = textoOpcoes(ctx, pedido, resultado, null).split("\n")[0];
-      cabecalho = `Oi, ${primeiroNomeCliente(ctx)}! ${intro.replace(VERIFICADOS, "")}`;
+      cabecalho = `Oi, ${primeiroNomeCliente(ctx)}! ${intro.replace(CADASTROS_HABILITADOS, "")}`;
     }
     // 7.5: personalização sempre explícita no texto.
     const preferido = estado.preferir && pessoa(ctx, estado.preferir);
     if (preferido && !opcoes.intro && !opcoes.reordenado) {
-      const intro = (cabecalho || textoOpcoes(ctx, pedido, resultado, null).split("\n")[0]).replace(VERIFICADOS, "");
+      const intro = (cabecalho || textoOpcoes(ctx, pedido, resultado, null).split("\n")[0]).replace(CADASTROS_HABILITADOS, "");
       const nota = resultado[0].profissionalId === preferido.id
         ? `${capitalizar(oNome(preferido))}, que te atendeu da última vez, está em primeiro.`
         : `${capitalizar(oNome(preferido))}, que te atendeu da última vez, não tem horário nesse período.`;
       cabecalho = `${intro} ${nota}`;
     }
     if (prefixo && !cabecalho) {
-      const intro = textoOpcoes(ctx, pedido, resultado, null).split("\n")[0].replace(VERIFICADOS, "");
+      const intro = textoOpcoes(ctx, pedido, resultado, null).split("\n")[0].replace(CADASTROS_HABILITADOS, "");
       cabecalho = `${prefixo}${intro}`;
     } else if (prefixo) cabecalho = `${prefixo}${cabecalho}`;
     mensagemOpcoes(ctx, pedido, resultado, cabecalho);
@@ -1299,7 +1292,7 @@
     const linhas = [
       `*${item.nome}* ${linhaAvaliacao(item, false)}`,
       `Faz: ${faz.length > 1 ? `${faz.slice(0, -1).join(", ")} e ${faz[faz.length - 1]}` : faz.join("")}`,
-      `${item.anosExperiencia ? `${item.anosExperiencia} anos de experiência · ` : ""}${verificado(item) ? "identidade verificada pela equipe" : "identidade não verificada"}`,
+      `${item.anosExperiencia ? `${item.anosExperiencia} anos de experiência · ` : ""}cadastro habilitado`,
     ];
     // Perfil ampliado do Pro: só mais informação nos detalhes; nunca muda a ordem das opções.
     const perfilPro = planoPro().apresentacao(ctx, item);
@@ -2044,6 +2037,11 @@
       return;
     }
     const normal = analise.corrigido;
+    if (["canal", "canal_cliente", "canal_prestador", "onde_cadastrar", "acesso_prestador", "cadastro_profissional", "plano_pro"].includes(intencao)) {
+      ctx.s.iniciada = true;
+      tratarIntencaoGlobal(ctx, analise);
+      return;
+    }
     if (/^(?:\s*cep\b|\s*\d{5}-?\d{3}\s*$)/i.test(texto)) {
       const resultado = locais.consultarCep(texto.replace(/^\s*cep[:\s]*/i, "").trim());
       if (resultado.estado !== "encontrado") {
@@ -2447,7 +2445,22 @@
         ze(ctx, `${prefixo}O Seu Zé fica com ${ctx.config.PERCENTUAL_COMISSAO}% da mão de obra, descontados do que o profissional recebe. Pedir não tem custo para você.`);
         return true;
       case "plano_pro":
-        ze(ctx, `${prefixo}O Plano Pro é para profissionais: ${moeda(ctx.config.PLANO_PRO_MENSAL)} por mês, com agenda em lote, perfil ampliado e indicadores. Ele nunca muda a ordem das indicações.`);
+        indicarPrestadores(ctx, `O Plano Pro é para profissionais. Custa ${moeda(ctx.config.PLANO_PRO_MENSAL)} por mês e inclui agenda em lote, perfil ampliado e indicadores. Para assinar, abra Seu Zé | Prestadores.`);
+        return true;
+      case "acesso_prestador":
+        indicarPrestadores(ctx, "Sua conta de trabalho fica em Seu Zé | Prestadores. Abra o canal e escolha Já tenho conta para entrar.");
+        return true;
+      case "canal_prestador":
+        indicarPrestadores(ctx, "Aqui é o Seu Zé, para quem precisa de um serviço. Em Seu Zé | Prestadores você pode se cadastrar ou entrar na sua conta.");
+        return true;
+      case "onde_cadastrar":
+        indicarPrestadores(ctx, "Para contratar, você cria sua conta aqui no primeiro pedido. Para oferecer serviços, abra Seu Zé | Prestadores e escolha Quero me cadastrar.");
+        return true;
+      case "canal_cliente":
+        ze(ctx, "Sim, você pode pedir por aqui no Seu Zé. Conte o que precisa em casa, a cidade e o melhor horário.");
+        return true;
+      case "canal":
+        indicarPrestadores(ctx, "Você pode pedir seu serviço aqui nesta página do Seu Zé. A conversa imita o WhatsApp e funciona no navegador. Para oferecer serviços, abra Seu Zé | Prestadores.");
         return true;
       case "reordenar":
         intencaoReordenar(ctx, analise);
@@ -2464,7 +2477,7 @@
       case "nao_atendido": {
         const item = ctx.catalogo.naoAtendidos.find((servico) => servico.nome === analise.intencao.servico);
         const inicio = item && item.frase ? `${item.frase} ` : (analise.intencao.servico ? `${capitalizar(analise.intencao.servico)} eu não faço. ` : "");
-        ze(ctx, `${prefixo}${inicio}Por enquanto atendo hidráulica, eletricidade e pequenos reparos, como torneira, tomada ou prateleira.`);
+        ze(ctx, `${prefixo}${inicio}Por enquanto atendo hidráulica, eletricidade e pequenos reparos.`);
         return true;
       }
       case "pergunta":
@@ -2504,9 +2517,7 @@
         const regiao = sugestao.regioes[0] && ctx.catalogo.regioes[sugestao.regioes[0]];
         const periodo = sugestao.periodos[0] === "manha" ? " de manhã" : sugestao.periodos[0] === "tarde" ? " à tarde" : "";
         const local = regiao ? ` em ${regiao.nome}${periodo}` : "";
-        zeBotoes(ctx, `${prefixo}Aqui você contrata serviços. Quer oferecer os seus${local}?`, [
-          { titulo: "Abrir Profissional", comando: { tipo: "abrir_canal", canal: "profissional" } },
-        ], null);
+        indicarPrestadores(ctx, `${prefixo}Aqui você contrata serviços. Quer oferecer os seus${local}? Abra Seu Zé | Prestadores para fazer cadastro ou entrar.`);
         return true;
       }
       case "saudacao": {
@@ -2551,13 +2562,13 @@
     const comOpcoes = pedido && ["draft", "declined"].includes(pedido.estado) && fluxo(ctx, pedido).opcoes.length > 0;
     switch (saida.assunto) {
       case "confianca":
-        ze(ctx, `${prefixo}Eu indico até 3 profissionais pela área do serviço, pela sua região, pelo horário livre e pelas avaliações de outros clientes. A equipe da ZeTech analisa o cadastro antes de habilitar pedidos.`);
+        ze(ctx, `${prefixo}Indico pela área, região, horário e avaliações de clientes. A equipe da ZeTech analisa o cadastro antes de liberar pedidos. A demonstração não verifica identidade nem antecedentes.`);
         break;
       case "tempo":
         ze(ctx, `${prefixo}Peço que o profissional responda em até 15 minutos. O horário só fica garantido depois que ele aceitar e você confirmar.`);
         break;
       case "pagamento":
-        ze(ctx, `${prefixo}Pedir pelo Seu Zé não tem custo para você. Depois do serviço, você confere o valor e paga pelo Seu Zé, por Pix. Aqui o Pix é de teste: nenhum dinheiro é movimentado.`);
+        ze(ctx, `${prefixo}Pedir pelo Seu Zé não tem custo para você. Depois do serviço, você confere o valor e faz o pagamento por Pix aqui na conversa. O Pix é de teste e nenhum dinheiro é movimentado.`);
         break;
       case "cobertura":
         responderCobertura(ctx, analise, prefixo);
@@ -2586,10 +2597,9 @@
       const opcao = opcoes.find((item) => item.profissionalId === citado.id);
       const avaliacao = citado.avaliacaoSimulada ? `tem ⭐ ${citado.avaliacaoSimulada.toFixed(1).replace(".", ",")} em ${citado.avaliacoesSimuladas} avaliações · ${citado.servicosSimulados} serviços` : "é nova no Seu Zé";
       const anos = citado.anosExperiencia ? `, ${citado.anosExperiencia} anos de experiência` : "";
-      const verificacao = verificado(citado) ? " e identidade verificada pela equipe" : "";
       const paraVoce = opcao ? ` Para o seu pedido: ${vagaCurta(ctx, opcao.vaga)}, estimativa de ${moeda(opcao.estimativa)}.` : "";
       ctx.s.ultimoProfissional = citado.id;
-      ze(ctx, `${prefixo}${capitalizar(oNome(citado))} ${avaliacao}${anos}${verificacao}.${paraVoce}`);
+      ze(ctx, `${prefixo}${capitalizar(oNome(citado))} ${avaliacao}${anos}.${paraVoce}`);
       return;
     }
     if (opcoes.length) {
@@ -3820,6 +3830,8 @@
     const escolhida = mensagem.acoes.find((item) => item.id === entrada.acaoId);
     if (!escolhida || mensagem.usada) return;
     if (mensagem.conversa === "cliente" && mensagem.perfil !== perfilCliente(ctx)) return;
+    if (["pro_plano", "pro_plano_acao"].includes(escolhida.comando.tipo)
+        && (ctx.s.aparelho.perspectiva !== "profissional" || mensagem.profissionalId !== ctx.s.proAtivo)) return;
     if (["abrir_localizacao", "abrir_flow", "abrir_pagamento"].includes(escolhida.comando.tipo)) return;
     const valida = acaoValida(ctx.s, mensagem);
     ctx.s.mensagens[indice] = { ...mensagem, usada: true, escolhida: valida ? escolhida.id : null, vencida: !valida };
@@ -3952,11 +3964,11 @@
           proMsg(ctx, proId, "Tudo bem. Bom trabalho!");
           return;
         }
-        if (!exigirPro(ctx, "consultar_plano_pro", comando)) return;
+        if (!acessoPlano(ctx, comando)) return;
         planoPro().agir(ctx, proId, { acao: "apresentar" });
         return;
       case "pro_plano_acao":
-        if (!exigirPro(ctx, comando.acao === "cancelar" ? "cancelar_pro" : "aderir_pro", comando)) return;
+        if (!acessoPlano(ctx, comando)) return;
         planoPro().agir(ctx, proId, comando);
         return;
       case "pro_quero_cadastro":
@@ -4083,6 +4095,22 @@
     };
   }
 
+  function acessoPlano(ctx, comando) {
+    if (ctx.s.aparelho.perspectiva !== "profissional") return false;
+    const conta = contaPro(ctx);
+    if (!conta) {
+      proBotoes(ctx, ctx.s.proAtivo, "O Pro é opcional e custa R$ 39,90 por mês. Você ainda não tem cadastro neste perfil. Para assinar, entre na sua conta de prestador ou faça o cadastro e aguarde a aprovação.", [
+        { titulo: "Quero me cadastrar", comando: { tipo: "pro_quero_cadastro" } },
+        { titulo: "Já tenho conta", comando: { tipo: "pro_acesso" } },
+      ], null);
+      return false;
+    }
+    if (!exigir(ctx, comando.acao === "cancelar" ? "cancelar_pro" : "aderir_pro", comando)) return false;
+    if (conta.profissional.situacao === "aprovado" || comando.acao === "cancelar") return true;
+    proMsg(ctx, ctx.s.proAtivo, `${SITUACAO_CADASTRO_PRO[conta.profissional.situacao]} O Plano Pro custa R$ 39,90 por mês e a contratação fica disponível com o cadastro habilitado.`);
+    return false;
+  }
+
   function iniciarCadastroProfissional(ctx, sugestao = {}) {
     if (contaPro(ctx)) responderSituacaoCadastro(ctx);
     else abrirCadastroProfissional(ctx, sugestao);
@@ -4194,6 +4222,10 @@
     return pedido.test(normal) || reparo.test(normal);
   }
 
+  function indicarPrestadores(ctx, texto) {
+    zeBotoes(ctx, texto, [{ titulo: "Abrir Profissional", comando: { tipo: "abrir_canal", canal: "profissional" } }], null);
+  }
+
   function textoProfissional(ctx, texto, opcoes = {}) {
     const proId = ctx.s.proAtivo;
     if (!opcoes.semEco) eco(ctx, "profissional", texto);
@@ -4212,13 +4244,15 @@
     const primeira = !ctx.s.proIniciada;
     ctx.s.proIniciada = true;
     const conta = contaPro(ctx);
-    if (querContratarServico(normal)) {
-      proBotoes(ctx, proId, "Aqui você acompanha seu trabalho como profissional. Quer contratar alguém para sua casa?", [
+    if (querContratarServico(normal) || intencao === "canal_cliente" || intencao === "canal") {
+      const textoCanal = intencao === "canal" ? "Você está em Seu Zé | Prestadores. Aqui você atende pela página, sem precisar abrir o WhatsApp. Para pedir um serviço, abra o Seu Zé." :
+        "Aqui você acompanha seu trabalho como profissional. Quer contratar alguém para sua casa? Abra o Seu Zé, o canal de clientes.";
+      proBotoes(ctx, proId, textoCanal, [
         { titulo: "Abrir Cliente", comando: { tipo: "abrir_canal", canal: "cliente" } },
       ], null);
       return;
     }
-    if (/\b(?:ja tenho (?:uma )?conta|ja (?:me cadastrei|sou cadastrad[oa])|(?:entrar|acessar) (?:na )?(?:minha |a )?conta|fazer login|esqueci (?:a |minha )?senha)\b|^(?:entrar|login)$/.test(normal)) {
+    if (intencao === "acesso_prestador" || /\b(?:ja tenho (?:uma )?conta|ja (?:me cadastrei|sou cadastrad[oa])|(?:entrar|acessar|acesso) (?:na )?(?:minha |a )?conta|fazer login|esqueci (?:a |minha )?senha)\b|^(?:entrar|login)$/.test(normal)) {
       acessarCadastroProfissional(ctx);
       return;
     }
@@ -4226,10 +4260,20 @@
       responderSituacaoCadastro(ctx);
       return;
     }
-    if (analise.tipos.includes("cadastro_profissional") || /\b(me cadastrar|fazer (o |meu )?cadastro)\b/.test(normal) || (!conta && /\btrabalho com\b/.test(normal) && analise.campos.regiao)) {
+    if (intencao === "canal_prestador") {
+      proMsg(ctx, proId, "Sim, este é o Seu Zé | Prestadores. Aqui você oferece seus serviços e acompanha os pedidos.");
+      saudacaoProfissional(ctx);
+      return;
+    }
+    if (intencao === "onde_cadastrar" || analise.tipos.includes("cadastro_profissional") || /\b(me cadastrar|fazer (o |meu )?cadastro)\b/.test(normal) || (!conta && /\btrabalho com\b/.test(normal) && analise.campos.regiao)) {
       const sugestao = sugestaoCadastroPro(ctx, analise);
       if (!conta && sugestao.regioes.length) proMsg(ctx, proId, `Separei ${ctx.catalogo.regioes[sugestao.regioes[0]].nome} para você conferir no cadastro.`);
       iniciarCadastroProfissional(ctx, sugestao);
+      return;
+    }
+    const acaoPro = conversaPro.PEDIDOS.find(([, padrao]) => padrao.test(normal))?.[0];
+    if (acaoPro || intencao === "plano_pro") {
+      comandoProfissional(ctx, !acaoPro || acaoPro === "apresentar" ? { tipo: "pro_plano", saber: true } : { tipo: "pro_plano_acao", acao: acaoPro });
       return;
     }
     if (intencao === "comissao" || (PRO.pagamento.test(normal) && !conta)) {
@@ -4242,15 +4286,6 @@
     }
     if (/contest\w*.*(?:avaliacao|nota)|revi\w*.*avaliacao/.test(nlu.normalizar(texto))) {
       comandoProfissional(ctx, { tipo: "pro_listar_avaliacoes" });
-      return;
-    }
-    const acaoPro = conta && conversaPro.PEDIDOS.find(([, padrao]) => padrao.test(normal))?.[0];
-    if (acaoPro) {
-      comandoProfissional(ctx, acaoPro === "apresentar" ? { tipo: "pro_plano", saber: true } : { tipo: "pro_plano_acao", acao: acaoPro === "renovar" ? "assinar" : acaoPro });
-      return;
-    }
-    if (intencao === "plano_pro") {
-      comandoProfissional(ctx, { tipo: "pro_plano", saber: true });
       return;
     }
     if (intencao === "como_funciona") {
@@ -4866,7 +4901,11 @@
         whatsapp: contasDemo.whatsappFicticio(conta.perfilDemo), aviso,
       };
     }
-    if (dados.perfil) dados.perfil = { ...dados.perfil, nome: nomeDaConta(ctx, conta.id) };
+    if (dados.perfil) {
+      dados.perfil = { ...dados.perfil, nome: nomeDaConta(ctx, conta.id) };
+      dados.planoResumo = conta.profissional.situacao === "aprovado" ? planoPro().resumo(ctx, conta.profissional.id) :
+        SITUACAO_CADASTRO_PRO[conta.profissional.situacao];
+    }
     return { ok: true, ...dados, senhaPropria: Boolean(conta.credencial) };
   }
 
@@ -5362,10 +5401,6 @@
         // V5: terceira perspectiva, a da Operação ZeTech.
         if (["cliente", "profissional", "operacao"].includes(entrada.perspectiva)) aparelho.perspectiva = entrada.perspectiva;
         return;
-      case "canal_prestadores":
-        if (contasDemo.perfis[aparelho.perfilProfissional]?.catalogo) trocarPerfil(ctx, "prestador");
-        else aparelho.perspectiva = "profissional";
-        return;
       case "tema":
         if (["claro", "escuro", "auto"].includes(entrada.tema)) aparelho.tema = entrada.tema;
         return;
@@ -5587,13 +5622,23 @@
         // Mensalidade do Pro: paga pelo próprio profissional, com sessão.
         if (cobranca && cobranca.finalidade === "assinatura") {
           const contaAtiva = contaPro(ctx);
-          if (!contaAtiva || contaAtiva.id !== cobranca.pagadorId || !exigirPro(ctx, "aderir_pro", { tipo: "pro_plano_acao", acao: "assinar" })) break;
+          if (ctx.s.aparelho.perspectiva !== "profissional" || !contaAtiva || contaAtiva.id !== cobranca.pagadorId || !acessoPlano(ctx, { tipo: "pro_plano", saber: true })) break;
+          const assinatura = ctx.s.assinaturas?.lista[cobranca.objetoId];
+          if (assinatura?.estado !== "aguardando_pagamento" || assinatura.cobrancaId !== cobranca.id) {
+            planoPro().agir(ctx, ctx.s.proAtivo, { acao: "apresentar" });
+            break;
+          }
+          if (entrada.acao === "renovar_codigo") {
+            planoPro().agir(ctx, ctx.s.proAtivo, { acao: "assinar" });
+            break;
+          }
+          if (entrada.acao !== "pagar") break;
           const pedidoPagamento = financeiroV5.solicitarPagamento(ctx.s.financeiro, { cobrancaId: cobranca.id, pagadorId: contaAtiva.id, em: ctx.agora });
           if (pedidoPagamento.ok && !pedidoPagamento.repetido) {
             proMsg(ctx, ctx.s.proAtivo, "Pagamento de teste enviado. Te aviso quando confirmar.");
             ctx.provedor.push({ tipo: "pagamento", cobrancaId: cobranca.id, valor: cobranca.valor });
           } else if (!pedidoPagamento.ok && pedidoPagamento.motivo === "expirada") {
-            proMsg(ctx, ctx.s.proAtivo, "Esse código de teste venceu. Escreva plano pro para gerar outro.");
+            planoPro().agir(ctx, ctx.s.proAtivo, { acao: "apresentar" });
           }
           break;
         }

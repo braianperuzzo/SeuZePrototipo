@@ -257,7 +257,8 @@
         const cobranca = fin.cobrancas[evento.cobrancaId];
         if (!cobranca) return { ok: false, motivo: "cobranca_inexistente", efeitos };
         if (cobranca.estado === "pendente" && em >= cobranca.venceEm) cobranca.estado = "expirada";
-        if (cobranca.estado !== "pendente" || evento.valor !== cobranca.valor) {
+        const assinaturaSemPedido = cobranca.finalidade === "assinatura" && cobranca.solicitadaEm == null;
+        if (cobranca.estado !== "pendente" || evento.valor !== cobranca.valor || assinaturaSemPedido) {
           // Confirmação inesperada, atrasada, de valor diferente ou após cancelamento: vai à conciliação.
           const item = divergencia(fin, { tipo: "confirmacao_inesperada", cobrancaId: cobranca.id, objetoId: cobranca.objetoId, valor: evento.valor, estadoCobranca: cobranca.estado, eventoId: evento.id, em });
           efeitos.push({ tipo: "divergencia", divergencia: item, cobranca });
