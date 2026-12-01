@@ -161,15 +161,35 @@
       `Plano Pro ativo: ${ind.assinaturasAtivas} (mensalidades de teste: ${ind.mensalidades})`,
     ]) indicadores.appendChild(el("p", "operacao-cartao-linha", linha));
     indicadores.appendChild(el("p", "operacao-nota", "Funil de participantes humanos. Os dados de preparação e as ações automáticas ficam fora."));
+    const trilhas = el("details", "operacao-secao");
+    trilhas.appendChild(el("summary", "operacao-titulo", "Sinal e saldo dos pedidos"));
+    for (const t of estado.trilhas) {
+      trilhas.appendChild(cartao([
+        `Pedido ${t.pedidoId} · pré-reserva ${t.preReservaId} (${t.estado})`, t.revisao && `Revisão ${t.revisao}`, t.protocolo && `Protocolo ${t.protocolo}`,
+        ...t.tentativas.map((c) => `${c.tipo} ${c.id} · ${c.valor} · ${SITUACAO_FINANCEIRA[c.estado] || c.estado}${c.transacaoId ? ` · ${c.transacaoId}` : ""}`),
+        ...t.estornos.map((e) => `Devolução ${e.id} · ${e.valor} · ${SITUACAO_FINANCEIRA[e.estado] || e.estado}${e.transacaoId ? ` · ${e.transacaoId}` : ""}`),
+        t.obrigacao && `Valor destinado ao prestador: ${t.obrigacao}`,
+        t.repasse && `Repasse ${t.repasse.id} · ${t.repasse.valor} · ${SITUACAO_FINANCEIRA[t.repasse.estado] || t.repasse.estado}`,
+      ], []));
+    }
     corpo.replaceChildren(
       el("p", "operacao-nota", "Ações da equipe da ZeTech sobre os mesmos pedidos da conversa. Relógio, simulações e restauração ficam em Controles."),
       secao("Cadastros de profissionais", estado.cadastros.map(cadastro), "Nenhum cadastro novo."),
       secao("Ocorrências", estado.casos.map(caso), "Nenhuma ocorrência."),
+      ...(estado.trilhas.length ? [trilhas] : []),
       secao("Divergências de pagamento", estado.divergencias.map((item) => cartao([
-        `Pedido ${item.pedidoId}`, `Tipo: ${({ confirmacao_inesperada: "confirmação diferente do esperado", estorno_pos_repasse: "devolução após repasse", valor_divergente: "valor divergente" })[item.tipo] || "conferência financeira"}`, item.valor ? `Valor recebido: ${item.valor}` : null,
-      ], [botao("Marcar conciliada", { acao: "conciliar", divergenciaId: item.id })])).concat(estado.repassesFalhos.map((r) => cartao([
+        `Referência ${item.pedidoId}`, `Tipo: ${({ confirmacao_inesperada: "confirmação diferente do esperado", estorno_pos_repasse: "devolução após repasse", valor_divergente: "valor divergente" })[item.tipo] || "conferência financeira"}`, item.valor ? `Valor recebido: ${item.valor}` : null,
+        item.cobrancaId && `Tentativa ${item.cobrancaId}`, item.transacaoId && `Transação ${item.transacaoId}`,
+      ], item.devolucao ? [] : [botao(item.transacaoId ? "Solicitar devolução" : "Marcar conciliada", { acao: "conciliar", divergenciaId: item.id })])).concat(estado.repassesFalhos.map((r) => cartao([
         `Pedido ${r.pedidoId} · Falha no repasse`,
       ], [botao("Reenviar repasse", { acao: "reenviar_repasse", repasseId: r.id })]))), "Nada para conciliar."),
+      secao("Devoluções em andamento", estado.devolucoes.map((e) => cartao([
+        `Referência ${e.objetoId} · devolução ${e.id}`, e.transacaoId && `Transação ${e.transacaoId}`, e.valor,
+        e.estado === "falhou" ? "Retorno de falha" : "Aguardando confirmação",
+      ], e.estado === "falhou" ? [botao("Reenviar devolução", { acao: "reenviar_estorno", estornoId: e.id })] : [])), "Nenhuma devolução pendente."),
+      secao("Recuperações pendentes", estado.recuperacoes.map((r) => cartao([
+        `Pedido ${r.pedidoId} · repasse ${r.repasseId}`, `Valor a recuperar: ${r.valor}`,
+      ], [])), "Nenhuma recuperação pendente."),
       secao("Pedidos sem resposta no prazo", estado.semResposta.map((item) => cartao([
         `Pedido ${item.pedidoId}: ${item.cliente} para ${item.profissional}`, item.fechamentoId ? `Aguardando aprovação do cliente há ${item.minutos} min` : `Aguardando o profissional há ${item.minutos} min`, item.avisado ? "Lembrete enviado" : null,
       ], item.avisado ? [] : [botao("Avisar o cliente", { acao: "avisar_sem_resposta", pedidoId: item.pedidoId, fechamentoId: item.fechamentoId })])), "Nenhum pedido atrasado."),

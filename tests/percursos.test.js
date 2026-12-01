@@ -60,21 +60,36 @@ class Conversa {
 
   // Responde aos pedidos ao provedor como o simulador da interface (ids próprios).
   atenderProvedor() {
-    const tipos = { pagamento: "pagamento_confirmado", liquidar: "liquidado", repasse: "repasse_confirmado" };
-    let id = 0;
+    const tipos = { pagamento: "pagamento_confirmado", liquidar: "liquidado", repasse: "repasse_confirmado", estornar: "estorno_confirmado" };
     while (this.provedor.length) {
       const pedido = this.provedor.shift();
-      id += 1;
-      this.executar({ tipo: "provedor", evento: { id: `PV${id}-${pedido.tipo}`, tipo: tipos[pedido.tipo], cobrancaId: pedido.cobrancaId, repasseId: pedido.repasseId, valor: pedido.valor } });
+      const { cobrancaId, repasseId, estornoId } = pedido;
+      const fin = this.sessao.financeiro;
+      const evento = { id: `PV-${pedido.tipo}-${cobrancaId || repasseId || estornoId}`, tipo: tipos[pedido.tipo], cobrancaId, repasseId, estornoId, valor: pedido.valor };
+      const cobranca = fin.cobrancas[cobrancaId];
+      if (pedido.tipo === "pagamento" && ["sinal", "assinatura"].includes(cobranca?.finalidade)) {
+        Object.assign(evento, { transacaoId: `TX-${cobrancaId}`, moeda: "BRL", obrigacaoId: cobranca.obrigacaoId, pagadorId: cobranca.pagadorId });
+      }
+      if (estornoId) Object.assign(evento, { valor: fin.estornos[estornoId].valor, transacaoId: fin.estornos[estornoId].transacaoId });
+      this.executar({ tipo: "provedor", evento });
     }
   }
 
-  // Mariana pede para a Lia, ela aceita, Mariana confirma e o horário passa.
-  ateOServico() {
+  // Percursos de cobrança única começam em um pedido enviado antes da V6-09.
+  pagarSinal() {
+    const cobranca = Object.values(this.sessao.financeiro.cobrancas).findLast((c) => c.finalidade === "sinal" && c.estado === "pendente");
+    assert.ok(cobranca);
+    this.executar({ tipo: "pagamento", acao: "pagar", cobrancaId: cobranca.id, meio: "pix" });
+    this.atenderProvedor();
+  }
+
+  ateOServico({ comSinal = false } = {}) {
     this.executar({ tipo: "texto", conversa: "cliente", texto: cenarios.REFERENCIA });
     this.tocar("Pedir à Lia", "cliente");
+    if (!comSinal) this.sessao.pedidos = this.sessao.pedidos.map((p) => p.estado === "pending" ? { ...p, exigeSinal: false } : p);
     this.tocar("Aceitar", "profissional");
     this.tocar("Confirmar", "cliente");
+    if (comSinal) this.pagarSinal();
     const reservado = this.sessao.pedidos.find((item) => item.estado === "reserved");
     this.agora = reservado.vaga.inicio + 2 * 3600 * 1000;
     this.executar({ tipo: "demo", acao: "avancar_servico", pedidoId: reservado.id });
@@ -85,6 +100,125 @@ class Conversa {
     return this.sessao.pedidos.find((item) => item.id === id);
   }
 }
+
+test("V6-09: pré-reserva persiste, permite trocar Pix falho por cartão e só confirma após o sinal", () => {
+  const c = new Conversa();
+  c.executar({ tipo: "texto", conversa: "cliente", texto: cenarios.REFERENCIA });
+  c.tocar("Pedir à Lia", "cliente");
+  c.tocar("Aceitar", "profissional");
+  c.tocar("Confirmar", "cliente");
+  const [h] = Object.values(c.sessao.financeiro.preReservas);
+  const [tentativaAnterior] = Object.values(c.sessao.financeiro.cobrancas);
+  assert.equal(c.pedido(h.pedidoId).estado, "accepted");
+  assert.equal(tentativaAnterior.valor, 3800);
+  assert.equal(tentativaAnterior.venceEm, h.venceEm);
+  c.sessao = store.sessaoDeDados(armazenamento.limpar({ ...store.projecao(c.sessao), versao: armazenamento.VERSAO }));
+  c.executar({ tipo: "retomar", conversa: "cliente" });
+  assert.match(c.textos("cliente"), /Pré-reserva.*sinal de teste/);
+  c.executar({ tipo: "pagamento", acao: "pagar", cobrancaId: tentativaAnterior.id });
+  c.executar({ tipo: "provedor", evento: { id: "falha-sinal", tipo: "pagamento_falhou", cobrancaId: tentativaAnterior.id } });
+  c.executar({ tipo: "pagamento", acao: "pagar", cobrancaId: tentativaAnterior.id });
+  const tentativa = Object.values(c.sessao.financeiro.cobrancas).at(-1);
+  assert.notEqual(tentativa.id, tentativaAnterior.id);
+  assert.equal(tentativa.obrigacaoId, tentativaAnterior.obrigacaoId);
+  assert.equal(tentativa.venceEm, h.venceEm);
+  assert.equal(c.sessao.financeiro.cobrancas[tentativaAnterior.id].estado, "falhou");
+  c.executar({ tipo: "pagamento", acao: "pagar", cobrancaId: tentativa.id, meio: "cartao" });
+  assert.equal(c.pedido(h.pedidoId).estado, "accepted");
+  assert.equal(c.sessao.financeiro.cobrancas[tentativa.id].meio, "cartao");
+  const evento = { id: "PV-sinal", tipo: "pagamento_confirmado", cobrancaId: tentativa.id, valor: tentativa.valor,
+    obrigacaoId: tentativa.obrigacaoId, pagadorId: tentativa.pagadorId, moeda: "BRL", transacaoId: "TX-sinal" };
+  c.executar({ tipo: "provedor", evento });
+  assert.equal(c.pedido(h.pedidoId).estado, "reserved");
+  assert.match(c.textos("cliente"), /R\$ 38 de sinal\. Saldo previsto: R\$ 152/);
+  c.executar({ tipo: "provedor", evento: { ...evento, id: "PV-sinal-repetido" } });
+  assert.deepEqual(c.sessao.financeiro.lancamentos.map(({ tipo, valor }) => [tipo, valor]), [["sinal_recebido", 3800]]);
+  assert.deepEqual(c.sessao.financeiro.repasses, {});
+});
+
+test("V6-09: pré-reserva vencida libera a vaga mesmo com retorno tardio", () => {
+  const c = new Conversa();
+  c.executar({ tipo: "texto", conversa: "cliente", texto: cenarios.REFERENCIA });
+  c.tocar("Pedir à Lia", "cliente");
+  c.tocar("Aceitar", "profissional");
+  c.tocar("Confirmar", "cliente");
+  const [h] = Object.values(c.sessao.financeiro.preReservas);
+  const [tentativa] = Object.values(c.sessao.financeiro.cobrancas);
+  c.executar({ tipo: "pagamento", acao: "pagar", cobrancaId: tentativa.id });
+  c.agora = h.venceEm;
+  c.executar({ tipo: "prazos" });
+  assert.equal(c.pedido(h.pedidoId).estado, "cancelled");
+  assert.equal(c.sessao.financeiro.preReservas[h.id].estado, "expirada");
+  assert.equal(require("../public/js/pedidos.js").ocupadas([c.pedido(h.pedidoId)]).length, 0);
+  c.executar({ tipo: "provedor", evento: { id: "PV-sinal-tardio", tipo: "pagamento_confirmado", cobrancaId: tentativa.id, valor: tentativa.valor,
+    obrigacaoId: tentativa.obrigacaoId, pagadorId: tentativa.pagadorId, moeda: "BRL", transacaoId: "TX-sinal-tardio" } });
+  assert.equal(c.pedido(h.pedidoId).estado, "cancelled");
+  assert.equal(c.sessao.financeiro.cobrancas[tentativa.id].estado, "expirada");
+  const [divergencia] = Object.values(c.sessao.financeiro.divergencias);
+  assert.equal(divergencia.tipo, "confirmacao_inesperada");
+  assert.equal(c.sessao.financeiro.lancamentos[0].tipo, "pagamento_indevido_recebido");
+  c.perspectiva("operacao");
+  c.executar({ tipo: "operacao", acao: "conciliar", divergenciaId: divergencia.id });
+  const [estorno] = Object.values(c.sessao.financeiro.estornos);
+  assert.equal(estorno.transacaoId, "TX-sinal-tardio");
+  assert.equal(estorno.estado, "aprovado");
+  assert.equal(c.sessao.financeiro.divergencias[divergencia.id].estado, "aberta");
+  c.atenderProvedor();
+  assert.equal(c.sessao.financeiro.divergencias[divergencia.id].estado, "resolvida");
+  assert.equal(c.pedido(h.pedidoId).estado, "cancelled");
+});
+
+test("V6-09: cancelamento antes do atendimento devolve o sinal após confirmação, sem comissão", () => {
+  const c = new Conversa();
+  const pedido = ateOEnvio(c);
+  c.tocar("Aceitar", "profissional");
+  c.tocar("Confirmar", "cliente");
+  c.pagarSinal();
+  c.executar({ tipo: "texto", conversa: "cliente", texto: "Quero cancelar" });
+  c.tocar("Sim, cancelar", "cliente");
+  const [estorno] = Object.values(c.sessao.financeiro.estornos);
+  assert.equal(c.pedido(pedido.id).estado, "cancelled");
+  assert.equal(estorno.estado, "aprovado");
+  assert.equal(estorno.valor, 3800);
+  assert.deepEqual(estorno.alocacao, { maoDeObra: 3800 });
+  assert.deepEqual(c.sessao.financeiro.lancamentos.map(l => l.tipo), ["sinal_recebido"]);
+  c.atenderProvedor();
+  assert.equal(c.sessao.financeiro.estornos[estorno.id].estado, "estornado");
+  assert.deepEqual(c.sessao.financeiro.lancamentos.map(({ tipo, valor }) => [tipo, valor]), [["sinal_recebido", 3800], ["estorno_pagamento", -3800]]);
+});
+
+test("V6-09: sinal abonado na revisão de R$ 190, saldo liquidado e repasse único", () => {
+  const c = new Conversa();
+  const pedido = c.ateOServico({ comSinal: true });
+  c.tocar("Concluí", "profissional");
+  c.tocar("Manter R$ 190", "profissional");
+  c.tocar("Teve material", "profissional");
+  c.executar({ tipo: "texto", conversa: "profissional", texto: "40" });
+  c.contestar();
+  c.perspectiva("profissional");
+  c.tocar("Corrigir valor", "profissional");
+  c.responderValor("revisao_valor", { maoDeObra: "190", materiais: "0", deslocamento: "0", adicionais: "0", desconto: "0", justificativa: "erro" });
+  c.perspectiva("cliente");
+  c.tocar("Aprovar valor revisado", "cliente");
+  let fin = c.sessao.financeiro;
+  const [sinal, saldo] = Object.values(fin.cobrancas);
+  assert.equal(sinal.valor, 3800);
+  assert.equal(saldo.valor, 15200);
+  assert.notEqual(sinal.obrigacaoId, saldo.obrigacaoId);
+  assert.equal(c.pedido(pedido.id).estado, "completed");
+  assert.deepEqual(fin.repasses, {});
+  c.executar({ tipo: "pagamento", acao: "pagar", cobrancaId: saldo.id, meio: "cartao" });
+  c.provedor = [];
+  c.executar({ tipo: "provedor", evento: { id: "PV-saldo", tipo: "pagamento_confirmado", cobrancaId: saldo.id, valor: saldo.valor,
+    obrigacaoId: saldo.obrigacaoId, pagadorId: saldo.pagadorId, moeda: "BRL", transacaoId: "TX-saldo" } });
+  c.atenderProvedor();
+  fin = c.sessao.financeiro;
+  const [repasse] = Object.values(fin.repasses);
+  assert.equal(repasse.valor, 16150);
+  assert.equal(repasse.estado, "confirmado");
+  assert.equal(fin.lancamentos.filter((l) => l.tipo === "comissao_recebida")[0].valor, 2850);
+  assert.equal(c.sessao.eventos.filter((e) => e.tipo === "conclusao_fisica" && e.pedidoId === pedido.id).length, 1);
+});
 
 test("percurso 1: término, aprovação, pagamento de teste, liquidação, repasse e avaliação (exemplo da D1)", () => {
   const c = new Conversa();
@@ -183,7 +317,7 @@ test("V6-08: valores iguais e inferiores continuam contestáveis e não recebem 
   }
 });
 
-test("V6-08: ajuste na reserva exige aceite e reaparece no fechamento sem liberar rubricas D1", () => {
+test("V6-09: ajuste na reserva exige aceite e o adicional acordado compõe a cobrança", () => {
   const c = new Conversa();
   const pedido = c.ateOServico();
   c.perspectiva("profissional");
@@ -216,8 +350,12 @@ test("V6-08: ajuste na reserva exige aceite e reaparece no fechamento sem libera
   assert.equal(revisao.composicao.total, 22500);
   assert.equal(revisao.acordoId, ajuste.id);
   assert.equal(c.sessao.ocorrencias[caso.id].status, "resolvida");
-  assert.deepEqual(c.sessao.financeiro.lancamentos, []);
-  assert.deepEqual(c.sessao.financeiro.cobrancas, {});
+  assert.deepEqual(c.sessao.financeiro.lancamentos.map(({ tipo, valor }) => [tipo, valor]), [
+    ["comissao_reconhecida", 3375], ["obrigacao_profissional", 19125],
+  ]);
+  const [cobranca] = Object.values(c.sessao.financeiro.cobrancas);
+  assert.equal(cobranca.valor, 22500);
+  assert.equal(cobranca.fechamentoId, revisao.id);
 });
 
 test("V6-08: persistência conserva o caso, histórico, rubricas e um lembrete por revisão e etapa", () => {
@@ -535,7 +673,7 @@ test("percurso 2: cliente propõe, profissional contrapõe, cliente aceita e o v
   const pedido = ateOEnvio(c);
   c.executar({ tipo: "texto", conversa: "cliente", texto: "consigo 150" });
   c.tocar("Enviar proposta", "cliente");
-  assert.match(c.textos("cliente"), /Mandei sua proposta para a Lia: mão de obra de R\$ 150 \(a estimativa era R\$ 190\)\. Vale por 15 minutos/);
+  assert.match(c.textos("cliente"), /Mandei sua proposta para a Lia: mão de obra de R\$ 150\. Total: R\$ 150 · versão 1\..*Vale por 15 minutos/);
   assert.match(c.textos("profissional"), /propôs R\$ 150 de mão de obra/);
   c.tocar("Contrapropor", "profissional");
   c.executar({ tipo: "texto", conversa: "profissional", texto: "170" });
@@ -548,13 +686,14 @@ test("percurso 2: cliente propõe, profissional contrapõe, cliente aceita e o v
   assert.equal(combinado.estado, "accepted", "aceitar a contraproposta aceita o pedido");
   assert.equal(combinado.estimativa, 170);
   c.tocar("Confirmar", "cliente");
+  c.pagarSinal();
   c.agora = combinado.vaga.inicio + 2 * 3600 * 1000;
   c.executar({ tipo: "demo", acao: "avancar_servico", pedidoId: pedido.id });
   c.tocar("Concluí", "profissional");
   c.tocar("Manter R$ 170", "profissional");
   c.tocar("Só mão de obra", "profissional");
   c.tocar("Está certo", "cliente");
-  assert.equal(Object.values(c.sessao.financeiro.cobrancas)[0].valor, 17000);
+  assert.deepEqual(Object.values(c.sessao.financeiro.cobrancas).map((item) => item.valor), [3400, 13600]);
 });
 
 test("negociação: a política responde pelo profissional ausente e nunca pelo perfil ativo", () => {
@@ -693,7 +832,8 @@ test("V6-05: confirmar falha, recuperar código vencido e pagar uma única vez",
   const terceira = cobrancas()[2];
   pagar(terceira.id);
   pagar(terceira.id);
-  const confirmar = valor => ({ tipo: "pagamento_confirmado", cobrancaId: terceira.id, valor });
+  const confirmar = valor => ({ tipo: "pagamento_confirmado", cobrancaId: terceira.id, valor, transacaoId: `TX-${valor}`,
+    moeda: "BRL", obrigacaoId: terceira.obrigacaoId, pagadorId: terceira.pagadorId });
   c.executar({ tipo: "provedor", evento: { id: "valor-incorreto", ...confirmar(3900) } });
   assert.equal(assinatura().estado, "aguardando_pagamento");
   const evento = { id: "confirmado", ...confirmar(3990) };
@@ -718,6 +858,67 @@ test("V6-05: confirmar falha, recuperar código vencido e pagar uma única vez",
   assert.equal(c.sessao.financeiro.cobrancas[desistida.cobrancaId].estado, "cancelada");
   pagar(desistida.cobrancaId);
   assert.equal(c.sessao.financeiro.lancamentos.filter(l => l.tipo === "mensalidade_recebida").length, 1);
+});
+
+test("V6-09: Pro renova manualmente enquanto ativo e mantém apenas um período futuro após recarga e cancelamento", () => {
+  const c = new Conversa("lia");
+  const texto = (texto) => c.executar({ tipo: "texto", conversa: "profissional", texto });
+  texto("Plano Pro");
+  c.tocar("Assinar", "profissional");
+  const [inicio] = Object.values(c.sessao.financeiro.cobrancas);
+  c.executar({ tipo: "pagamento", acao: "pagar", cobrancaId: inicio.id });
+  c.atenderProvedor();
+  texto("minha agenda");
+  c.responderValor("conta_profissional", { acao: "agenda", dias: ["4", "6"], periodos: ["tarde"], sabado: "normal" });
+  assert.equal(c.sessao.agenda.ajustes.h4.datasEspeciais.sabado.modo, "normal");
+  texto("Quero renovar o plano");
+  const renovacao = Object.values(c.sessao.financeiro.cobrancas).at(-1);
+  assert.notEqual(renovacao.id, inicio.id);
+  c.executar({ tipo: "pagamento", acao: "pagar", cobrancaId: renovacao.id, meio: "cartao" });
+  c.atenderProvedor();
+  c.sessao = store.sessaoDeDados(armazenamento.limpar({ ...store.projecao(c.sessao), versao: armazenamento.VERSAO }));
+  texto("Quero renovar o plano");
+  assert.match(c.textos("profissional"), /Próximo período pago/);
+  assert.equal(Object.keys(c.sessao.financeiro.cobrancas).length, 2);
+  texto("Quero cancelar o plano");
+  const [atual, futuro] = Object.values(c.sessao.assinaturas.lista);
+  assert.equal(atual.fim, futuro.inicio);
+  assert.ok(futuro.pagaEm < futuro.inicio);
+  assert.equal(futuro.estado, "cancelamento_agendado");
+  const assinaturas = require("../public/js/negocio/assinaturas.js");
+  assert.equal(assinaturas.temBeneficio(c.sessao.assinaturas, atual.profissionalId, futuro.inicio), true);
+  assert.equal(assinaturas.temBeneficio(c.sessao.assinaturas, atual.profissionalId, futuro.fim), false);
+});
+
+test("V6-09: remarcação com acréscimo configurado no gratuito conserva o sinal original", () => {
+  const c = new Conversa("lia");
+  c.executar({ tipo: "texto", conversa: "profissional", texto: "minha agenda" });
+  const resultado = c.responderValor("conta_profissional", { acao: "agenda", dias: ["4", "6"], periodos: ["tarde"],
+    sabado: "acrescimo", sabadoValor: "30", domingo: "indisponivel" });
+  assert.equal(resultado.fluxo.aplicado, true);
+  assert.equal(c.sessao.agenda.ajustes.h4.datasEspeciais.sabado.valor, 3000);
+  c.executar({ tipo: "sistema", acao: "perfil", perfil: "mariana" });
+  const pedido = ateOEnvio(c);
+  c.tocar("Aceitar", "profissional");
+  c.tocar("Confirmar", "cliente");
+  c.pagarSinal();
+  c.executar({ tipo: "texto", conversa: "cliente", texto: "Na verdade prefiro sábado à tarde" });
+  c.tocar("Sim, mudar", "cliente");
+  c.tocar("Aceitar", "profissional");
+  assert.match(c.textos("cliente"), /Acréscimo de sábado: R\$ 30/);
+  c.tocar("Confirmar", "cliente");
+  const remarcado = c.pedido(pedido.id);
+  assert.equal(remarcado.estado, "reserved");
+  assert.equal(remarcado.vaga.dia, "2026-12-05");
+  assert.equal(c.sessao.propostas[remarcado.acordoId].composicao.total, 22000);
+  assert.deepEqual(Object.values(c.sessao.financeiro.cobrancas).map(c => c.valor), [3800]);
+  c.agora = remarcado.vaga.fim;
+  c.executar({ tipo: "demo", acao: "avancar_servico", pedidoId: remarcado.id });
+  c.tocar("Concluí", "profissional");
+  c.tocar("Manter R$ 190", "profissional");
+  c.tocar("Só mão de obra", "profissional");
+  c.tocar("Está certo", "cliente");
+  assert.deepEqual(Object.values(c.sessao.financeiro.cobrancas).map(c => c.valor), [3800, 18200]);
 });
 
 // ---------- Áudio (percurso 6) ----------
@@ -763,6 +964,7 @@ test("A02: proposta de preço e horário retoma após o acesso e reserva a revis
   c.executar({ tipo: "sistema", acao: "perfil", perfil: "mariana" });
   assert.equal(c.pedido(pedido.id).vaga.inicio, proposta.vaga.inicio);
   c.tocar("Confirmar", "cliente");
+  c.pagarSinal();
   assert.equal(c.pedido(pedido.id).estado, "reserved");
 });
 
@@ -792,7 +994,7 @@ test("D1: fechamento com material guarda a composição sem criar cobrança ou c
   const fechamento = Object.values(c.sessao.financeiro.fechamentos)[0];
   assert.equal(fechamento.composicao.itens.materiais, 4000);
   c.tocar("Está certo", "cliente");
-  assert.match(c.textos("cliente"), /política.*pendente/i);
+  assert.match(c.textos("cliente"), /valores fora das condições acordadas/i);
   assert.equal(c.pedido(pedido.id).estado, "completed", "o serviço é confirmado com o aceite comercial explícito");
   assert.deepEqual(Object.values(c.sessao.financeiro.cobrancas), []);
   assert.deepEqual(c.sessao.financeiro.lancamentos, []);
@@ -834,6 +1036,7 @@ test("A02: recusa de remarcação libera só a nova vaga e mantém a reserva ant
   const pedido = ateOEnvio(c);
   c.tocar("Aceitar", "profissional");
   c.tocar("Confirmar", "cliente");
+  c.pagarSinal();
   const original = c.pedido(pedido.id).vaga;
   c.executar({ tipo: "texto", conversa: "cliente", texto: "Na verdade prefiro sexta de manhã" });
   c.tocar("Sim, mudar", "cliente");
@@ -863,6 +1066,7 @@ test("uma visita de diagnóstico conserva rubricas e centavos na revisão, recar
   c.tocar("Enviar proposta", "cliente");
   c.tocar("Aceitar R$ 155,50", "profissional");
   c.tocar("Confirmar", "cliente");
+  c.pagarSinal();
   const reservado = c.pedido(pedido.id);
   assert.equal(reservado.estimativa, 155.5);
   const revisao = c.sessao.propostas[reservado.acordoId];
@@ -877,7 +1081,10 @@ test("uma visita de diagnóstico conserva rubricas e centavos na revisão, recar
   c.tocar("Enviar composição", "profissional");
   c.tocar("Está certo", "cliente");
   assert.equal(Object.values(c.sessao.financeiro.fechamentos)[0].composicao.total, 16830);
-  assert.deepEqual(c.sessao.financeiro.cobrancas, {});
+  const [sinal, saldo] = Object.values(c.sessao.financeiro.cobrancas);
+  assert.equal(sinal.valor, 3366);
+  assert.equal(saldo.valor, 13464);
+  assert.equal(c.sessao.financeiro.obrigacoes[saldo.obrigacaoId].valor, 13464);
 });
 
 test("fechamento sem resposta: a Operação envia um único lembrete e o valor continua pendente", () => {

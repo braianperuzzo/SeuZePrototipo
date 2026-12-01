@@ -349,8 +349,12 @@ module.exports = [
       await h.capture("pedido_aceito_na_conversa_profissional");
       await h.click(/^Voltar para/, bar);
       await h.click("Confirmar");
-      await checkBrunoOrder(h, "reserved", "O cliente confirma e reserva o horário");
-      await h.capture("horario_confirmado_pelo_cliente");
+      await checkBrunoOrder(h, "accepted", "O aceite do cliente cria a pré-reserva");
+      await h.click("Ver pagamento");
+      await h.click("Pagar com cartão à vista de teste", h.page.locator("#folha"));
+      await waitProvider(h, sessao => sessao.pedidos.find(p => p.id === pedido.id)?.estado === "reserved");
+      await checkBrunoOrder(h, "reserved", "O provedor simulado confirma a reserva após o sinal");
+      await h.capture("horario_confirmado_pelo_provedor");
 
       h.note("O controle de demonstração avança para depois do serviço. O roteiro não representa um serviço realizado no mundo real.");
       await h.control("Avançar para depois do serviço");
@@ -373,11 +377,11 @@ module.exports = [
         .filter(item => item.finalidade === "servico" && item.objetoId === pedido.id);
       const repasses = values(fin.repasses).filter(item => item.pedidoId === pedido.id);
       const lancamentos = (fin.lancamentos || []).filter(item => item.pedidoId === pedido.id);
-      await h.check("A cobrança única de R$ 190 é liquidada no provedor simulado",
-        cobrancas.length === 1 && cobrancas[0].valor === 19000 && cobrancas[0].estado === "liquidada");
+      await h.check("O saldo de R$ 152 é liquidado uma vez no provedor simulado",
+        cobrancas.length === 1 && cobrancas[0].valor === 15200 && cobrancas[0].estado === "liquidada");
       await h.check("O repasse único de R$ 161,50 é confirmado no provedor simulado",
         repasses.length === 1 && repasses[0].valor === 16150 && repasses[0].estado === "confirmado");
-      for (const [tipo, valor] of [["pagamento_recebido", 19000], ["comissao_recebida", 2850], ["repasse", 16150]]) {
+      for (const [tipo, valor] of [["sinal_recebido", 3800], ["pagamento_recebido", 15200], ["comissao_recebida", 2850], ["repasse", 16150]]) {
         const entries = lancamentos.filter(item => item.tipo === tipo);
         await h.check(`O lançamento ${tipo} ocorre uma vez com o valor esperado`,
           entries.length === 1 && entries[0].valor === valor,

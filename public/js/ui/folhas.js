@@ -441,23 +441,28 @@
     nota.setAttribute("role", "note");
     corpo.appendChild(nota);
     const resumo = el("div", "pagamento-resumo");
-    if (dados.finalidade === "assinatura") resumo.appendChild(el("p", "pagamento-linha", "Mensalidade do Plano Pro"));
+    const finalidade = dados.finalidade === "sinal" ? "Sinal da reserva" : dados.finalidade === "assinatura" ? "Mensalidade do Plano Pro" : dados.saldo ? "Saldo do serviço" : "Pagamento do serviço";
+    resumo.appendChild(el("p", "pagamento-linha", `${finalidade} · ${dados.pedidoId ? `pedido ${dados.pedidoId}` : `ciclo ${dados.cicloId}`} · ${dados.cobrancaId}`));
     for (const linha of dados.linhas) resumo.appendChild(el("p", "pagamento-linha", linha));
-    resumo.appendChild(el("p", "pagamento-total", `Total: ${dados.valorTexto}`));
+    if (dados.totalAcordado) resumo.appendChild(el("p", "pagamento-linha", `Total acordado: ${dados.totalAcordado}`));
+    if (dados.saldo) resumo.appendChild(el("p", "pagamento-linha", `Total final: ${dados.totalFinal}`));
+    const rotuloValor = dados.finalidade === "sinal" ? "Sinal" : dados.saldo ? "Saldo" : "Total";
+    resumo.appendChild(el("p", "pagamento-total", `${rotuloValor}: ${dados.valorTexto}`));
     corpo.appendChild(resumo);
     const pago = dados.estado === "confirmada" || dados.estado === "liquidada";
     if (pago) {
       corpo.appendChild(el("p", "pagamento-estado", "Pagamento confirmado ✅"));
-      corpo.appendChild(el("p", "pagamento-recibo", `Recibo de teste ${dados.recibo} · ${dados.valorTexto} · SEM VALOR FINANCEIRO`));
+      corpo.appendChild(el("p", "pagamento-recibo", `Recibo de teste ${dados.recibo} · ${dados.valorTexto}${dados.meio ? ` · ${dados.meio === "pix" ? "Pix" : "Cartão à vista"}` : ""} · SEM VALOR FINANCEIRO`));
     } else if (dados.estado === "estornada") {
       corpo.appendChild(el("p", "pagamento-estado", "Pagamento de teste estornado."));
     } else if (dados.emAnalise) {
-      corpo.appendChild(el("p", "pagamento-estado", "Este Pix está em análise. Confira a atualização na conversa."));
+      corpo.appendChild(el("p", "pagamento-estado", "Este pagamento está em análise. Confira a atualização na conversa."));
     } else if (dados.finalidade === "assinatura" && dados.estado === "cancelada") {
       corpo.appendChild(el("p", "pagamento-estado", "Adesão cancelada. Este código de teste foi encerrado."));
-    } else if (dados.finalidade === "assinatura" && dados.estado === "pendente" && dados.solicitadaEm != null) {
+    } else if (dados.estado === "pendente" && dados.solicitadaEm != null) {
       corpo.appendChild(el("p", "pagamento-estado", "Pagamento enviado. Aguardando confirmação do provedor de teste."));
     } else {
+      corpo.appendChild(el("p", "pagamento-linha", "Pix de teste"));
       const desenho = el("div", "pagamento-desenho");
       desenho.setAttribute("role", "img");
       desenho.setAttribute("aria-label", "Desenho ilustrativo. Não é um QR Code e não funciona em aplicativo de banco.");
@@ -473,16 +478,29 @@
         else aviso("Selecione o código e copie pelo menu do navegador.");
       });
       corpo.appendChild(copiar);
-      if (dados.estado === "pendente" && dados.venceEm) corpo.appendChild(el("p", "pagamento-legenda", "O código de teste vale por 15 minutos do relógio da demonstração."));
+      if (dados.estado === "pendente" && dados.venceEm) {
+        const validade = new Date(dados.venceEm).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+        corpo.appendChild(el("p", "pagamento-legenda", `Válido até ${validade} no relógio da demonstração.`));
+      }
       const pagar = el("button", "botao-principal pagamento-pagar", dados.estado === "pendente" ? "Pagar no teste" : "Gerar novo código");
       pagar.type = "button";
       pagar.dataset.focoInicial = "";
       pagar.addEventListener("click", () => {
-        dialogo._aoFechar = acoes.aoPagar;
+        dialogo._aoFechar = () => acoes.aoPagar("pix");
         dialogo._origem = null;
         dialogo.close();
       });
       corpo.appendChild(pagar);
+      if (dados.estado === "pendente") {
+        const cartao = el("button", "botao-texto", "Pagar com cartão à vista de teste");
+        cartao.type = "button";
+        cartao.addEventListener("click", () => {
+          dialogo._aoFechar = () => acoes.aoPagar("cartao");
+          dialogo._origem = null;
+          dialogo.close();
+        });
+        corpo.appendChild(cartao);
+      }
     }
     abrir(dialogo, caixa, origem);
   }

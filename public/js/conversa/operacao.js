@@ -31,7 +31,7 @@
     function registrar(ctx, tipo, pedido, extra = {}) {
       eventos.registrar(ctx.s, {
         tipo, pedidoId: pedido ? pedido.id : null, papel: "operador", origem: "operador", categoria: pedido ? pedido.categoria : null,
-        municipioId: pedido ? pedido.regiao : null, de: extra.de || null, para: extra.para || null, emReal: ctx.agoraReal, emDemo: ctx.agora,
+        municipioId: pedido ? pedido.regiao : null, de: extra.de || null, para: extra.para || null, emReal: ctx.agoraReal, emDemo: ctx.agora, valor: extra.valor,
       });
     }
 
@@ -48,7 +48,7 @@
           areas: conta.profissional.areas.map((id) => ctx.catalogo.categorias[id] ? ctx.catalogo.categorias[id].nome : id),
           especialidades: conta.profissional.especialidades.map((id) => ctx.catalogo.especialidades[id] || id),
           cidades: conta.profissional.regioes.map((id) => (ctx.catalogo.regioes[id] ? ctx.catalogo.regioes[id].nome : id)),
-          dias: conta.profissional.dias.map((dia) => ["", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"][dia]).filter(Boolean),
+          dias: conta.profissional.dias.map((dia) => ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"][dia]).filter(Boolean),
           periodos: conta.profissional.periodos.map((id) => ctx.config.PERIODOS[id]?.nome).filter(Boolean),
           valorBase: conta.profissional.valorBase,
         }));
@@ -65,7 +65,8 @@
           fechamentoId: fechamento?.id, versaoCaso: caso.versao ?? 0, fase: caso.proximoPasso,
           motivoValor: ocorrencias.MOTIVOS_VALOR[caso.motivoValor], descricao: caso.descricaoTemporaria,
           acordo: fechamento?.acordado != null ? formatar(fechamento.acordado) : null,
-          itensAcordados: acordo && financeiro.linhasComposicao(financeiro.compor({ ...acordo.termos?.itens, maoDeObra: acordo.maoDeObra })),
+          itensAcordados: fechamento?.composicaoAcordada ? financeiro.linhasComposicao(fechamento.composicaoAcordada)
+            : acordo && financeiro.linhasComposicao(acordo.composicao || financeiro.comporOrcamento(acordo.maoDeObra, acordo.termos?.itens, acordo.vaga)),
           execucao: caso.motivo === "servico_incompleto" && caso.status !== "resolvida" ? "Cliente informou serviço incompleto"
             : pedido?.estado === "completed" ? "Confirmada pelo cliente" : fechamento ? "Término informado pelo prestador" : "Sem término informado",
           pagamento: situacao?.cobranca?.estado, repasse: situacao?.repasse?.estado, itens: fechamento?.composicao.itens,
@@ -87,6 +88,8 @@
       });
       const divergencias = Object.values(fin.divergencias).filter((item) => item.estado === "aberta").map((item) => ({
         id: item.id, tipo: item.tipo, pedidoId: item.objetoId, valor: Number.isInteger(item.valor) ? formatar(item.valor) : null, estadoCobranca: item.estadoCobranca,
+        transacaoId: item.transacaoId, cobrancaId: item.cobrancaId,
+        devolucao: Object.values(fin.estornos).find((e) => e.divergenciaId === item.id)?.estado || null,
       }));
       const prazo = ctx.config.PRAZOS.RESPOSTA_PEDIDO_MIN * MINUTO;
       const semResposta = ctx.s.pedidos.filter((pedido) => pedido.estado === "pending" && pedido.atualizadoEm && ctx.agora - pedido.atualizadoEm > prazo).map((pedido) => ({
@@ -104,12 +107,33 @@
       const funil = eventos.funil(ctx.s);
       const pro = assinaturas.garantir(ctx.s);
       const ativas = Object.values(pro.lista).filter((item) => ["ativa", "cancelamento_agendado"].includes(item.estado) && item.fim > ctx.agora).length;
+      const trilhas = ctx.s.pedidos.flatMap((pedido) => {
+        const h = financeiro.preReservaDoPedido(fin, pedido.id);
+        if (!h) return [];
+        const { fechamento, repasse, estornos } = financeiro.situacaoDoPedido(fin, pedido.id);
+        const tentativas = financeiro.cobrancasDe(fin, pedido.id).map((c) => ({ id: c.id, tipo: c.finalidade === "sinal" ? "Sinal" : "Saldo",
+          valor: formatar(c.valor), estado: c.estado, transacaoId: c.transacaoId }));
+        return [{ pedidoId: pedido.id, preReservaId: h.id, estado: h.estado, revisao: fechamento?.id || h.propostaId,
+          protocolo: casos.find((caso) => caso.pedidoId === pedido.id)?.protocolo, tentativas,
+          repasse: repasse && { id: repasse.id, estado: repasse.estado, valor: formatar(repasse.valor) },
+          obrigacao: fechamento?.estado === "aprovado" && !financeiro.politicaPendente(fechamento.composicao, fechamento.composicaoAcordada)
+            ? formatar(fechamento.composicao.liquido) : null,
+          estornos: estornos.map((e) => ({ id: e.id, estado: e.estado, valor: formatar(e.valor), transacaoId: e.transacaoId })) }];
+      });
       return {
-        cadastros, casos, divergencias, semResposta,
+        cadastros, casos, divergencias, semResposta, trilhas,
+        devolucoes: Object.values(fin.estornos).filter((e) => e.ajusteId && ["aprovado", "falhou"].includes(e.estado)).map((e) => ({
+          id: e.id, objetoId: fin.cobrancas[e.cobrancaId]?.objetoId, transacaoId: e.transacaoId, valor: formatar(e.valor), estado: e.estado,
+        })),
+        recuperacoes: Object.values(fin.repasses).flatMap((r) => {
+          const l = fin.lancamentos.findLast((item) => item.repasseId === r.id && item.tipo === "recuperacao_pendente");
+          return l ? [{ pedidoId: r.pedidoId, repasseId: r.id, valor: formatar(l.valor) }] : [];
+        }),
         repassesFalhos: Object.values(fin.repasses).filter((r) => r.estado === "falhou" && !r.bloqueado),
         indicadores: {
           mes, funil, assinaturasAtivas: ativas,
-          comissaoReconhecida: formatar((totais.comissao_reconhecida || 0) + (totais.reversao_comissao || 0)), recebido: formatar(totais.pagamento_recebido || 0), devolvido: formatar(-(totais.estorno_pagamento || 0)),
+          comissaoReconhecida: formatar((totais.comissao_reconhecida || 0) + (totais.reversao_comissao || 0)),
+          recebido: formatar((totais.pagamento_recebido || 0) + (totais.sinal_recebido || 0)), devolvido: formatar(-(totais.estorno_pagamento || 0)),
           repassado: formatar(totais.repasse || 0), mensalidades: formatar(totais.mensalidade_recebida || 0),
         },
       };
@@ -150,6 +174,12 @@
         }
         case "conciliar":
           return conciliar(ctx, entrada.divergenciaId);
+        case "reenviar_estorno": {
+          const fin = financeiro.garantir(ctx.s);
+          if (!financeiro.reenviarEstorno(fin, entrada.estornoId)) return false;
+          ctx.provedor.push({ tipo: "estornar", estornoId: entrada.estornoId });
+          return true;
+        }
         case "avisar_sem_resposta":
           return avisarSemResposta(ctx, entrada.pedidoId, entrada.fechamentoId);
         default:
@@ -247,8 +277,15 @@
       const fin = financeiro.garantir(ctx.s);
       const item = fin.divergencias[divergenciaId];
       if (!item || item.estado !== "aberta") return false;
-      item.estado = "resolvida";
       const pedido = item.objetoId && pedidoPorId(ctx, item.objetoId);
+      if (item.tipo === "confirmacao_inesperada" && item.transacaoId) {
+        const estorno = financeiro.devolverIndevido(fin, { divergenciaId, autor: "operador", em: ctx.agora });
+        if (!estorno) return false;
+        ctx.provedor.push({ tipo: "estornar", estornoId: estorno.id });
+        registrar(ctx, "estorno_solicitado", pedido, { valor: estorno.valor });
+        return true;
+      }
+      item.estado = "resolvida";
       registrar(ctx, "operacao_fim", pedido, { para: "conciliada" });
       if (pedido && item.tipo === "confirmacao_inesperada") naConversaDe(ctx, pedido, () => pag().retomar(ctx, pedido));
       return true;

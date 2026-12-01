@@ -25,6 +25,7 @@
   const catalogo = dep("catalogo", "./data/catalogo.js");
   const contasDemo = dep("contasDemo", "./data/contas-demo.js");
   const flows = dep("flows", "./flows.js");
+  const eventos = dep("eventos", "./negocio/eventos.js");
 
   const BANCO = "seuze";
   const VERSAO = 2;
@@ -48,7 +49,7 @@
   const TEXTO_CURTO = /^[\p{L}\p{N} ',.ºª°/-]{1,60}$/u;
 
   const ehNumero = (valor) => typeof valor === "number" && Number.isFinite(valor);
-  const ehInteiro = (valor) => Number.isInteger(valor);
+  const ehInteiro = (valor) => Number.isSafeInteger(valor);
   const ehCodigo = (valor) => typeof valor === "string" && CODIGO.test(valor);
   const cod = (valor) => (ehCodigo(valor) ? valor : null);
   const num = (valor) => (ehNumero(valor) ? valor : null);
@@ -76,6 +77,8 @@
     return {
       profissionalId: vaga.profissionalId, dia: vaga.dia, hora: vaga.hora, inicio: vaga.inicio, fim: num(vaga.fim),
       periodo: entre(vaga.periodo, ["manha", "tarde"], null),
+      acrescimoData: ehInteiro(vaga.acrescimoData) && vaga.acrescimoData > 0 ? vaga.acrescimoData : 0,
+      classeData: entre(vaga.classeData, ["sabado", "domingo", "feriado"], null), feriado: entre(vaga.feriado, ["desconhecido", "ficticio"], null),
     };
   }
 
@@ -112,6 +115,7 @@
       profissionalId: cod(pedido.profissionalId),
       versao: ehInteiro(pedido.versao) && pedido.versao > 0 ? pedido.versao : 1,
       estado: pedido.estado,
+      exigeSinal: pedido.exigeSinal === true,
       ofertasAnteriores: (Array.isArray(pedido.ofertasAnteriores) ? pedido.ofertasAnteriores : []).flatMap((oferta) => {
         if (!oferta || !catalogo.regioes[oferta.regiao] || !ehInteiro(oferta.versao) || !ehNumero(oferta.em)) return [];
         const opcoes = (Array.isArray(oferta.opcoes) ? oferta.opcoes : []).slice(0, 3).flatMap((item) => {
@@ -214,7 +218,7 @@
         areas: codigos(p.areas, (valor) => Boolean(catalogo.categorias[valor])),
         especialidades: codigos(p.especialidades, (valor) => Boolean(catalogo.especialidades[valor])),
         regioes: codigos(p.regioes, (valor) => Boolean(catalogo.regioes[valor])),
-        dias: Array.isArray(p.dias) ? p.dias.filter((dia) => ehInteiro(dia) && dia >= 1 && dia <= 6) : [],
+        dias: Array.isArray(p.dias) ? p.dias.filter((dia) => ehInteiro(dia) && dia >= 0 && dia <= 6) : [],
         periodos: codigos(p.periodos, (valor) => ["manha", "tarde"].includes(valor)),
         valorBase: ehInteiro(p.valorBase) && p.valorBase >= 80 && p.valorBase <= 400 ? p.valorBase : null,
         motivoSituacao: cod(p.motivoSituacao),
@@ -298,8 +302,14 @@
     const resultado = { ajustes: {}, ocupadas: [] };
     if (!agenda || typeof agenda !== "object") return resultado;
     resultado.ajustes = mapa(agenda.ajustes, (ajuste) => (ajuste && typeof ajuste === "object" ? {
-      dias: Array.isArray(ajuste.dias) ? ajuste.dias.filter((dia) => ehInteiro(dia) && dia >= 1 && dia <= 6) : null,
+      dias: Array.isArray(ajuste.dias) ? ajuste.dias.filter((dia) => ehInteiro(dia) && dia >= 0 && dia <= 6) : null,
       periodos: Array.isArray(ajuste.periodos) ? ajuste.periodos.filter((valor) => ["manha", "tarde"].includes(valor)) : null,
+      datasEspeciais: Object.fromEntries(["sabado", "domingo", "feriado"].flatMap((classe) => {
+        const regra = ajuste.datasEspeciais?.[classe];
+        if (["indisponivel", "normal"].includes(regra?.modo)) return [[classe, { modo: regra.modo, valor: 0 }]];
+        if (regra?.modo === "acrescimo" && ehInteiro(regra.valor) && regra.valor > 0) return [[classe, { modo: regra.modo, valor: regra.valor }]];
+        return [];
+      })),
       inativo: ajuste.inativo === true,
       semanas: ehInteiro(ajuste.semanas) ? Math.min(Math.max(ajuste.semanas, 1), 8) : null,
       emLote: ajuste.emLote === true,
@@ -319,6 +329,7 @@
     if (!p || !ehCodigo(p.id) || !ehCodigo(p.pedidoId) || !ehInteiro(p.maoDeObra)) return null;
     return {
       id: p.id, pedidoId: p.pedidoId, finalidade: entre(p.finalidade, ["condicoes", "horario", "ajuste_execucao"], "condicoes"), rev: ehInteiro(p.rev) ? p.rev : 0, parentId: cod(p.parentId),
+      composicao: limparComposicao(p.composicao),
       termos: p.termos ? { diagnostico: p.termos.diagnostico === true,
         itens: Object.fromEntries(["materiais", "deslocamento", "adicionais", "desconto"].filter((k) => ehInteiro(p.termos.itens?.[k]) && p.termos.itens[k] >= 0).map((k) => [k, p.termos.itens[k]])) } : null,
       autorPapel: entre(p.autorPapel, ["cliente", "profissional"], "cliente"), autorId: cod(p.autorId), destinatarioId: cod(p.destinatarioId),
@@ -337,13 +348,13 @@
   }
 
   function limparFinanceiro(fin) {
-    const vazio = { seq: 0, fechamentos: {}, cobrancas: {}, lancamentos: [], repasses: {}, estornos: {}, divergencias: {}, eventosProcessados: [] };
+    const vazio = { seq: 0, fechamentos: {}, preReservas: {}, obrigacoes: {}, cobrancas: {}, lancamentos: [], repasses: {}, estornos: {}, divergencias: {}, eventosProcessados: [] };
     if (!fin || typeof fin !== "object") return vazio;
     return {
       seq: ehInteiro(fin.seq) ? fin.seq : 0,
       fechamentos: mapa(fin.fechamentos, (f) => (f && ehCodigo(f.id) && ehCodigo(f.pedidoId) ? {
         id: f.id, pedidoId: f.pedidoId, profissionalId: cod(f.profissionalId), clienteId: cod(f.clienteId), rev: ehInteiro(f.rev) ? f.rev : 1,
-        composicao: limparComposicao(f.composicao), acordado: ehInteiro(f.acordado) ? f.acordado : null,
+        composicao: limparComposicao(f.composicao), composicaoAcordada: limparComposicao(f.composicaoAcordada), acordado: ehInteiro(f.acordado) ? f.acordado : null,
         estado: entre(f.estado, ["declarado", "aprovado", "contestado", "substituido", "proposta", "recusada"], "declarado"),
         declaradoEm: num(f.declaradoEm), lembradoEm: num(f.lembradoEm), aprovadoEm: num(f.aprovadoEm), contestadoEm: num(f.contestadoEm), motivoContestacao: cod(f.motivoContestacao),
         acordoId: cod(f.acordoId), anteriorId: cod(f.anteriorId), conclusaoEm: num(f.conclusaoEm), aprovadoPor: cod(f.aprovadoPor), obrigacaoFechamentoId: cod(f.obrigacaoFechamentoId),
@@ -352,8 +363,20 @@
           ? { autorId: f.respostaProfissional.autorId, aceitar: f.respostaProfissional.aceitar === true, em: num(f.respostaProfissional.em) } : null,
         competencia: MES.test(f.competencia || "") ? f.competencia : null,
       } : null)),
+      preReservas: mapa(fin.preReservas, (h) => (h && ehCodigo(h.id) && ehCodigo(h.pedidoId) && ehCodigo(h.obrigacaoId) && limparVaga(h.vaga) ? {
+        id: h.id, pedidoId: h.pedidoId, propostaId: cod(h.propostaId), obrigacaoId: h.obrigacaoId, cobrancaId: cod(h.cobrancaId),
+        pagadorId: cod(h.pagadorId), profissionalId: cod(h.profissionalId), versaoPedido: num(h.versaoPedido), composicao: limparComposicao(h.composicao),
+        vaga: limparVaga(h.vaga), criadaEm: num(h.criadaEm), venceEm: num(h.venceEm), encerradaEm: num(h.encerradaEm),
+        estado: entre(h.estado, ["vigente", "expirada", "cancelada", "confirmada"], "cancelada"),
+      } : null)),
+      obrigacoes: mapa(fin.obrigacoes, (o) => (o && ehCodigo(o.id) && ehCodigo(o.objetoId) && ehInteiro(o.valor) && o.valor > 0
+        && ["sinal", "saldo", "assinatura"].includes(o.finalidade) && o.moeda === "BRL" ? {
+          id: o.id, objetoId: o.objetoId, finalidade: o.finalidade, revisaoId: cod(o.revisaoId), valor: o.valor, moeda: o.moeda,
+          pagadorId: cod(o.pagadorId), recebedorId: cod(o.recebedorId), criadaEm: num(o.criadaEm),
+        } : null)),
       cobrancas: mapa(fin.cobrancas, (c) => (c && ehCodigo(c.id) && ehCodigo(c.objetoId) && ehInteiro(c.valor) ? {
-        id: c.id, finalidade: entre(c.finalidade, ["servico", "assinatura"], "servico"), objetoId: c.objetoId, fechamentoId: cod(c.fechamentoId),
+        id: c.id, finalidade: entre(c.finalidade, ["servico", "assinatura", "sinal"], "servico"), objetoId: c.objetoId, fechamentoId: cod(c.fechamentoId), obrigacaoId: cod(c.obrigacaoId),
+        transacaoId: cod(c.transacaoId), meio: entre(c.meio, ["pix", "cartao"], null),
         valor: c.valor, pagadorId: cod(c.pagadorId), recebedorId: cod(c.recebedorId), tentativa: ehInteiro(c.tentativa) ? c.tentativa : 1,
         estado: entre(c.estado, ["pendente", "confirmada", "liquidada", "falhou", "expirada", "cancelada", "estornada"], "cancelada"),
         codigo: cod(c.codigo), criadaEm: num(c.criadaEm), venceEm: num(c.venceEm), solicitadaEm: num(c.solicitadaEm), confirmadaEm: num(c.confirmadaEm),
@@ -363,6 +386,7 @@
         ? fin.lancamentos.filter((l) => l && ehCodigo(l.id) && ehCodigo(l.tipo) && ehInteiro(l.valor) && MES.test(l.competencia || "")).slice(-3000).map((l) => ({
           id: l.id, tipo: l.tipo, valor: l.valor, competencia: l.competencia, data: num(l.data), pedidoId: cod(l.pedidoId), assinaturaId: cod(l.assinaturaId),
           fechamentoId: cod(l.fechamentoId), cobrancaId: cod(l.cobrancaId), repasseId: cod(l.repasseId), estornoId: cod(l.estornoId),
+          obrigacaoId: cod(l.obrigacaoId), transacaoId: cod(l.transacaoId),
           contaId: cod(l.contaId), revertido: l.revertido === true, reverteId: cod(l.reverteId),
         }))
         : [],
@@ -370,17 +394,23 @@
         id: r.id, pedidoId: r.pedidoId, cobrancaId: cod(r.cobrancaId), profissionalId: cod(r.profissionalId), valor: r.valor,
         estado: entre(r.estado, ["aguardando_liquidacao", "pendente", "bloqueado", "confirmado", "falhou", "cancelado"], "pendente"),
         bloqueado: r.bloqueado === true, motivoBloqueio: cod(r.motivoBloqueio), liberavelEm: num(r.liberavelEm), confirmadoEm: num(r.confirmadoEm),
+        solicitadoEm: num(r.solicitadoEm),
         canceladoEm: num(r.canceladoEm), tentativas: ehInteiro(r.tentativas) ? r.tentativas : 0,
       } : null)),
       estornos: mapa(fin.estornos, (e) => (e && ehCodigo(e.id) && ehCodigo(e.cobrancaId) ? {
         id: e.id, cobrancaId: e.cobrancaId, pedidoId: cod(e.pedidoId), valor: ehInteiro(e.valor) ? e.valor : 0, solicitanteId: cod(e.solicitanteId), motivo: cod(e.motivo),
-        estado: entre(e.estado, ["em_analise", "aprovado", "indeferido", "estornado", "encaminhado"], "em_analise"), solicitadoEm: num(e.solicitadoEm),
+        estado: entre(e.estado, ["em_analise", "aprovado", "indeferido", "estornado", "encaminhado", "falhou"], "em_analise"), solicitadoEm: num(e.solicitadoEm),
+        ajusteId: cod(e.ajusteId), divergenciaId: cod(e.divergenciaId), transacaoId: cod(e.transacaoId), meio: entre(e.meio, ["pix", "cartao"], null),
+        tentativas: ehInteiro(e.tentativas) ? e.tentativas : 0,
+        alocacao: e.alocacao ? Object.fromEntries(["maoDeObra", "deslocamento", "adicionais", "materiais", "desconto"]
+          .filter((r) => ehInteiro(e.alocacao[r]) && e.alocacao[r] > 0).map((r) => [r, e.alocacao[r]])) : null,
         decididoEm: num(e.decididoEm), estornadoEm: num(e.estornadoEm),
         decisao: e.decisao && ehCodigo(e.decisao.autor) ? { autor: e.decisao.autor, fundamento: cod(e.decisao.fundamento) } : null,
       } : null)),
       divergencias: mapa(fin.divergencias, (d) => (d && ehCodigo(d.id) && ehCodigo(d.tipo) ? {
         id: d.id, tipo: d.tipo, estado: entre(d.estado, ["aberta", "resolvida"], "aberta"), cobrancaId: cod(d.cobrancaId), objetoId: cod(d.objetoId),
         valor: ehInteiro(d.valor) ? d.valor : null, repasseId: cod(d.repasseId), eventoId: cod(d.eventoId), em: num(d.em), estadoCobranca: cod(d.estadoCobranca),
+        transacaoId: cod(d.transacaoId), moeda: cod(d.moeda),
       } : null)),
       eventosProcessados: codigos(fin.eventosProcessados, ehCodigo, 3000),
       bloqueiosPedido: mapa(fin.bloqueiosPedido, (ativo) => ativo === true ? true : null),
@@ -394,7 +424,7 @@
     resultado.lista = mapa(estado.lista, (a) => (a && ehCodigo(a.id) && ehCodigo(a.profissionalId) ? {
       id: a.id, profissionalId: a.profissionalId, plano: "pro", valor: ehInteiro(a.valor) ? a.valor : 0, ciclo: ehInteiro(a.ciclo) ? a.ciclo : 1,
       estado: entre(a.estado, ["aguardando_pagamento", "ativa", "cancelamento_agendado", "expirada", "desistida"], "expirada"),
-      criadaEm: num(a.criadaEm), inicioPrevisto: num(a.inicioPrevisto), inicio: num(a.inicio), fim: num(a.fim), canceladaEm: num(a.canceladaEm),
+      criadaEm: num(a.criadaEm), inicioPrevisto: num(a.inicioPrevisto), inicio: num(a.inicio), fim: num(a.fim), pagaEm: num(a.pagaEm), canceladaEm: num(a.canceladaEm),
       cobrancaId: cod(a.cobrancaId), anteriorId: cod(a.anteriorId),
     } : null));
     return resultado;
@@ -441,6 +471,8 @@
       metodo: cod(e.metodo), categoria: cod(e.categoria), municipioId: cod(e.municipioId), de: cod(e.de), para: cod(e.para),
       monotonoMs: num(e.monotonoMs), duracaoMs: num(e.duracaoMs), emReal: num(e.emReal), emDemo: num(e.emDemo), valor: ehInteiro(e.valor) ? e.valor : null,
       revisaoId: cod(e.revisaoId), protocolo: cod(e.protocolo),
+      ...Object.fromEntries(Object.keys(eventos.REFERENCIAS).map((chave) => [chave, cod(e[chave])])),
+      inicioVigencia: num(e.inicioVigencia), fimVigencia: num(e.fimVigencia),
     };
   }
 
@@ -450,7 +482,7 @@
     return {
       runId: cod(rodada.runId) || base.runId, scenarioId: cod(rodada.scenarioId) || base.scenarioId,
       participante: entre(rodada.participante, ["humano", "ia", "script"], "humano"), modo: entre(rodada.modo, ["individual", "moderado"], "moderado"),
-      provedor: entre(rodada.provedor, ["automatico", "pausado", "falhar_pagamento", "falhar_repasse"], "automatico"),
+      provedor: entre(rodada.provedor, ["automatico", "pausado", "falhar_pagamento", "falhar_repasse", "falhar_estornar"], "automatico"),
       ambiente: entre(rodada.ambiente, ["RS", "SC", "PR"], null), criadaEm: num(rodada.criadaEm),
     };
   }

@@ -21,13 +21,19 @@
     "pro_adesao", "pro_ativacao", "pro_renovacao", "pro_cancelamento", "pro_expiracao", "cadastro_cliente", "acesso",
     "valor_revisado", "valor_justificado", "ajuda_solicitada", "divergencia_persistente", "mediacao_proposta", "mediacao_aceita_prestador",
     "mediacao_recusada_prestador", "manifestacao_operacao", "solicitar_esclarecimentos", "orientar_revisao", "aceite_com_analise_financeira", "encaminhar_financeiro", "retomar_mediacao",
+    "pre_reserva_criada", "pre_reserva_expirada", "pre_reserva_cancelada", "sinal_confirmado", "pagamento_solicitado", "pagamento_falhou",
+    "cobranca_expirada", "cobranca_cancelada", "estorno_solicitado", "estorno_falhou", "repasse_solicitado", "obrigacao_criada", "obrigacao_profissional",
+    "reversao_comissao", "reversao_comissao_recebida", "reversao_obrigacao", "recuperacao_pendente", "pro_desistencia", "agenda_datas_especiais", "acrescimo_data_aceito",
   ]);
+  const REFERENCIAS = Object.freeze({ holdId: "hold", obrigacaoId: "obrigacao", cobrancaId: "tentativa", transacaoId: "transacao", provedorId: "eventoProvedor",
+    lancamentoId: "lancamento", repasseId: "repasse", estornoId: "estorno", cicloId: "ciclo", finalidade: "finalidade", moeda: "moeda", motivo: "motivo", classeData: "classeData" });
   const ORIGENS = Object.freeze(["participante", "coordenador", "operador", "provedor", "seed", "automacao"]);
   // Origens que não entram nos indicadores observados de usuário.
   const FORA_DOS_INDICADORES = Object.freeze(["seed", "coordenador", "automacao"]);
   const COLUNAS = Object.freeze([
     "build", "runId", "scenarioId", "eventoId", "tipo", "pedido", "papel", "persona", "participante", "origem", "metodo", "categoria",
     "municipio", "estadoAnterior", "estadoNovo", "horaReal", "horaSimulada", "centavos", "instanteMonotonoMs", "duracaoMs", "revisao", "protocolo",
+    ...Object.values(REFERENCIAS), "inicioVigencia", "fimVigencia",
   ]);
 
   function novaRodada(scenarioId, criadaEm, anterior = {}) {
@@ -55,9 +61,12 @@
       participante: dados.participante || sessao.rodada.participante, origem: ORIGENS.includes(dados.origem) ? dados.origem : "participante",
       metodo: dados.metodo || null, categoria: dados.categoria || null, municipioId: dados.municipioId || null,
       de: dados.de || null, para: dados.para || null, emReal: dados.emReal ?? null, emDemo: dados.emDemo ?? null,
-      valor: Number.isInteger(dados.valor) ? dados.valor : null,
+      valor: Number.isSafeInteger(dados.valor) ? dados.valor : null,
       revisaoId: dados.revisaoId || null, protocolo: dados.protocolo || null,
+      ...Object.fromEntries(Object.keys(REFERENCIAS).map((chave) => [chave, dados[chave] || null])),
+      inicioVigencia: dados.inicioVigencia ?? null, fimVigencia: dados.fimVigencia ?? null,
     };
+    if (evento.finalidade && evento.valor != null) evento.moeda ||= "BRL";
     sessao.eventos.push(evento);
     if (sessao.eventos.length > 4000) sessao.eventos.splice(0, sessao.eventos.length - 4000);
     return evento;
@@ -92,6 +101,8 @@
         categoria: evento.categoria, municipio: evento.municipioId, estadoAnterior: evento.de, estadoNovo: evento.para,
         horaReal: iso(evento.emReal), horaSimulada: iso(evento.emDemo), centavos: evento.valor, instanteMonotonoMs: evento.monotonoMs, duracaoMs: evento.duracaoMs,
         revisao: evento.revisaoId, protocolo: evento.protocolo,
+        ...Object.fromEntries(Object.entries(REFERENCIAS).map(([chave, coluna]) => [coluna, evento[chave]])),
+        inicioVigencia: iso(evento.inicioVigencia), fimVigencia: iso(evento.fimVigencia),
       };
       linhas.push(COLUNAS.map((coluna) => celula(valores[coluna])).join(","));
     }
@@ -122,7 +133,7 @@
     };
   }
 
-  const eventos = { TIPOS, ORIGENS, FORA_DOS_INDICADORES, COLUNAS, novaRodada, garantir, registrar, pseudonimo, celula, exportarCsv, funil };
+  const eventos = { TIPOS, ORIGENS, FORA_DOS_INDICADORES, COLUNAS, REFERENCIAS, novaRodada, garantir, registrar, pseudonimo, celula, exportarCsv, funil };
   SeuZe.eventos = eventos;
   if (typeof module === "object" && module.exports) module.exports = eventos;
 })(globalThis);

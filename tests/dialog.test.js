@@ -66,6 +66,14 @@ class Conversa {
     return this.executar({ tipo: "acao", mensagemId: mensagem.id, acaoId: acao.id });
   }
 
+  pagarSinal() {
+    const sinal = Object.values(this.sessao.financeiro.cobrancas).findLast((c) => c.finalidade === "sinal" && c.objetoId === this.pedido().id && c.estado === "pendente");
+    assert.ok(sinal);
+    this.executar({ tipo: "pagamento", acao: "pagar", cobrancaId: sinal.id });
+    this.executar({ tipo: "provedor", evento: { id: `PV-${sinal.id}`, tipo: "pagamento_confirmado", cobrancaId: sinal.id,
+      valor: sinal.valor, moeda: "BRL", pagadorId: sinal.pagadorId, obrigacaoId: sinal.obrigacaoId, transacaoId: `TX-${sinal.id}` } });
+  }
+
   ultimoFlow() {
     return [...this.sessao.mensagens].reverse().find((item) => item.tipo === "flow");
   }
@@ -133,7 +141,7 @@ function aoAceite(c, nome = "Lia") {
 
 // ---------- Jornadas de referência (5.10) ----------
 
-test("cliente novo: mensagem de referência até a confirmação em 6 ações e até 6 mensagens", () => {
+test("cliente novo: mensagem de referência até a reserva confirmada pelo sinal", () => {
   const c = new Conversa();
   c.texto(REFERENCIA);
   assert.equal(c.textos()[0], "Oi! Eu sou o Seu Zé 👋");
@@ -152,7 +160,7 @@ test("cliente novo: mensagem de referência até a confirmação em 6 ações e 
     "*Lia Nunes* ⭐ 4,9 (87) · 13 anos",
     "15:00 · R$ 190",
     "",
-    "Valores: estimativa de mão de obra, sem materiais. Tocar no nome envia o pedido; nada fica reservado até a pessoa aceitar e você confirmar.",
+    "Valores: estimativa de mão de obra, sem materiais. Tocar no nome envia o pedido. O sinal de teste confirma a reserva após o aceite.",
   ].join("\n"));
   assert.deepEqual(opcoes.acoes.map((item) => item.titulo), ["Pedir à Joana", "Pedir ao Rui", "Pedir à Lia"]);
   assert.equal(opcoes.rodape, undefined);
@@ -167,11 +175,13 @@ test("cliente novo: mensagem de referência até a confirmação em 6 ações e 
   assert.equal(c.pedido().estado, "pending");
   c.demo("simular_resposta");
   assert.match(c.textos()[0], /aceitou|pode ir/);
-  assert.match(c.textos()[0], /Estimativa de mão de obra: R\$ 190; o valor final você combina com ela, e materiais ficam à parte\. Posso confirmar\?$/);
+  assert.match(c.textos()[0], /Estimativa de mão de obra: R\$ 190\..*sinal de teste.*Posso confirmar\?$/);
   c.tocar("Confirmar");
+  assert.equal(c.pedido().estado, "accepted");
+  c.pagarSinal();
   assert.match(c.textos()[0], /✅ Lia Nunes, amanhã às 15:00/);
   assert.equal(c.pedido().estado, "reserved");
-  assert.ok(c.ze().length <= 6, `mensagens do Seu Zé: ${c.ze().length}`);
+  assert.ok(c.ze().length <= 8, `mensagens do Seu Zé: ${c.ze().length}`);
 });
 
 test("boas-vindas e direcionamento distinguem os canais sem trocar a perspectiva", () => {
@@ -226,7 +236,7 @@ test("V6-03: perguntas naturais distinguem ambiente, contratação, cadastro e a
   assert.equal(prestador.ultimoFlow().flow.id, "cadastro_profissional");
 });
 
-test("recorrente com sessão válida: 3 ações e até 4 mensagens, saudação na própria mensagem de opções", () => {
+test("recorrente com sessão válida: saudação na oferta e pré-reserva até o sinal", () => {
   const c = new Conversa(QUARTA, "mariana");
   c.texto(REFERENCIA);
   assert.equal(c.ultimas.filter((item) => item.autor === "ze" && item.conversa === "cliente").length, 1);
@@ -235,8 +245,10 @@ test("recorrente com sessão válida: 3 ações e até 4 mensagens, saudação n
   assert.equal(c.pedido().estado, "pending");
   c.demo("simular_resposta");
   c.tocar("Confirmar");
+  assert.equal(c.pedido().estado, "accepted");
+  c.pagarSinal();
   assert.equal(c.pedido().estado, "reserved");
-  assert.ok(c.ze().length <= 4, `mensagens: ${c.ze().length}`);
+  assert.ok(c.ze().length <= 6, `mensagens: ${c.ze().length}`);
 });
 
 test("recorrente com sessão expirada: o acesso aparece antes do envio e a conversa volta ao ponto", () => {
@@ -410,6 +422,7 @@ test("agenda: horário com reserva não sai; pedido pendente em horário removid
   aoAceite(c);
   c.tocar("Aceitar", "profissional");
   c.tocar("Confirmar", "cliente");
+  c.pagarSinal();
   const reservado = c.pedido();
   c.texto("Minha descarga não para, sexta à tarde, no Centro", "cliente");
   const outra = c.ultimas.find((item) => item.opcoes);
@@ -439,7 +452,7 @@ test("retomada depois de recarregar, para cada estado, com sessão ativa e expir
       c.executar({ tipo: "acao", mensagemId: lista.id, acaoId: lista.acoes[0].id });
     }, /não consegue/],
     ["accepted", (c) => { aoAceite(c); c.tocar("Aceitar", "profissional"); }, /Posso confirmar\?/],
-    ["reserved", (c) => { aoAceite(c); c.tocar("Aceitar", "profissional"); c.tocar("Confirmar", "cliente"); }, /Você tem serviço confirmado com a Lia/],
+    ["reserved", (c) => { aoAceite(c); c.tocar("Aceitar", "profissional"); c.tocar("Confirmar", "cliente"); c.pagarSinal(); }, /Você tem serviço confirmado com a Lia/],
   ];
   for (const [estado, preparar, padrao] of casos) {
     const c = new Conversa(QUARTA, "mariana");
@@ -509,6 +522,7 @@ test("recusa e outro horário (simulados) continuam distintos e visíveis", () =
   b.tocar("Pedir ao Bento");
   b.demo("simular_resposta");
   b.tocar("Serve, confirmar");
+  b.pagarSinal();
   assert.equal(b.pedido().estado, "reserved");
 });
 
@@ -518,6 +532,7 @@ test("cancelamento e remarcação com confirmação; botão antigo não muda o p
   c.tocar("Aceitar", "profissional");
   const aceite = c.mensagemCom("Confirmar", "cliente");
   c.tocar("Confirmar", "cliente", aceite);
+  c.pagarSinal();
   c.texto("Na verdade prefiro sexta de manhã", "cliente");
   c.tocar("Sim, mudar", "cliente");
   assert.equal(c.pedido().estado, "pending");
@@ -539,6 +554,7 @@ test("conclusão entra no histórico das duas partes uma vez; avaliação opcion
   c.tocar("Pedir à Lia");
   c.tocar("Aceitar", "profissional");
   c.tocar("Confirmar", "cliente");
+  c.pagarSinal();
   c.agora = clock.interpretarRelogio("2026-12-02T16:00");
   c.demo("simular_resposta");
   // V5 (D2): o profissional informa o valor; o pedido só conclui quando o cliente aprova.
@@ -552,11 +568,13 @@ test("conclusão entra no histórico das duas partes uma vez; avaliação opcion
   assert.equal(pedidos.historico(c.sessao.pedidos, mariana).filter((item) => item.id === concluido.id).length, 1);
   assert.equal(pedidos.historico(c.sessao.pedidos, lia).filter((item) => item.id === concluido.id).length, 1);
   // Pagamento de teste: a confirmação vem do evento do provedor, não do toque.
-  const cobranca = Object.values(c.sessao.financeiro.cobrancas).find((item) => item.objetoId === concluido.id);
+  const cobranca = Object.values(c.sessao.financeiro.cobrancas).find((item) => item.objetoId === concluido.id && item.finalidade === "servico");
   c.executar({ tipo: "pagamento", acao: "pagar", cobrancaId: cobranca.id });
   assert.equal(c.sessao.financeiro.cobrancas[cobranca.id].estado, "pendente", "pagar não confirma sozinho");
-  c.executar({ tipo: "provedor", evento: { id: "PV1", tipo: "pagamento_confirmado", cobrancaId: cobranca.id, valor: cobranca.valor } });
-  c.executar({ tipo: "provedor", evento: { id: "PV1", tipo: "pagamento_confirmado", cobrancaId: cobranca.id, valor: cobranca.valor } });
+  const evento = { id: "PV1", tipo: "pagamento_confirmado", cobrancaId: cobranca.id, valor: cobranca.valor, moeda: "BRL",
+    pagadorId: cobranca.pagadorId, obrigacaoId: cobranca.obrigacaoId, transacaoId: `TX-${cobranca.id}` };
+  c.executar({ tipo: "provedor", evento });
+  c.executar({ tipo: "provedor", evento });
   assert.equal(c.sessao.financeiro.lancamentos.filter((item) => item.tipo === "pagamento_recebido").length, 1, "evento repetido não duplica");
   c.tocar("5 Excelente", "cliente");
   assert.equal(c.pedido().avaliacao, 5);
@@ -796,6 +814,7 @@ test("V6-07: vaga de remarcação ocupada durante o acesso preserva o pedido e s
   aoAceite(c);
   c.tocar("Aceitar", "profissional");
   c.tocar("Confirmar", "cliente");
+  c.pagarSinal();
   const original = c.pedido().vaga.inicio;
   c.texto("Na verdade prefiro sexta de manhã", "cliente");
   c.tocar("Sim, mudar", "cliente");
@@ -857,6 +876,8 @@ test("V6-07: formulário de um pedido não confirma outro nem uma versão supera
     assert.deepEqual(negocioDaConversa(c), antes);
   }
   c.flow({ acao: "texto", texto: "confirmar", vinculoPedido: vinculo }, formulario);
+  assert.equal(c.pedido().estado, "accepted");
+  c.pagarSinal();
   assert.equal(c.pedido().estado, "reserved");
   const reservado = negocioDaConversa(c);
   c.flow({ acao: "texto", texto: "confirmar", vinculoPedido: vinculo }, formulario);

@@ -27,6 +27,10 @@
     { id: "4", titulo: "Quinta" }, { id: "5", titulo: "Sexta" }, { id: "6", titulo: "Sábado" },
   ];
   const PERIODOS = [{ id: "manha", titulo: "Manhã (8h às 12h)" }, { id: "tarde", titulo: "Tarde (13h às 18h)" }];
+  const DATAS_ESPECIAIS = { sabado: "Sábado", domingo: "Domingo", feriado: "Feriado" };
+  const MODOS_ESPECIAIS = [{ id: "indisponivel", titulo: "Não atender" }, { id: "normal", titulo: "Atender pelo preço normal" },
+    { id: "acrescimo", titulo: "Atender com acréscimo fixo" }];
+  const CAMPOS_AGENDA = ["dias", "periodos", ...Object.keys(DATAS_ESPECIAIS).flatMap((classe) => [classe, `${classe}Valor`])];
   const voltar = { rotulo: "Voltar", acao: { tipo: "navigate", tela: "__voltar__" } };
   const AJUDA_SENHA_NOVA = "Use uma frase de 15 a 128 caracteres. Evite senhas comuns e dados da conta.";
   const senhaConta = {
@@ -283,15 +287,20 @@
         id: "agenda", titulo: "Minha agenda",
         componentes: [
           { tipo: "TextBody", texto: "Horário com serviço confirmado não sai da agenda: antes, remarque ou cancele esse serviço." },
-          { tipo: "CheckboxGroup", nome: "dias", rotulo: "Dias", obrigatorio: true, opcoes: DIAS, inicial: "agenda.diasTexto" },
+          { tipo: "CheckboxGroup", nome: "dias", rotulo: "Dias", obrigatorio: true, opcoes: [...DIAS, { id: "0", titulo: "Domingo" }], inicial: "agenda.diasTexto" },
           { tipo: "CheckboxGroup", nome: "periodos", rotulo: "Períodos", obrigatorio: true, opcoes: PERIODOS, inicial: "agenda.periodos" },
+          { tipo: "TextBody", texto: "Datas especiais seguem os dias e períodos da agenda. Informe um valor apenas se escolher acréscimo fixo." },
+          ...Object.entries(DATAS_ESPECIAIS).flatMap(([classe, nome]) => [
+            { tipo: "Dropdown", nome: classe, rotulo: nome, opcoes: MODOS_ESPECIAIS, inicial: `agenda.${classe}` },
+            { tipo: "TextInput", entrada: "text", formato: "moeda", nome: `${classe}Valor`, rotulo: `${nome} (R$)`, inicial: `agenda.${classe}Valor` },
+          ]),
         ],
-        rodape: { rotulo: "Revisar", acao: { tipo: "data_exchange", nome: "previa_agenda", campos: ["dias", "periodos"], tela: "agenda_confirmar" } },
+        rodape: { rotulo: "Revisar", acao: { tipo: "data_exchange", nome: "previa_agenda", campos: CAMPOS_AGENDA, tela: "agenda_confirmar" } },
       },
       {
         id: "agenda_confirmar", titulo: "Confira a mudança",
         componentes: [{ tipo: "TextBody", fonte: "previa" }],
-        rodape: { rotulo: "Salvar agenda", acao: { tipo: "complete", resposta: { acao: "agenda" }, campos: ["dias", "periodos"] } },
+        rodape: { rotulo: "Salvar agenda", acao: { tipo: "complete", resposta: { acao: "agenda" }, campos: CAMPOS_AGENDA } },
       },
       {
         id: "ganhos", titulo: "Ganhos",

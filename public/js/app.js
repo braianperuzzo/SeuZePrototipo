@@ -660,9 +660,9 @@
       return;
     }
     const assinatura = dados.finalidade === "assinatura";
-    if (assinatura && dados.estado === "pendente" && relogio.agoraMs() >= dados.venceEm) dados.estado = "expirada";
+    if (dados.estado === "pendente" && relogio.agoraMs() >= dados.venceEm) dados.estado = "expirada";
     const acao = assinatura && ["falhou", "expirada"].includes(dados.estado) ? "renovar_codigo" : "pagar";
-    ui.folhas.pagamento(dados, { aoPagar: () => processar(store.entrada({ tipo: "pagamento", acao, cobrancaId })) }, origem);
+    ui.folhas.pagamento(dados, { aoPagar: (meio) => processar(store.entrada({ tipo: "pagamento", acao, cobrancaId, meio })) }, origem);
   }
 
   /*
@@ -675,17 +675,32 @@
     for (const pedido of (resultado && resultado.provedor) || []) {
       if (!RESPOSTA_PROVEDOR[pedido.tipo]) continue;
       const rodada = store.sessao().rodada?.runId;
-      const tentativa = pedido.repasseId ? store.sessao().financeiro.repasses[pedido.repasseId]?.tentativas || 0 : 0;
+      const finAtual = store.sessao().financeiro;
+      const tentativa = finAtual?.repasses[pedido.repasseId]?.tentativas || finAtual?.estornos[pedido.estornoId]?.tentativas || 0;
       esperar(() => {
         const sessao = store.sessao();
         const modo = sessao.rodada?.provedor;
         if (rodada !== sessao.rodada?.runId || modo === "pausado") return;
+        if (pedido.tipo === "repasse") {
+          const repasse = sessao.financeiro?.repasses[pedido.repasseId];
+          if (repasse?.estado !== "pendente" || repasse.bloqueado || repasse.valor !== pedido.valor) return;
+        }
         const falhar = modo === `falhar_${pedido.tipo}`;
         const tipo = falhar ? `${pedido.tipo}_falhou` : RESPOSTA_PROVEDOR[pedido.tipo];
         const objeto = pedido.cobrancaId || pedido.repasseId || pedido.estornoId;
         const id = `PV-${tipo}-${objeto}${tentativa ? `-${tentativa}` : ""}`;
         if (sessao.financeiro?.eventosProcessados.includes(id)) return;
         const evento = { id, tipo, cobrancaId: pedido.cobrancaId, repasseId: pedido.repasseId, estornoId: pedido.estornoId, valor: pedido.valor };
+        if (tipo === "pagamento_confirmado") {
+          const cobranca = sessao.financeiro?.cobrancas[pedido.cobrancaId];
+          if (!cobranca) return;
+          Object.assign(evento, { moeda: "BRL", pagadorId: cobranca.pagadorId, obrigacaoId: cobranca.obrigacaoId, transacaoId: `TX-${cobranca.id}` });
+        }
+        if (tipo === "estorno_confirmado") {
+          const estorno = sessao.financeiro?.estornos[pedido.estornoId];
+          if (!estorno) return;
+          Object.assign(evento, { valor: estorno.valor, transacaoId: estorno.transacaoId });
+        }
         processar(store.entrada({ tipo: "provedor", evento }));
       }, pedido.tipo === "pagamento" ? 1200 : 900);
     }
@@ -1234,6 +1249,8 @@
     const sessao = store.sessao();
     const agora = relogio.agoraMs();
     if (Object.values(sessao.propostas || {}).some((p) => p.estado === "enviada" && p.validaAte <= agora)
+        || Object.values(sessao.financeiro?.preReservas || {}).some((h) => h.estado === "vigente" && h.venceEm <= agora)
+        || Object.values(sessao.financeiro?.cobrancas || {}).some((c) => c.estado === "pendente" && c.venceEm <= agora)
         || SeuZe.conversaPagamento.casosParaLembrar(sessao, agora, config).length) {
       processar(store.entrada({ tipo: "prazos" }));
     }

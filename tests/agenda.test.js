@@ -22,6 +22,25 @@ const CURITIBA = "4106902";
 const RIO_DOS_CEDROS = "4214706";
 const PRINCIPAIS = [CAXIAS, TIMBO, CURITIBA];
 
+test("V6-09: M08 usa a cidade da vaga e dá precedência ao feriado fictício sem contornar bloqueios", () => {
+  const sabado = "2026-12-05";
+  const regras = { sabado: { modo: "acrescimo", valor: 2000 }, domingo: { modo: "indisponivel" }, feriado: { modo: "acrescimo", valor: 3000 } };
+  assert.deepEqual(agenda.condicaoDaData(sabado, TIMBO, regras), { disponivel: true, classeData: "feriado", feriado: "ficticio", acrescimoData: 3000 });
+  assert.equal(agenda.condicaoDaData(sabado, CAXIAS, regras).acrescimoData, 2000);
+  assert.equal(agenda.condicaoDaData(sabado, CAXIAS, regras).feriado, "desconhecido");
+  assert.equal(agenda.condicaoDaData("2026-12-06", TIMBO, regras).disponivel, false);
+  assert.equal(agenda.condicaoDaData(sabado, TIMBO, { ...regras, sabado: { modo: "indisponivel" } }).disponivel, false);
+  const pessoa = { id: "h1", agenda: { 6: ["09:00"], 0: ["09:00"] }, datasEspeciais: regras };
+  const agora = em("2026-12-05T07:00");
+  const [vaga] = agenda.gerarVagas(pessoa, agora, config, [], TIMBO);
+  assert.equal(vaga.acrescimoData, 3000);
+  const disponiveis = agenda.gerarVagas(pessoa, agora, config, [vaga], TIMBO);
+  assert.ok(!disponiveis.some((v) => [sabado, "2026-12-06"].includes(v.dia)));
+  const financeiro = require("../public/js/negocio/financeiro.js");
+  const c = financeiro.comporOrcamento(19000, { materiais: 6000 }, vaga);
+  assert.deepEqual([c.base, c.total, financeiro.valorSinal(c), c.comissao, c.liquido], [22000, 28000, 4400, 3300, 24700]);
+});
+
 function nomes(opcoes) {
   return opcoes.map((opcao) => profissionais.porId(opcao.profissionalId).nome);
 }
