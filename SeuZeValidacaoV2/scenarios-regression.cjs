@@ -7,8 +7,8 @@
  * Não representa sessões humanas nem transações financeiras reais.
  */
 const REQUEST = "Oi, preciso de um encanador para consertar uma torneira que está pingando. Moro no Centro de Caxias do Sul e queria amanhã à tarde.";
-const PASSWORD = "teste2026x";
-const NEW_PASSWORD = "novaSenha2026";
+const PASSWORD = "Vento leve sobre a serra! 2026";
+const NEW_PASSWORD = "Fogueira azul na praia! 2027";
 const BRUNO = "conta-0001";
 const MARIANA = "conta-0002";
 const LIA = "h4";
@@ -64,7 +64,7 @@ async function accessFields(h, email) {
 async function registerClient(h, email) {
   await h.click("Fazer cadastro");
   await accessFields(h, email);
-  await flow(h).getByLabel("Li e aceito os termos e a privacidade do teste").check();
+  await flow(h).getByLabel("Li e aceito os termos e a privacidade").check();
   await h.finishFlow("Criar conta e enviar pedido");
   return h.closeRecovery();
 }
@@ -122,7 +122,7 @@ module.exports = [
       await h.click("Fazer cadastro");
       await h.step("Enviar sem aceitar os termos", "Exibir erro e manter o pedido não enviado, sem criar a conta", async () => {
         await accessFields(h, "bruno.validacao@exemplo.test");
-        const terms = flow(h).getByLabel("Li e aceito os termos e a privacidade do teste");
+        const terms = flow(h).getByLabel("Li e aceito os termos e a privacidade");
         await h.check("Consentimento começa desmarcado", !(await terms.isChecked()));
         await h.finishFlow("Criar conta e enviar pedido");
         await h.check("O formulário informa a necessidade do aceite", /Marque para continuar/.test(await flow(h).innerText()));
@@ -132,7 +132,7 @@ module.exports = [
         await h.capture("Cadastro bloqueado por falta de consentimento");
       });
       await h.step("Aceitar os termos e fechar antes de enviar", "Preservar a ausência de conta e descartar a senha não enviada", async () => {
-        await flow(h).getByLabel("Li e aceito os termos e a privacidade do teste").check();
+        await flow(h).getByLabel("Li e aceito os termos e a privacidade").check();
         await closeFlow(h);
         await h.check("A conversa permite retomar o cadastro", /Quando quiser, toque em Fazer cadastro/.test(await h.readText()));
         await h.click("Fazer cadastro");
@@ -141,7 +141,7 @@ module.exports = [
       });
       await h.step("Concluir o cadastro retomado", "Criar uma conta e um pedido pendente, sem repetir a submissão", async () => {
         await accessFields(h, "bruno.validacao@exemplo.test");
-        await flow(h).getByLabel("Li e aceito os termos e a privacidade do teste").check();
+        await flow(h).getByLabel("Li e aceito os termos e a privacidade").check();
         await h.finishFlow("Criar conta e enviar pedido");
         await h.closeRecovery();
         const state = await h.state();
@@ -208,8 +208,8 @@ module.exports = [
         await h.click("Entrar");
         await flow(h).getByText("Esqueci a senha", { exact: true }).click();
         await flow(h).getByLabel("Código", { exact: true }).fill(code);
-        await flow(h).getByLabel("Nova senha", { exact: true }).fill("outraSenha2026");
-        await flow(h).getByLabel("Confirme a senha", { exact: true }).fill("outraSenha2026");
+        await flow(h).getByLabel("Nova senha", { exact: true }).fill("Nuvens roxas sobre pinheiros! 2028");
+        await flow(h).getByLabel("Confirme a senha", { exact: true }).fill("Nuvens roxas sobre pinheiros! 2028");
         await h.finishFlow("Trocar senha e entrar");
         await h.check("Código anterior é rejeitado", /E-mail ou código incorretos/.test(await flow(h).innerText()));
         await closeFlow(h);
@@ -560,7 +560,7 @@ module.exports = [
         await name.press("Enter");
         await h.check("Enter avança do nome para o e-mail", await h.page.evaluate(() => document.activeElement.id === "flow-campo-email"));
         await accessFields(h, "bruna@exemplo");
-        await flow(h).getByLabel("Li e aceito os termos e a privacidade do teste").check();
+        await flow(h).getByLabel("Li e aceito os termos e a privacidade").check();
         await h.finishFlow("Criar conta e enviar pedido");
         await h.check("Envio inválido direciona foco ao e-mail", await h.page.evaluate(() => document.activeElement.id === "flow-campo-email") && /E-mail inválido/.test(await flow(h).innerText()));
         await h.capture("Erro de e-mail com foco no campo correto");

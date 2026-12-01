@@ -20,7 +20,7 @@ const playwright = require("playwright");
 
 const url = `${pathToFileURL(resolve(__dirname, "../../public/index.html")).href}?relogio=2026-12-02T10:00`;
 const REFERENCIA = "Oi, preciso de um encanador para consertar uma torneira que está pingando. Moro no Centro de Caxias do Sul e queria amanhã à tarde.";
-const SENHA_TESTE = "teste2026x";
+const SENHA_TESTE = "Vento leve sobre a serra! 2026";
 // Referências da seção 5.10 (não são metas absolutas) e linha de base da v2 medida na etapa 0.
 // V5: "Novo" ganha e-mail, senha, confirmação e o "Anotei" do código (+4 ações; D5, sem PIN atribuído).
 const REFERENCIAS = {

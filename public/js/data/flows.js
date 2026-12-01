@@ -28,6 +28,17 @@
   ];
   const PERIODOS = [{ id: "manha", titulo: "Manhã (8h às 12h)" }, { id: "tarde", titulo: "Tarde (13h às 18h)" }];
   const voltar = { rotulo: "Voltar", acao: { tipo: "navigate", tela: "__voltar__" } };
+  const AJUDA_SENHA_NOVA = "15 a 128 caracteres; evite senhas comuns e dados da conta. Frases funcionam.";
+  const senhaConta = {
+    id: "senha", titulo: "Alterar senha",
+    componentes: [
+      { tipo: "TextInput", entrada: "senha", nome: "senha", rotulo: "Senha atual", obrigatorio: true },
+      { tipo: "TextInput", entrada: "senha", nova: true, nome: "novaSenha", rotulo: "Nova senha", obrigatorio: true, ajuda: AJUDA_SENHA_NOVA },
+      { tipo: "TextInput", entrada: "senha", confirma: "novaSenha", nome: "novaConfirmacao", rotulo: "Confirme a senha", obrigatorio: true },
+      { tipo: "TextCaption", texto: "Muitas tentativas. Tente novamente às {{bloqueadaAte}}.", visivelSe: "bloqueadaAte", regiaoViva: true },
+    ],
+    rodape: { rotulo: "Salvar nova senha", acao: { tipo: "complete", resposta: { acao: "senha" }, campos: ["senha", "novaSenha", "novaConfirmacao"] }, desabilitadoSe: "bloqueadaAte" },
+  };
 
   const TERMOS = {
     id: "termos", titulo: "Termos",
@@ -50,7 +61,7 @@
           { tipo: "TextBody", texto: "WhatsApp: {{whatsapp}}" },
           { tipo: "TextInput", entrada: "text", formato: "nome", nome: "nome", rotulo: "Nome", obrigatorio: true, inicial: "nome", ajuda: "Como o profissional vai te chamar" },
           { tipo: "TextInput", entrada: "email", formato: "email", nome: "email", rotulo: "E-mail", obrigatorio: true, ajuda: "Para entrar de novo" },
-          { tipo: "TextInput", entrada: "senha", nova: true, nome: "senha", rotulo: "Senha", obrigatorio: true, ajuda: "8 ou mais, com letras e números" },
+          { tipo: "TextInput", entrada: "senha", nova: true, nome: "senha", rotulo: "Senha", obrigatorio: true, ajuda: AJUDA_SENHA_NOVA },
           { tipo: "TextInput", entrada: "senha", confirma: "senha", nome: "confirmacao", rotulo: "Confirme a senha", obrigatorio: true },
           { tipo: "Dropdown", nome: "regiao", rotulo: "Cidade", obrigatorio: true, opcoes: regioes, inicial: "regiao" },
           { tipo: "TextInput", entrada: "text", formato: "livre", maximo: 60, nome: "referencia", rotulo: "Ponto de referência", ajuda: "Opcional. Ex.: portão verde, casa 2" },
@@ -87,7 +98,7 @@
           { tipo: "TextBody", texto: "Use o código de recuperação que apareceu quando você criou a conta. Nenhum e-mail é enviado neste teste." },
           { tipo: "TextInput", entrada: "email", formato: "email", nome: "email", rotulo: "E-mail", obrigatorio: true, inicial: "email" },
           { tipo: "TextInput", entrada: "text", formato: "livre", maximo: 14, nome: "codigo", rotulo: "Código", obrigatorio: true, ajuda: "Ex.: K7QP-2M9X-4R" },
-          { tipo: "TextInput", entrada: "senha", nova: true, nome: "novaSenha", rotulo: "Nova senha", obrigatorio: true, ajuda: "8 ou mais, com letras e números" },
+          { tipo: "TextInput", entrada: "senha", nova: true, nome: "novaSenha", rotulo: "Nova senha", obrigatorio: true, ajuda: AJUDA_SENHA_NOVA },
           { tipo: "TextInput", entrada: "senha", confirma: "novaSenha", nome: "novaConfirmacao", rotulo: "Confirme a senha", obrigatorio: true },
         ],
         rodape: { rotulo: "Trocar senha e entrar", acao: { tipo: "complete", resposta: { acao: "recuperar" }, campos: ["email", "codigo", "novaSenha", "novaConfirmacao"] } },
@@ -134,6 +145,7 @@
               { id: "historico", titulo: "Histórico", destino: "historico" },
               { id: "dados", titulo: "Meus dados", destino: "dados" },
               { id: "preferencias", titulo: "Preferências", destino: "preferencias" },
+              { id: "senha", titulo: "Alterar senha", destino: "senha", visivelSe: "senhaPropria" },
               { id: "encerrar", titulo: "Encerrar sessão", destino: "encerrar" },
               { id: "excluir", titulo: "Excluir meus dados", destino: "excluir" },
             ],
@@ -181,6 +193,7 @@
         ],
         rodape: { rotulo: "Salvar", acao: { tipo: "complete", resposta: { acao: "preferencias" }, campos: ["periodo", "lembrar"] } },
       },
+      senhaConta,
       encerrarTela,
       excluirTela("Isso cancela seus pedidos em andamento (avisando os profissionais) e apaga sua conta, suas preferências e seu histórico desta demonstração. Nos registros dos profissionais, seu nome vira cliente removido."),
     ],
@@ -195,7 +208,7 @@
           { tipo: "TextBody", texto: "WhatsApp: {{whatsapp}}" },
           { tipo: "TextInput", entrada: "text", formato: "nome", nome: "nome", rotulo: "Nome", obrigatorio: true, inicial: "nome", ajuda: "Como os clientes vão te chamar" },
           { tipo: "TextInput", entrada: "email", formato: "email", nome: "email", rotulo: "E-mail", obrigatorio: true, ajuda: "Para entrar de novo" },
-          { tipo: "TextInput", entrada: "senha", nova: true, nome: "senha", rotulo: "Senha", obrigatorio: true, ajuda: "8 ou mais, com letras e números" },
+          { tipo: "TextInput", entrada: "senha", nova: true, nome: "senha", rotulo: "Senha", obrigatorio: true, ajuda: AJUDA_SENHA_NOVA },
           { tipo: "TextInput", entrada: "senha", confirma: "senha", nome: "confirmacao", rotulo: "Confirme a senha", obrigatorio: true },
           { tipo: "OptIn", nome: "manterConectado", rotulo: "Manter conectado neste aparelho por 7 dias" },
         ],
@@ -249,6 +262,7 @@
               { id: "ganhos", titulo: "Ganhos", destino: "ganhos" },
               { id: "perfil", titulo: "Perfil", destino: "perfil" },
               { id: "plano", titulo: "Plano Pro", destino: "plano" },
+              { id: "senha", titulo: "Alterar senha", destino: "senha", visivelSe: "senhaPropria" },
               { id: "encerrar", titulo: "Encerrar sessão", destino: "encerrar" },
               { id: "excluir", titulo: "Excluir meus dados", destino: "excluir" },
             ],
@@ -294,6 +308,7 @@
         ],
         rodape: { rotulo: "Salvar", acao: { tipo: "complete", resposta: { acao: "perfil" }, campos: ["regioes", "valorBase"] }, desabilitadoSe: "perfil.naoEditavel" },
       },
+      senhaConta,
       {
         id: "plano", titulo: "Plano Pro",
         componentes: [

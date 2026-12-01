@@ -24,6 +24,7 @@
     // V5: Dropdown aceita até 200 opções na plataforma (as 15 cidades cabem); as outras listas seguem com 10.
     LINK: 25, LINKS_POR_TELA: 2, COMPONENTES_POR_TELA: 50, OPCOES: 10, OPCOES_DROPDOWN: 200, BOTAO_CHAMADA: 20,
   });
+  const SENHA_MAX = acesso.SENHA_MAX;
   const COMPONENTES = Object.freeze(["TextHeading", "TextBody", "TextCaption", "TextInput", "Dropdown", "RadioButtonsGroup",
     "CheckboxGroup", "ChipsSelector", "OptIn", "EmbeddedLink", "NavigationList"]);
   // "senha": campo de senha da demonstração (V5); nunca chega ao diálogo em claro.
@@ -37,11 +38,11 @@
    * Erro de um campo digitável, ou "" quando está certo. Usado na tela (ao
    * sair do campo e no Footer) e de novo na conclusão, no diálogo.
    */
-  function erroDoCampo(componente, valor) {
-    const texto = typeof valor === "string" ? valor.trim() : valor;
+  function erroDoCampo(componente, valor, contexto = {}) {
+    const texto = componente.entrada === "senha" ? valor : typeof valor === "string" ? valor.trim() : valor;
     const vazio = texto === undefined || texto === null || texto === "";
     if (vazio) return componente.obrigatorio ? (componente.formato === "nome" ? "Digite seu nome" : "Campo obrigatório") : "";
-    if (componente.entrada === "senha") return componente.nova ? acesso.erroSenha(texto) : "";
+    if (componente.entrada === "senha") return componente.nova ? acesso.erroSenha(texto, contexto) : "";
     if (componente.entrada === "passcode" && !new RegExp(`^\\d{${componente.comprimento || 4}}$`).test(String(texto))) return "Digite os 4 dígitos";
     if (componente.entrada === "number") {
       const numero = Number(texto);
@@ -148,7 +149,7 @@
 
   function opcoesDe(componente, dados) {
     if (componente.opcoes) return componente.opcoes;
-    if (componente.itens) return componente.itens;
+    if (componente.itens) return componente.itens.filter((item) => visivel(item, dados));
     if (componente.fonte) {
       const valor = caminho(dados, componente.fonte);
       if (Array.isArray(valor)) return valor.map((item) => (typeof item === "string" ? { id: item, titulo: item } : item));
@@ -177,12 +178,13 @@
   // Erros por campo, com mensagem de até 30 caracteres.
   function validarTela(tela, valores, dados) {
     const erros = {};
+    const contexto = { ...(dados || {}), ...valores };
     for (const componente of componentesVisiveis(tela, dados)) {
       if (!componente.nome || componente.tipo === "NavigationList") continue;
       const valor = valores[componente.nome];
       const vazio = valor === undefined || valor === null || valor === "" || valor === false || (Array.isArray(valor) && !valor.length);
       if (componente.tipo === "TextInput") {
-        const erro = erroDoCampo(componente, valor);
+        const erro = erroDoCampo(componente, valor, contexto);
         if (erro) erros[componente.nome] = erro;
         else if (componente.confirma && String(valor || "") !== String(valores[componente.confirma] || "")) erros[componente.nome] = "As senhas não conferem";
         continue;
@@ -282,6 +284,8 @@
         return { ok: true };
       }
       case "conta_cliente":
+        if (resposta.acao === "senha" && (semTextoDeSenha(resposta) || typeof resposta.verificadorAtual !== "string" || !credencialPronta(resposta.credencial))) return falha("Confira as senhas", "senha");
+        if (resposta.acao !== "senha" && semTextoDeSenha(resposta)) return falha("Tente de novo", "senha");
         if (resposta.acao === "dados") {
           const digitados = falhaDosDigitados(resposta, true);
           if (digitados) return digitados;
@@ -290,19 +294,21 @@
         if (resposta.acao === "preferencias" && ![null, "manha", "tarde"].includes(resposta.periodo ?? null)) return falha("Período inválido", "periodo");
         if (resposta.acao === "excluir" && resposta.entendi !== true) return falha("Marque para continuar", "entendi");
         if (resposta.acao === "texto" && (typeof resposta.texto !== "string" || resposta.texto.length > 120)) return falha("Escolha uma ação", "texto");
-        return ["texto", "dados", "preferencias", "encerrar", "excluir"].includes(resposta.acao) ? { ok: true } : falha("Ação inválida", null);
+        return ["texto", "dados", "preferencias", "senha", "encerrar", "excluir"].includes(resposta.acao) ? { ok: true } : falha("Ação inválida", null);
       case "conta_profissional":
+        if (resposta.acao === "senha" && (semTextoDeSenha(resposta) || typeof resposta.verificadorAtual !== "string" || !credencialPronta(resposta.credencial))) return falha("Confira as senhas", "senha");
+        if (resposta.acao !== "senha" && semTextoDeSenha(resposta)) return falha("Tente de novo", "senha");
         if (resposta.acao === "agenda" && (!dentro(resposta.dias, ["1", "2", "3", "4", "5", "6"]) || !resposta.dias.length || !dentro(resposta.periodos, ["manha", "tarde"]) || !resposta.periodos.length)) return falha("Escolha dias e períodos", "dias");
         if (resposta.acao === "perfil" && (!dentro(resposta.regioes, regioes) || !resposta.regioes.length || !Number.isInteger(resposta.valorBase) || resposta.valorBase < 80 || resposta.valorBase > 400)) return falha("Dados inválidos", "regioes");
         if (resposta.acao === "excluir" && resposta.entendi !== true) return falha("Marque para continuar", "entendi");
-        return ["texto", "agenda", "perfil", "encerrar", "excluir"].includes(resposta.acao) ? { ok: true } : falha("Ação inválida", null);
+        return ["texto", "agenda", "perfil", "senha", "encerrar", "excluir"].includes(resposta.acao) ? { ok: true } : falha("Ação inválida", null);
       default:
         return falha("Formulário desconhecido", null);
     }
   }
 
   const flows = {
-    LIMITES, COMPONENTES, erroDoCampo, errosDaDefinicao, errosDeTodas, dadosCompletos, preencher, componentesVisiveis, opcoesDe, linhasDe,
+    LIMITES, SENHA_MAX, COMPONENTES, erroDoCampo, errosDaDefinicao, errosDeTodas, dadosCompletos, preencher, componentesVisiveis, opcoesDe, linhasDe,
     valorInicial, telaPorId, validarTela, montarResposta, validarResposta, caminho, semTextoDeSenha,
   };
   SeuZe.flows = flows;
