@@ -73,6 +73,17 @@ async function jornada(nome, preparar, percorrer) {
   const demo = async (rotulo) => {
     const painel = pagina.locator("#demo-painel");
     if (!(await painel.isVisible())) await pagina.locator("#barra-demo-abrir").click();
+    const seletor = painel.locator("#demo-perfil-select");
+    const opcoes = await seletor.locator("option").evaluateAll((itens) => itens.map((item) => ({ valor: item.value, texto: item.textContent })));
+    const perfil = opcoes.find((item) => item.valor && (typeof rotulo === "string" ? item.texto === rotulo || item.texto.startsWith(`${rotulo} ·`) : rotulo.test(item.texto)));
+    if (perfil) {
+      const contas = painel.locator("#demo-contas");
+      if (!(await contas.evaluate((item) => item.open))) await contas.locator("summary").click();
+      await seletor.selectOption(perfil.valor);
+      await esperar();
+      if (await painel.isVisible()) await painel.getByRole("button", { name: "Fechar controles de demonstração" }).click();
+      return;
+    }
     const alvo = painel.getByRole("button", { name: rotulo }).first();
     if (!(await alvo.isVisible())) await painel.locator("#demo-avancado summary").click();
     await alvo.click();
@@ -141,7 +152,7 @@ test("recorrente com sessão válida", async () => {
   const medido = await jornada("Recorrente, sessão válida", (c) => c.demo(/^Mariana Alves/), async (c) => {
     await c.enviar(REFERENCIA);
     await c.tocar("Pedir à Joana");
-    await c.demo(/^Simular resposta/);
+    await c.demo("Continuar conversa");
     await c.tocar("Confirmar");
   });
   conferir("Recorrente, sessão válida", medido);
@@ -156,7 +167,7 @@ test("recorrente com sessão expirada", async () => {
     await c.preencher("E-mail", "bruno.teste@exemplo.test");
     await c.preencher("Senha", SENHA_TESTE);
     await c.preencher("Confirme a senha", SENHA_TESTE);
-    await c.marcar("Li e aceito os termos e a privacidade do teste");
+    await c.marcar("Li e aceito os termos e a privacidade");
     await c.rodape("Criar conta e enviar pedido");
     await c.anotei();
     await c.demo("Expirar sessão agora");
@@ -168,7 +179,7 @@ test("recorrente com sessão expirada", async () => {
     await c.tocar("Entrar");
     await c.preencher("Senha", SENHA_TESTE);
     await c.rodape("Entrar");
-    await c.demo(/^Simular resposta/);
+    await c.demo("Continuar conversa");
     await c.tocar("Confirmar");
   });
   conferir("Recorrente, sessão expirada", medido);
@@ -182,10 +193,10 @@ test("cliente novo", async () => {
     await c.preencher("E-mail", "bruno.teste@exemplo.test");
     await c.preencher("Senha", SENHA_TESTE);
     await c.preencher("Confirme a senha", SENHA_TESTE);
-    await c.marcar("Li e aceito os termos e a privacidade do teste");
+    await c.marcar("Li e aceito os termos e a privacidade");
     await c.rodape("Criar conta e enviar pedido");
     await c.anotei();
-    await c.demo(/^Simular resposta/);
+    await c.demo("Continuar conversa");
     await c.tocar("Confirmar");
   });
   conferir("Novo", medido);
@@ -214,7 +225,10 @@ async function completa(nome, { preparar, profissional }) {
   const lado = async () => (await pagina.evaluate(() => window.SeuZe.app.perspectiva()));
   const tocar = async (rotulo, local = pagina, quem = null) => {
     const contaDe = quem || (await lado());
-    await local.getByRole("button", { name: rotulo, exact: typeof rotulo === "string" }).last().click();
+    const alvo = local.getByRole("button", { name: rotulo, exact: typeof rotulo === "string" }).last();
+    const avancado = local.locator("#demo-avancado");
+    if (!(await alvo.isVisible()) && await avancado.count() && !(await avancado.evaluate((el) => el.open))) await avancado.locator("summary").click();
+    await alvo.click();
     toques[contaDe] += 1;
     await esperar();
   };
@@ -234,7 +248,7 @@ async function completa(nome, { preparar, profissional }) {
     await f.getByLabel("E-mail", { exact: true }).fill("bruno.teste@exemplo.test");
     await f.getByLabel("Senha", { exact: true }).fill(SENHA_TESTE);
     await f.getByLabel("Confirme a senha", { exact: true }).fill(SENHA_TESTE);
-    await f.getByLabel("Li e aceito os termos e a privacidade do teste").check();
+    await f.getByLabel("Li e aceito os termos e a privacidade").check();
     toques.cliente += 4;
     await tocar("Criar conta e enviar pedido", f);
     await pagina.locator("#confirmar").getByRole("button", { name: "Anotei" }).click({ timeout: 15000 });

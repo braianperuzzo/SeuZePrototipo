@@ -85,6 +85,15 @@ test("interface sem menção a inteligência artificial e valores sem 'a partir 
   assert.doesNotMatch(html, /faixa-demo|demo-barra|Demonstração · dados fictícios/);
 });
 
+test("interface sem aviso acadêmico ou de protótipo", () => {
+  const arquivos = ["js/app.js", "js/ui/telas.js", "js/data/flows.js"];
+  const textos = arquivos.map((arquivo) => {
+    const codigo = semComentarios(ler(join(publico, arquivo)));
+    return [...codigo.matchAll(/(["'`])((?:\\.|(?!\1)[^\\])*)\1/g)].map((item) => item[2]).join("\n");
+  }).join("\n");
+  assert.doesNotMatch(`${html}\n${textos}`, /prot[oó]tipo|acad[eê]mic|dados fict[ií]cios|ambiente de avaliação|privacidade do teste|termos do teste/i);
+});
+
 // v4 (7.2): avisos de simulação só onde a seção 7.1 manda; nunca dentro das mensagens.
 test("mensagens sem '(simulado)', '(ilustrativa)' ou '(fictício)'", () => {
   for (const arquivo of ["dialog.js", "retomada.js", "flows.js", join("data", "flows.js"), join("data", "contas-demo.js")]) {

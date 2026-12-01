@@ -198,8 +198,7 @@
 
     const sobre = bloco("perfil-sobre");
     sobre.appendChild(el("h3", "perfil-subtitulo", "Sobre esta conta"));
-    sobre.appendChild(el("p", null, "Projeto acadêmico ZeTech (MBA FIAP). Pessoas, preços e avaliações são fictícios; as respostas seguem regras locais."));
-    sobre.appendChild(el("p", null, "Neste navegador ficam nome, e-mail, preferências, pedidos e uma versão protegida da senha. Mensagens, fotos, áudios e pontos de referência não são guardados. Use Excluir meus dados em Minha conta para apagar os registros."));
+    sobre.appendChild(el("p", null, "Seus dados ficam neste navegador. Mensagens, fotos, áudios e pontos de referência não são guardados. Use Excluir meus dados em Minha conta para apagar o que foi salvo."));
     caixa.appendChild(sobre);
 
     const midia = bloco("perfil-midia");
