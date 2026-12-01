@@ -114,6 +114,7 @@ async function executeScenario({ browser, browserName, profile, scenario, option
     page = await context.newPage();
     page.setDefaultTimeout(10000);
     page.setDefaultNavigationTimeout(45000);
+    await context.addInitScript(() => { window.SEUZE_RELOGIO_KIT = true; });
     await page.clock.install({ time: new Date("2026-12-02T10:00:00-03:00") });
     harness = createHarness({ page, result, outputDir, artifactDir });
     const work = async () => {
@@ -164,8 +165,8 @@ async function executeScenario({ browser, browserName, profile, scenario, option
     clearTimeout(timer);
     // Após timeout, não disputar ações com o roteiro ainda pendente: encerre o contexto.
     if (!timedOut && appLoaded && harness && !page.isClosed()) {
-      try { await harness.exportEvents(); }
-      catch (error) { incomplete("Exportação de eventos CSV", error); }
+      try { await harness.exportEvents(scenario.id); }
+      catch (error) { if (error.name === "CheckFailed") result.status = "fail"; else incomplete("Exportação de eventos CSV", error); }
     } else if (timedOut) {
       result.observations.push("Exportação de eventos não tentada após timeout para não sobrepor comandos de interface.");
     }

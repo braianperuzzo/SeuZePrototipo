@@ -30,7 +30,7 @@
 
     function registrar(ctx, tipo, pedido, extra = {}) {
       eventos.registrar(ctx.s, {
-        tipo, pedidoId: pedido ? pedido.id : null, papel: "operador", origem: "operador", categoria: pedido ? pedido.categoria : null,
+        ...extra, tipo, pedidoId: pedido ? pedido.id : null, papel: "operador", origem: "operador", categoria: pedido ? pedido.categoria : null,
         municipioId: pedido ? pedido.regiao : null, de: extra.de || null, para: extra.para || null, emReal: ctx.agoraReal, emDemo: ctx.agora, valor: extra.valor,
       });
     }
@@ -104,9 +104,12 @@
       }
       const mes = financeiro.competencia(ctx.agora);
       const totais = financeiro.resumo(fin, { mes });
-      const funil = eventos.funil(ctx.s);
+      const data = new Date(ctx.agora);
+      const inicio = new Date(data.getFullYear(), data.getMonth(), 1).getTime();
+      const funil = eventos.funil(ctx.s, { inicio, observadoAte: ctx.agora });
       const pro = assinaturas.garantir(ctx.s);
-      const ativas = Object.values(pro.lista).filter((item) => ["ativa", "cancelamento_agendado"].includes(item.estado) && item.fim > ctx.agora).length;
+      const coorte = pro.coortes?.[assinaturas.chaveCoorte(ctx.s.rodada, ctx.agora)];
+      const plano = assinaturas.indicadores(pro, ctx.agora, coorte);
       const trilhas = ctx.s.pedidos.flatMap((pedido) => {
         const h = financeiro.preReservaDoPedido(fin, pedido.id);
         if (!h) return [];
@@ -131,7 +134,9 @@
         }),
         repassesFalhos: Object.values(fin.repasses).filter((r) => r.estado === "falhou" && !r.bloqueado),
         indicadores: {
-          mes, funil, assinaturasAtivas: ativas,
+          mes, funil, conversaoPro: plano.conversao, conversaoExpostos: plano.conversaoExpostos, assinaturasAtivas: plano.ativos, mrr: formatar(plano.mrrIndicativo),
+          caixaProprio: formatar((totais.comissao_recebida || 0) + (totais.reversao_comissao_recebida || 0) + (totais.mensalidade_recebida || 0)
+            + fin.lancamentos.filter((l) => l.tipo === "estorno_pagamento" && l.assinaturaId && l.competencia === mes).reduce((s, l) => s + l.valor, 0)),
           comissaoReconhecida: formatar((totais.comissao_reconhecida || 0) + (totais.reversao_comissao || 0)),
           recebido: formatar((totais.pagamento_recebido || 0) + (totais.sinal_recebido || 0)), devolvido: formatar(-(totais.estorno_pagamento || 0)),
           repassado: formatar(totais.repasse || 0), mensalidades: formatar(totais.mensalidade_recebida || 0),
@@ -169,7 +174,7 @@
           if (!r || r.estado !== "falhou" || r.bloqueado || !r.liberavelEm) return false;
           r.estado = "pendente";
           ctx.provedor.push({ tipo: "repasse", repasseId: r.id, valor: r.valor });
-          registrar(ctx, "repasse_reenviado", pedidoPorId(ctx, r.pedidoId));
+          registrar(ctx, "repasse_reenviado", pedidoPorId(ctx, r.pedidoId), { repasseId: r.id, valor: r.valor });
           return true;
         }
         case "conciliar":
@@ -213,7 +218,7 @@
           avisarEquipe(ctx, "profissional", pedido, `A equipe acompanha o pedido ${pedido.id} pelo protocolo ${ocorrencia.protocolo}.`);
         }
       }
-      registrar(ctx, "habilitacao", null, { de: antes.profissional.situacao, para: nova });
+      registrar(ctx, "habilitacao", null, { contaId, de: antes.profissional.situacao, para: nova });
       proMsg(ctx, conta.profissional.id, `*Equipe ZeTech*\n${TEXTOS_SITUACAO[nova](nomeDaConta(ctx, contaId).split(" ")[0])}`, { equipe: true });
       return true;
     }
@@ -259,10 +264,14 @@
         if (estorno && !["estorno_integral", "sem_procedencia"].includes(decisao)) return false;
         const aprovado = decisao === "estorno_integral";
         if (estorno) financeiro.decidirEstorno(fin, { estornoId: estorno.id, aprovado, autor: "operador", fundamento: decisao, em: ctx.agora });
-        if (aprovado) ctx.provedor.push({ tipo: "estornar", estornoId: estorno.id });
+        if (aprovado) {
+          registrar(ctx, "estorno_solicitado", pedido, { valor: estorno.valor, cobrancaId: cobranca.id, obrigacaoId: cobranca.obrigacaoId,
+            transacaoId: cobranca.transacaoId, estornoId: estorno.id, protocolo: caso.protocolo });
+          ctx.provedor.push({ tipo: "estornar", estornoId: estorno.id });
+        }
       } else if (decisao === "estorno_integral") return false;
       ocorrencias.transicionar(ctx.s, { ocorrenciaId, status: "resolvida", autor: "operador", em: ctx.agora, decisao, fundamento: decisao });
-      registrar(ctx, "ocorrencia_resolvida", pedido, { para: decisao });
+      registrar(ctx, "ocorrencia_resolvida", pedido, { para: decisao, protocolo: caso.protocolo, motivo: caso.motivo });
       const textos = ocorrencias.DECISOES[decisao];
       if (pedido) {
         avisarEquipe(ctx, "cliente", pedido, `Caso ${caso.protocolo}: ${textos.cliente}`);
@@ -282,7 +291,7 @@
         const estorno = financeiro.devolverIndevido(fin, { divergenciaId, autor: "operador", em: ctx.agora });
         if (!estorno) return false;
         ctx.provedor.push({ tipo: "estornar", estornoId: estorno.id });
-        registrar(ctx, "estorno_solicitado", pedido, { valor: estorno.valor });
+        registrar(ctx, "estorno_solicitado", pedido, { valor: estorno.valor, estornoId: estorno.id, cobrancaId: estorno.cobrancaId, transacaoId: estorno.transacaoId, ajusteId: estorno.ajusteId });
         return true;
       }
       item.estado = "resolvida";

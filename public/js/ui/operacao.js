@@ -156,11 +156,12 @@
     const indicadores = el("section", "operacao-secao operacao-indicadores");
     indicadores.appendChild(el("h3", "operacao-titulo", `Indicadores de ${ind.mes}`));
     for (const linha of [
-      `Pedidos iniciados: ${ind.funil.iniciados}`, `Com oferta: ${pct(ind.funil.oferta)}`, `Reserva: ${pct(ind.funil.reserva)}`, `Conclusão com valor aprovado: ${pct(ind.funil.conclusao)}`,
+      `Pedidos iniciados: ${ind.funil.iniciados}`, `Com oferta: ${pct(ind.funil.oferta)}`, `Reserva: ${pct(ind.funil.reserva)}`, `Realização confirmada: ${pct(ind.funil.realizacao)}`,
       `Comissão reconhecida: ${ind.comissaoReconhecida}`, `Pagamentos recebidos (teste): ${ind.recebido}`, `Devoluções de teste: ${ind.devolvido}`, `Repassado (teste): ${ind.repassado}`,
-      `Plano Pro ativo: ${ind.assinaturasAtivas} (mensalidades de teste: ${ind.mensalidades})`,
+      `Plano Pro ativo: ${ind.assinaturasAtivas} (mensalidades de teste: ${ind.mensalidades}). MRR indicativo: ${ind.mrr}. Caixa próprio simulado no mês: ${ind.caixaProprio}`,
+      `Primeira adesão no mês observado: ${pct(ind.conversaoPro)}. Entre expostos: ${pct(ind.conversaoExpostos)}.`,
     ]) indicadores.appendChild(el("p", "operacao-cartao-linha", linha));
-    indicadores.appendChild(el("p", "operacao-nota", "Funil de participantes humanos. Os dados de preparação e as ações automáticas ficam fora."));
+    indicadores.appendChild(el("p", "operacao-nota", ind.funil.parcial ? "Coleta parcial por perda de eventos." : "Pedidos iniciados por participantes humanos no mês, acompanhados até agora. A rodada simula contratação e pagamento."));
     const trilhas = el("details", "operacao-secao");
     trilhas.appendChild(el("summary", "operacao-titulo", "Sinal e saldo dos pedidos"));
     for (const t of estado.trilhas) {

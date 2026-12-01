@@ -13,6 +13,7 @@
   function dep(nome, caminho) {
     return SeuZe[nome] || (typeof require === "function" ? require(caminho) : undefined);
   }
+  const financeiro = dep("financeiro", "./negocio/financeiro.js");
   const model = dep("model", "./model.js");
   const clock = dep("clock", "./clock.js");
 
@@ -61,11 +62,18 @@
 
   // O histórico migrado sem registro financeiro fica fora dos ganhos.
 
-  function ganhosDoMes(pedidos, profissionalId, agora, config) {
+  function ganhosDoMes(pedidos, profissionalId, agora, config, fin) {
     const mes = clock.chaveDia(agora).slice(0, 7);
+    const extrato = fin && financeiro.extrato(fin, { profissionalId, base: "conclusao" });
+    const porPedido = new Map((extrato?.linhas || []).map((l) => [l.pedidoId, l]));
     const itens = pedidos
       .filter((pedido) => pedido.profissionalId === profissionalId && pedido.estado === "completed" && !pedido.historicoV4)
-      .map((pedido) => ({ pedido, em: concluidoEm(pedido), valores: model.calcularValores(pedido, config) }))
+      .map((pedido) => {
+        const linha = porPedido.get(pedido.id);
+        const valores = linha ? { valorFinal: linha.bruto / 100, comissao: linha.comissao / 100, liquido: linha.liquido / 100 }
+          : model.calcularValores(pedido, config);
+        return { pedido, em: concluidoEm(pedido), valores, repassado: linha?.valorRepassado ?? null };
+      })
       .filter(({ em }) => em !== null && clock.chaveDia(em).slice(0, 7) === mes)
       .sort((a, b) => a.em - b.em);
     const somar = (campo) => Math.round(itens.reduce((total, item) => total + Math.round((item.valores[campo] || 0) * 100), 0)) / 100;

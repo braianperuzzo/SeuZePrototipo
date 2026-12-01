@@ -90,7 +90,7 @@
     function registrar(ctx, tipo, pedido, extra = {}) {
       eventos.registrar(ctx.s, {
         ...extra,
-        tipo, pedidoId: pedido ? pedido.id : null, papel: extra.papel || null, origem: extra.origem || "participante", categoria: pedido ? pedido.categoria : null,
+        tipo, pedidoId: pedido ? pedido.id : null, papel: extra.papel || null, origem: extra.origem || (ctx.simulado ? "automacao" : "participante"), categoria: pedido ? pedido.categoria : null,
         municipioId: pedido ? pedido.regiao : null, de: extra.de || null, para: extra.para || null, emReal: ctx.agoraReal, emDemo: ctx.agora,
         valor: Number.isInteger(extra.valor) ? extra.valor : null, metodo: extra.metodo || null,
         revisaoId: extra.revisaoId || null, protocolo: extra.protocolo || null,
@@ -111,7 +111,7 @@
       const estornos = financeiro.devolverExcesso(fin(ctx), { pedidoId: pedido.id, em: ctx.agora, ...dados });
       for (const e of estornos) {
         registrar(ctx, "estorno_solicitado", pedido, referencias(fin(ctx).cobrancas[e.cobrancaId], { origem: "automacao", valor: e.valor,
-          revisaoId: dados.fechamentoId, estornoId: e.id, motivo: e.motivo, para: e.estado }));
+          ajusteId: e.ajusteId, revisaoId: dados.fechamentoId, estornoId: e.id, motivo: e.motivo, para: e.estado }));
         pedir(ctx, { tipo: "estornar", estornoId: e.id });
       }
       if (estornos.length) {
@@ -125,7 +125,14 @@
     function processarAcerto(ctx, pedido, resultado) {
       const { comissao, repasse } = resultado;
       if (comissao) registrar(ctx, comissao.tipo, pedido, { origem: "automacao", valor: comissao.valor, revisaoId: comissao.fechamentoId,
-        lancamentoId: comissao.id, finalidade: "saldo" });
+        lancamentoId: comissao.id, cobrancaId: comissao.cobrancaId, reverteId: comissao.reverteId, finalidade: "saldo" });
+      if (repasse?.liberavelEm != null && repasse.valor > 0) {
+        const f = financeiro.fechamentoVigente(fin(ctx), pedido.id);
+        if (f?.composicao.total > 0 && f.quitacaoEm == null) {
+          f.quitacaoEm = ctx.agora;
+          registrar(ctx, "quitacao", pedido, { origem: "automacao", chave: pedido.id, valor: f.composicao.total, revisaoId: f.id, repasseId: repasse.id });
+        }
+      }
       if (repasse?.estado === "pendente") {
         if (repasse.solicitadoEm == null) {
           repasse.solicitadoEm = ctx.agora;
@@ -174,7 +181,7 @@
       const h = resultado.preReserva;
       if (!resultado.existente) {
         salvar(ctx, novoPedido, "cliente");
-        const detalhes = { holdId: h.id, obrigacaoId: h.obrigacaoId, finalidade: "sinal", revisaoId: h.propostaId, para: h.estado };
+        const detalhes = { vaga: h.vaga, classeData: h.vaga.classeData, holdId: h.id, obrigacaoId: h.obrigacaoId, finalidade: "sinal", revisaoId: h.propostaId, para: h.estado };
         registrar(ctx, "pre_reserva_criada", novoPedido, { papel: "cliente", ...detalhes });
         registrar(ctx, "obrigacao_criada", novoPedido, { origem: "automacao", valor: fin(ctx).obrigacoes[h.obrigacaoId].valor, ...detalhes });
         if (h.vaga.acrescimoData) registrar(ctx, "acrescimo_data_aceito", novoPedido, { papel: "cliente", valor: h.vaga.acrescimoData, classeData: h.vaga.classeData, ...detalhes });
@@ -368,7 +375,7 @@
         registrar(ctx, "ocorrencia_resolvida", atual, { papel: "cliente", ...detalhe });
       }
       for (const l of fin(ctx).lancamentos.slice(quantidadeLancamentos)) {
-        registrar(ctx, l.tipo, atual, { origem: "automacao", valor: l.valor, lancamentoId: l.id, repasseId: l.repasseId, finalidade: "saldo", ...detalhe });
+        registrar(ctx, l.tipo, atual, { origem: "automacao", valor: l.valor, lancamentoId: l.id, reverteId: l.reverteId, repasseId: l.repasseId, finalidade: "saldo", ...detalhe });
       }
       if (caso) ze(ctx, `Você aprovou a revisão · ${caso.protocolo}.`);
       if (sinal && !resultado.politicaBloqueada) {
@@ -766,6 +773,7 @@
         return assinatura?.estado === "aguardando_pagamento" && assinatura.cobrancaId === c.id && assinatura.valor === c.valor
           && contasDemo.contaIdDe(contasDemo.perfilDoProfissional(assinatura.profissionalId)) === c.pagadorId;
       };
+      const indiceLancamentos = fin(ctx).lancamentos.length;
       const resultado = financeiro.eventoProvedor(fin(ctx), evento, { validarCiclo, confirmarPreReserva: (h) => {
         const pedido = pedidoPorId(ctx, h.pedidoId);
         if (!pedido || !["accepted", "countered"].includes(pedido.estado) || pedido.versao !== h.versaoPedido
@@ -773,12 +781,19 @@
         const vaga = pedido.estado === "countered" ? pedido.vagaProposta : pedido.vaga;
         return vaga?.inicio === h.vaga.inicio && !agenda.conflitoNaVaga(h.vaga, contextoAgenda(ctx, { excetoPedidoId: pedido.id }));
       } });
+      const lancamentos = fin(ctx).lancamentos.slice(indiceLancamentos);
       for (const efeito of resultado.efeitos || []) {
         const cobranca = efeito.cobranca;
         const pedido = cobranca ? pedidoPorId(ctx, cobranca.objetoId) : (efeito.repasse ? pedidoPorId(ctx, efeito.repasse.pedidoId) : null);
         if (!pedido) continue;
         const item = pessoa(ctx, pedido.profissionalId);
         const detalhe = cobranca ? referencias(cobranca, { origem: "provedor", provedorId: evento.id, valor: cobranca.valor }) : { origem: "provedor", provedorId: evento.id };
+        const tipoLancamento = { sinal_confirmado: "sinal_recebido", pagamento_confirmado: "pagamento_recebido",
+          repasse_confirmado: "repasse", devolucao_confirmada: "estorno_pagamento", estornado: "estorno_pagamento",
+          estorno_pos_repasse: "estorno_pagamento" }[efeito.tipo];
+        const lancamento = lancamentos.find((l) => l.tipo === tipoLancamento);
+        if (lancamento) Object.assign(detalhe, { lancamentoId: lancamento.id, reverteId: lancamento.reverteId });
+        if (efeito.estorno) Object.assign(detalhe, { estornoId: efeito.estorno.id, ajusteId: efeito.estorno.ajusteId });
         switch (efeito.tipo) {
           case "sinal_confirmado": {
             const h = efeito.preReserva;
@@ -797,6 +812,11 @@
           case "pagamento_confirmado": {
             sincronizarBloqueios(ctx, pedido);
             registrar(ctx, "pagamento_confirmado", pedido, detalhe);
+            const total = fin(ctx).fechamentos[cobranca.fechamentoId]?.composicao.total;
+            if (total > 0 && financeiro.saldoDoPedido(fin(ctx), pedido.id, total).recebido === total) {
+              fin(ctx).fechamentos[cobranca.fechamentoId].quitacaoEm = ctx.agora;
+              registrar(ctx, "quitacao", pedido, { ...detalhe, chave: pedido.id, valor: total, lancamentoId: null });
+            }
             const fechamento = fin(ctx).fechamentos[cobranca.fechamentoId];
             naConversaDe(ctx, pedido, () => {
               ctx.s.atualId = pedido.id;
@@ -809,9 +829,6 @@
           }
           case "liquidado": {
             registrar(ctx, "liquidacao", pedido, detalhe);
-            if (!financeiro.preReservaConfirmada(fin(ctx), pedido.id) && cobranca.finalidade === "servico") {
-              registrar(ctx, "comissao_recebida", pedido, { ...detalhe, valor: fin(ctx).fechamentos[cobranca.fechamentoId]?.composicao.comissao });
-            }
             processarAcerto(ctx, pedido, efeito);
             break;
           }
@@ -843,17 +860,21 @@
             break;
           case "estornado":
           case "estorno_pos_repasse":
-            registrar(ctx, "estorno", pedido, { origem: "provedor", valor: efeito.estorno.valor });
+            registrar(ctx, "estorno", pedido, { ...detalhe, valor: efeito.estorno.valor });
             naConversaDe(ctx, pedido, () => ze(ctx, `Devolução de teste confirmada: ${formatar(efeito.estorno.valor)}.`));
             proMsg(ctx, pedido.profissionalId, efeito.tipo === "estornado" ? "O pagamento foi estornado e o repasse deste pedido foi cancelado." : "A devolução está com a equipe. O repasse já feito continua registrado.");
             break;
           case "divergencia":
             // Confirmação inesperada, atrasada ou de valor diferente: vai para a conciliação da equipe, sem duplicar recebimento.
-            registrar(ctx, "divergencia_financeira", pedido, { origem: "provedor", valor: efeito.divergencia.valor });
+            registrar(ctx, "divergencia_financeira", pedido, { ...detalhe, motivo: efeito.divergencia.tipo, transacaoId: efeito.divergencia.transacaoId, valor: efeito.divergencia.valor });
             break;
           default:
             break;
         }
+      }
+      for (const l of lancamentos.filter((item) => item.tipo.startsWith("reversao_"))) {
+        registrar(ctx, l.tipo, pedidoPorId(ctx, l.pedidoId), { origem: "provedor", valor: l.valor, provedorId: evento.id,
+          lancamentoId: l.id, reverteId: l.reverteId, cobrancaId: l.cobrancaId, estornoId: evento.estornoId });
       }
       return resultado;
     }

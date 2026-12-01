@@ -43,7 +43,7 @@
       assinaturas: sessao.assinaturas || null,
       ocorrencias: sessao.ocorrencias || {},
       avaliacoes: sessao.avaliacoes || {},
-      eventos: sessao.eventos || [],
+      eventos: sessao.eventos || [], eventosPerdidos: sessao.eventosPerdidos || 0,
       avisos: sessao.avisos || { armazenamentoIndisponivel: false, retomada: false },
       seqs: { propostas: sessao.propostasSeq || 0, ocorrencias: sessao.ocorrenciasSeq || 0, enderecos: sessao.enderecosSeq || 0 },
     };
@@ -64,6 +64,7 @@
     if (dados.assinaturas) sessao.assinaturas = copia(dados.assinaturas);
     sessao.ocorrencias = copia(dados.ocorrencias || {});
     sessao.avaliacoes = copia(dados.avaliacoes || {});
+    sessao.eventosPerdidos = dados.eventosPerdidos || 0;
     sessao.eventos = copia(dados.eventos || []);
     const seqs = dados.seqs || {};
     sessao.propostasSeq = seqs.propostas || 0;
@@ -105,6 +106,8 @@
     // A primeira rodada usa a chave de armazenamento compartilhada entre abas.
     // Seu identificador de avaliação distingue instalações e novos participantes.
     if (!tinhaDados) sessao.rodada = eventos.novaRodada("livre", agoraReal());
+    let confirmado = carregado.dados || projecao(sessao, relogio);
+    const documento = sessao.interfaceId;
     let ordem = 0;
     let fila = Promise.resolve({ ok: true });
     let falhas = 0;
@@ -120,6 +123,7 @@
     // Aplica o estado gravado por outra aba (só dados guardados; mensagens desta aba ficam).
     function aplicarDeFora(dados, conflito = false) {
       if (!dados) return;
+      confirmado = dados;
       versaoDaCopia += 1;
       const nova = sessaoDeDados(dados);
       // A escolha de pessoa e perspectiva pertence à aba que recebeu o aviso.
@@ -153,15 +157,19 @@
       const copiaLocal = versaoDaCopia;
       fila = fila.then(async () => {
         if (origem === geracao && copiaLocal !== versaoDaCopia) return { ok: false, conflito: true };
-        const resultado = await armazenamento.salvar(dados);
+        let resultado;
+        try { resultado = await armazenamento.salvar(dados); }
+        catch { resultado = { ok: false, motivo: "falha" }; }
+        if (resultado.ok && origem === geracao) confirmado = resultado.dados || dados;
         if (resultado.conflito) {
           const atual = await armazenamento.reler() || resultado.atual;
           if (origem === geracao) aplicarDeFora(atual, true);
         }
         if (!resultado.ok && !resultado.conflito) {
           falhas += 1;
-          const salvo = await armazenamento.reler();
-          if (salvo && origem === geracao) aplicarDeFora(salvo, true);
+          let salvo;
+          try { salvo = await armazenamento.reler(); } catch { /* Usa a última revisão confirmada. */ }
+          if (origem === geracao) aplicarDeFora(salvo || confirmado, true);
         }
         return resultado;
       }).catch(() => {
@@ -176,7 +184,7 @@
     }
 
     function contexto() {
-      return { agora: relogio.agoraMs(), agoraReal: agoraReal(), monotonoMs: Math.round(performance.timeOrigin + performance.now()), config, aleatorio, abaId: armazenamento ? armazenamento.abaId : null };
+      return { agora: relogio.agoraMs(), agoraReal: agoraReal(), documento, relogio: opcoes.relogioControlado ? "kit" : "dispositivo", monotonoMs: Math.round(performance.now()), config, aleatorio, abaId: armazenamento ? armazenamento.abaId : null };
     }
 
     /*
@@ -228,6 +236,10 @@
       falhasDeGravacao: () => falhas,
       // Promessa da última gravação da fila.
       gravado: () => fila,
+      async dadosConfirmados() {
+        const resultado = await fila;
+        return resultado?.ok && armazenamento ? copia(confirmado) : null;
+      },
       mensagem(id) {
         return sessao.mensagens.find((item) => item.id === id) || null;
       },
@@ -254,6 +266,7 @@
       carregar(novaSessao) {
         geracao += 1;
         sessao = novaSessao;
+        confirmado = projecao(sessaoInicial(null), relogio);
         const runId = novaSessao.rodada?.runId;
         if (runId && armazenamento?.usarRodada) {
           fila = fila.then(() => armazenamento.runId === runId ? runId : armazenamento.usarRodada(runId));

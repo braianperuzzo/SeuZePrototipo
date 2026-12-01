@@ -374,9 +374,11 @@
     let repasse = repasseDoPedido(fin, pedidoId);
     if (repasse?.estado === "confirmado" || repasse?.estado === "falhou") return { comissao };
     if (!repasse) {
-      repasse = { id: novoId(fin, "R"), pedidoId, cobrancaId: recebimentos.at(-1).id, profissionalId: fechamento.profissionalId, tentativas: 0 };
+      repasse = { id: novoId(fin, "R"), pedidoId, cobrancaId: recebimentos.length === 1 ? recebimentos[0].id : null, profissionalId: fechamento.profissionalId, tentativas: 0 };
       fin.repasses[repasse.id] = repasse;
     }
+    repasse.cobrancasIds = recebimentos.map((c) => c.id);
+    repasse.cobrancaId = recebimentos.length === 1 ? recebimentos[0].id : null;
     repasse.valor = fechamento.composicao.liquido;
     repasse.liberavelEm ??= em;
     repasse.estado = repasse.bloqueado ? "bloqueado" : "pendente";
@@ -654,13 +656,13 @@
         } else if (cobranca.finalidade === "servico") {
           const fechamento = fin.fechamentos[cobranca.fechamentoId];
           const comissao = fechamento ? fechamento.composicao.comissao : 0;
-          lancar(fin, { tipo: "comissao_recebida", valor: comissao, competencia: competencia(em), data: em, pedidoId: cobranca.objetoId, cobrancaId: cobranca.id, contaId: null });
+          const recebida = lancar(fin, { tipo: "comissao_recebida", fechamentoId: fechamento?.id, valor: comissao, competencia: competencia(em), data: em, pedidoId: cobranca.objetoId, cobrancaId: cobranca.id, contaId: null });
           const repasse = repasseDoPedido(fin, cobranca.objetoId);
           if (repasse) {
             repasse.liberavelEm = em;
             repasse.estado = repasse.bloqueado ? "bloqueado" : "pendente";
           }
-          efeitos.push({ tipo: "liquidado", cobranca, repasse });
+          efeitos.push({ tipo: "liquidado", cobranca, repasse, comissao: recebida });
         } else {
           efeitos.push({ tipo: "liquidado", cobranca });
         }
@@ -834,12 +836,68 @@
     return totais;
   }
 
+  // Coorte de primeiras aprovações. Saldos econômicos e caixa são posições atuais dessa coorte.
+  function indicadores(fin, { mes = null, profissionalId = null } = {}) {
+    const pedidos = new Map();
+    for (const f of Object.values(fin.fechamentos).sort((a, b) => a.rev - b.rev)) {
+      if (f.aprovadoEm == null || (profissionalId && f.profissionalId !== profissionalId)) continue;
+      const revisoes = pedidos.get(f.pedidoId) || [];
+      revisoes.push(f);
+      pedidos.set(f.pedidoId, revisoes);
+    }
+    const r = { pedidos: 0, quitadosHistoricos: 0, gmvBruto: 0, gmvAprovado: 0, economico: 0, pagoLiquido: 0, base: 0, materiais: 0, quitadosAtuais: 0,
+      totalQuitado: 0, sinalExigido: 0, sinalRecebido: 0, sinalAplicado: 0, saldoDevido: 0, saldoPago: 0, liquidado: 0,
+      comissaoQuitados: 0, comissaoReconhecida: 0, comissaoRecebida: 0, obrigacao: 0, repassado: 0, devolvido: 0, recuperar: 0 };
+    for (const [id, revisoes] of pedidos) {
+      const primeira = revisoes[0];
+      if (mes && competencia(primeira.aprovadoEm) !== mes) continue;
+      const atual = revisoes.at(-1).composicao;
+      if (revisoes.some((f) => f.quitacaoEm != null)) r.quitadosHistoricos++;
+      r.pedidos++;
+      r.gmvBruto += primeira.composicao.total + primeira.composicao.itens.desconto;
+      r.gmvAprovado += primeira.composicao.total;
+      r.economico += atual.total;
+      r.base += atual.base;
+      r.materiais += atual.itens.materiais;
+      const t = resumo({ lancamentos: fin.lancamentos.filter((l) => l.pedidoId === id) });
+      const posicao = saldoDoPedido(fin, id, atual.total);
+      const pago = posicao.recebido;
+      const sinal = preReservaConfirmada(fin, id);
+      if (sinal && fin.obrigacoes?.[sinal.obrigacaoId]) r.sinalExigido += fin.obrigacoes[sinal.obrigacaoId].valor;
+      for (const c of posicao.recebimentos) {
+        const liquido = c.valor - devolvido(fin, c.id);
+        if (c.finalidade === "sinal") {
+          r.sinalRecebido += c.valor;
+          r.sinalAplicado += Math.min(atual.total, liquido);
+        } else r.saldoPago += liquido;
+        if (c.liquidadaEm != null) r.liquidado += c.valor;
+      }
+      r.saldoDevido += posicao.saldo;
+      r.pagoLiquido += pago;
+      if (atual.total > 0 && pago === atual.total) {
+        r.quitadosAtuais++;
+        r.totalQuitado += pago;
+        r.comissaoQuitados += (t.comissao_recebida || 0) + (t.reversao_comissao_recebida || 0);
+      }
+      r.comissaoReconhecida += (t.comissao_reconhecida || 0) + (t.reversao_comissao || 0);
+      r.comissaoRecebida += (t.comissao_recebida || 0) + (t.reversao_comissao_recebida || 0);
+      r.obrigacao += (t.obrigacao_profissional || 0) + (t.reversao_obrigacao || 0);
+      r.repassado += t.repasse || 0;
+      r.devolvido += Object.values(fin.estornos).filter((e) => e.estado === "estornado" && !e.divergenciaId && fin.cobrancas[e.cobrancaId]?.objetoId === id).reduce((s, e) => s + e.valor, 0);
+      r.recuperar += fin.lancamentos.findLast((l) => l.pedidoId === id && l.tipo === "recuperacao_pendente")?.valor || 0;
+    }
+    return { ...r, ticketAprovado: r.pedidos ? r.gmvAprovado / r.pedidos : null,
+      ticketQuitado: r.quitadosAtuais ? r.totalQuitado / r.quitadosAtuais : null,
+      taxaRecebida: r.totalQuitado ? r.comissaoQuitados / r.totalQuitado : null,
+      taxaEfetiva: r.economico ? r.comissaoReconhecida / r.economico : null };
+  }
+
   const financeiro = {
     PERCENTUAL_COMISSAO, PERCENTUAL_SINAL, RUBRICAS, NOMES_RUBRICAS, vazio, garantir, percentual, formatar, competencia, compor, comporOrcamento, linhasComposicao, politicaPendente, valorSinal, apurarSaldo, preReservaDoPedido, preReservar, encerrarPreReserva,
     fechamentosDoPedido, fechamentoVigente, declararFechamento, revisarFechamento, responderPropostaMediada, aprovarFechamento, contestarFechamento,
     preReservaConfirmada, saldoDoPedido, liberarAcerto, devolverExcesso, devolverIndevido, reenviarEstorno,
     cobrancasDe, cobrancaVigente, criarCobranca, solicitarPagamento, expirarCobrancas, cancelarCobranca, pagamentoRegistrado, impedimentoCobranca, bloquearCobranca,
-    repasseDoPedido, bloquearRepasse, eventoProvedor, solicitarEstorno, decidirEstorno, situacaoDoPedido, extrato, resumo,
+    repasseDoPedido, bloquearRepasse, eventoProvedor, solicitarEstorno, decidirEstorno, situacaoDoPedido, extrato, resumo, indicadores,
   };
   SeuZe.financeiro = financeiro;
   if (typeof module === "object" && module.exports) module.exports = financeiro;

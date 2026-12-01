@@ -287,12 +287,12 @@ test("nomes antigos de fábrica são atualizados sem substituir contas, sessões
   }
 });
 
-test("primeiro acesso identifica a rodada humana e preserva o identificador ao recarregar", async () => {
+test("primeiro acesso preserva participante desconhecido e preserva o identificador ao recarregar", async () => {
   const relogio = { agoraMs: () => agora, realMs: () => agora, estado: () => null };
   const arm = await armazenamento.criarArmazenamento({ backend: armazenamento.backendMemoria(), canal: null, lerV4: () => null });
   const primeira = store.criarStore({ relogio, armazenamento: arm, carregado: await arm.carregar() });
   const rodada = primeira.sessao().rodada;
-  assert.equal(rodada.participante, "humano");
+  assert.equal(rodada.participante, "desconhecido");
   assert.equal(rodada.scenarioId, "livre");
   assert.match(rodada.runId, /^R-/);
   assert.notEqual(store.criarStore({ relogio }).sessao().rodada.runId, rodada.runId);
