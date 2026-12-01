@@ -680,10 +680,8 @@
     const perfil = conversa === "cliente" ? perfilCliente(ctx) : ctx.s.proMontado;
     const proposito = `${flowId}:${perfil}`;
     const pendente = ctx.s.aparelho.pendentes[contasDemo.contaIdDe(perfil)];
-    if (!vinculo && pendente?.proposito === flowId && pendente.pedidoId) {
-      const pedido = pedidoPorId(ctx, pendente.pedidoId);
-      if (pedido) vinculo = vinculoPedido(pedido, [pedido.estado]);
-    }
+    // O token liga a autenticação à pendência desta conta. O vínculo do
+    // pedido pertence ao comando e será revalidado depois de autenticar.
     const token = novoToken(ctx, "f");
     ctx.s.flowTokens[proposito] = token;
     const retomaPendente = pendente?.proposito === flowId;
@@ -1229,7 +1227,7 @@
   const SAUDACAO_PROFISSIONAL = "Oi! Sou o Seu Zé 👋 Aqui você oferece serviços e acompanha seus pedidos.";
 
   function mesmaOpcao(opcao, comando) {
-    return opcao.profissionalId === comando.profissionalId && opcao.vaga.inicio === comando.vaga?.inicio && opcao.estimativa === comando.estimativa;
+    return Boolean(opcao.vaga) && opcao.profissionalId === comando.profissionalId && opcao.vaga.inicio === comando.vaga?.inicio && opcao.estimativa === comando.estimativa;
   }
 
   function atualizarOpcoes(ctx, pedido, opcoes) {
@@ -1355,7 +1353,7 @@
       ], vinculoPedido(pedido, [pedido.estado]));
       return;
     }
-    if (pedido.estado === "selected" && (pedido.profissionalId !== opcao.profissionalId || pedido.vaga?.inicio !== opcao.vaga.inicio)) {
+    if (pedido.estado === "selected" && !mesmaOpcao(pedido, opcao)) {
       pedido = salvar(ctx, model.verOutras(pedido));
     }
     const escolhido = pedido.estado === "selected" ? pedido : model.escolher(pedido, opcao.profissionalId, opcao.vaga, opcao.estimativa);
@@ -4646,8 +4644,8 @@
         return;
       }
       const vaga = comando.tipo === "escolher" ? comando.vaga : comando.tipo === "aceitar_proposta" ? pedido.vagaProposta : ["confirmar", "pro_aceitar"].includes(comando.tipo) ? pedido.vaga : null;
-      if (comando.tipo === "escolher" && (pedido.estado !== "selected" || pedido.profissionalId !== comando.profissionalId ||
-          pedido.vaga?.inicio !== vaga?.inicio || pessoa(ctx, comando.profissionalId)?.precoReferencia !== comando.estimativa)) {
+      if (comando.tipo === "escolher" && (pedido.estado !== "selected" || !mesmaOpcao(pedido, comando) ||
+          pessoa(ctx, comando.profissionalId)?.precoReferencia !== comando.estimativa)) {
         falarNaConversa(ctx, conversa, "Essa oferta mudou. Peça novas opções para continuar.");
         return;
       }
@@ -4760,8 +4758,6 @@
         const regiao = regiaoDe(ctx, resposta.regiao);
         respostaDeFlow(ctx, "cliente", "Cadastro enviado ✓", `${resposta.nome} · ${regiao ? regiao.nome : ""}`);
         const primeiro = resposta.nome.split(" ")[0];
-        const pedido = aberto.vinculo && pedidoPorId(ctx, aberto.vinculo.pedidoId);
-        if (pedido && !pedido.regiao && resposta.regiao) salvar(ctx, model.alterar(pedido, { regiao: resposta.regiao }).pedido);
         executarPendente(ctx, "cliente", contaId, {
           saudacao: primeiro, prefixo: `Pronto, ${primeiro}. `,
           semPendente: () => ze(ctx, `Pronto, ${primeiro}. Sua conta está ativa. Me conta o que precisa.`),

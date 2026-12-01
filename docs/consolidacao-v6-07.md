@@ -1,5 +1,38 @@
 # Seu Zé · Consolidação V6-07
 
+## Revisão corretiva após a homologação integral
+
+Em 1º de dezembro de 2026, a rodada integral em `7021ebd` registrou 72 jornadas aprovadas, 42 parciais, seis falhas e nenhuma bloqueada. As seis falhas vieram de Daniela e da ocupação da vaga durante o cadastro, uma vez por cenário em cada motor. A revisão partiu da árvore limpa, com `main` e a referência local `origin/main` nesse commit. A rodada corretiva de nove cenários por motor terminou com **324/324 verificações funcionais, 18 jornadas aprovadas, nove parciais e nenhuma falha ou bloqueio**. [Homologação original](../SeuZeValidacaoV2/resultados/r-20261201135911351-28da/relatorio.html) · [Rodada corretiva](../SeuZeValidacaoV2/resultados/r-20261201143249097-64a0/relatorio.html)
+
+### SIM-X01 Daniela e exportação
+
+O perfil exibia os avisos aprovados na V6-07. O roteiro procurava duas expressões da redação anterior e interrompia a execução antes de voltar à conversa. Na coleta posterior, o log de cada motor identificou o diálogo `#perfil` interceptando o clique no menu de demonstração. O coletor já sabia fechar um Flow que tivesse ficado aberto, mas faltava o caminho equivalente para o perfil comercial.
+
+Em `scenarios-personas.cjs`, Daniela agora verifica o bloco **Sobre esta conta**. As quatro verificações cobrem a simulação de contratações e cobranças, a guarda de cadastro e pedidos no navegador, a duração das mensagens e mídias na aba e o caminho **Minha conta → Excluir meus dados**. Daniela abre o perfil com Enter, chega ao controle da foto com Tab, volta com Shift+Tab, fecha o perfil com Enter e envia pelo teclado um pedido que chega à oferta. A correção preservou a apresentação aprovada. O kit salvou o CSV nas três execuções em 360 px e nas três repetições em 1280 px com tema escuro, configuração da falha original. [Repetição em desktop](../SeuZeValidacaoV2/resultados/r-20261201143521037-2b04/relatorio.html)
+
+Em `lib/browser.cjs`, a coleta usa **Voltar à conversa** se o perfil continuar aberto depois da captura final. Um ensaio isolado no Chromium introduziu uma asserção falsa enquanto o perfil estava aberto. O relatório conservou a etapa reprovada, as capturas e o erro original como único erro. O coletor registrou o fechamento técnico e salvou o CSV. Essa falha deliberada foi executada à parte das jornadas de aceitação. [Ensaio de falha](../SeuZeValidacaoV2/resultados/r-20261201143342096-e137/relatorio.html) · [CSV recuperado](../SeuZeValidacaoV2/resultados/r-20261201143342096-e137/casos/001-persona-x01-daniela-chr-360-light/eventos.csv)
+
+### Cadastro e acesso quando a oferta muda
+
+Em `dialog.js`, a criação do Flow copiava o vínculo do pedido pendente para a mensagem de autenticação. Assim, ao tentar abrir **Fazer cadastro**, a consulta de ações da interface exigia que a vaga ainda estivesse livre. O formulário de e-mail nunca abria. O teste de domínio anterior esperava que o botão estivesse indisponível e chamava a conclusão do Flow diretamente. Havia uma segunda consequência desse vínculo implícito. Se a versão do pedido mudasse durante o preenchimento, a conclusão poderia recusar o próprio cadastro ou acesso antes de validar os dados da conta.
+
+O Flow de autenticação usa o perfil ativo e o token vigente associado à pendência da conta. O comando pendente conserva a identidade, o estado e a versão do pedido. Depois de criar a conta ou validar a credencial, o diálogo consome a pendência e confere o pedido antes de executá-la. Para uma escolha, compara o prestador, o horário e a estimativa com a seleção e o preço vigente, e consulta a agenda antes do envio. O cadastro grava a região na conta. Uma mudança de região do pedido continua sujeita às regras do próprio pedido.
+
+Com a vaga ocupada, a conversa informa o conflito e oferece outro horário disponível ou **Ver outras opções**. O roteiro em `scenarios-regression.cjs` comparou os pedidos completos, a agenda, as propostas e o financeiro antes e depois do cadastro. A ocupação externa permaneceu, a pendência foi consumida e a recarga recuperou a conta e o mesmo pedido em `selected`. No teste de domínio, escolher expressamente a alternativa enviou o pedido para a nova vaga. As regressões em `tests/dialog.test.js` também cobrem acesso após mudança de versão, cadastro com estimativa divergente, token consumido e escolha substituída em outra aba. [Verificações e artefatos por jornada](../SeuZeValidacaoV2/resultados/r-20261201143249097-64a0/resultados.json)
+
+### Validação direcionada
+
+| Execução | Resultado |
+| --- | --- |
+| Kit local, nove cenários em Chromium 151, Firefox 153 e WebKit 26.5 | 108/108 verificações em cada motor. Cada navegador executou Daniela, vaga ocupada, SIM-C04, consentimento e retomada do cadastro, bloqueio e recuperação de acesso, proposta expirada, agenda e cancelamento, pagamento em duas abas e revisão e recusa de proposta. Os 27 CSVs contêm registros. |
+| Daniela em desktop escuro, rodada adicional | 30/30 verificações. Duas aprovações e um parcial no WebKit. |
+| Navegação do projeto, seleção em `tests/browser/navegacao.test.js` | 18/18 testes. Incluem cadastro e recuperação nos três motores, retomada por estado, sessão expirada, perfil nos dois temas e disputas em duas abas por vaga, revisão de proposta e pagamento. |
+| Domínio e persistência | 150/150 testes em diálogo, contas, agenda, interpretação, percursos, modelo, negócio e armazenamento. Corpus **225/225**. [Saída dos testes](../test-results/v6-07/corretiva-dominio.txt) |
+
+O servidor local serviu o `dialog.js` da árvore corrigida, conferido byte a byte. O kit rodou com `--skip-build`. Nos dez casos parciais das duas rodadas de aceitação, o único erro de console ou rede registrado foi a recusa de folha de estilo pela CSP do WebKit, já atribuída à V6-11. As suítes completas e a nova bateria de 120 jornadas ficam para a homologação do responsável. [Console do WebKit no cadastro](../SeuZeValidacaoV2/resultados/r-20261201143249097-64a0/casos/020-reg-vaga-ocupada-durante-cadastro-web-375-light/logs.json)
+
+## Registro da primeira intervenção da V6-07
+
 **Resultado de 1º de dezembro de 2026.** A oferta de Paulo permanece no histórico de Otávio após a mudança para São José dos Pinhais e perde a ação de envio. O domínio recusou a ação antes e depois da recarga. As 19 verificações do SIM-C04 passaram em cada motor. O kit aprovou Chromium e Firefox e classificou WebKit como parcial por erros de CSP no console. [Relatório dos três motores](../SeuZeValidacaoV2/resultados/r-20261201132759755-1cf5/relatorio.html)
 
 ## Ponto de partida

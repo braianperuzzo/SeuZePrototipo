@@ -319,11 +319,12 @@ test("revalidação: horário ocupado durante o Flow oferece o próximo horário
   const antigo = c.ultimoFlow();
   c.demo("ocupar_horario");
   const antesDoCadastro = structuredClone(c.pedido());
-  assert.equal(dialog.consultarAcoes(c.sessao, { agora: c.agora })(antigo, antigo.acoes[0]), false);
+  assert.equal(dialog.consultarAcoes(c.sessao, { agora: c.agora })(antigo, antigo.acoes[0]), true, "a ocupação não impede a abertura do cadastro");
   c.cadastrar();
   assert.ok(c.sessao.contas[contasDemo.contaIdDe("bruno")], "cadastro válido continua criado");
   assert.match(c.textos()[0], /Enquanto você entrava, o horário das 15:00 da Lia foi ocupado\. Ela tem \d{2}:\d{2}/);
   assert.equal(c.ultimas.find((item) => item.tipo === "botoes").acoes[1].titulo, "Ver outras opções");
+  assert.equal(dialog.consultarAcoes(c.sessao, { agora: c.agora })(antigo, antigo.acoes[0]), false, "o token foi consumido");
   assert.notEqual(c.pedido().estado, "pending");
   assert.deepEqual(c.pedido(), antesDoCadastro, "a vaga ocupada não muda a escolha, o estado nem a versão do pedido");
   c.tocar(c.ultimas.find((item) => item.tipo === "botoes").acoes[0].titulo);
@@ -339,7 +340,37 @@ test("revalidação: horário ocupado durante o Flow oferece o próximo horário
   d.entrar({}, velho);
   assert.equal(d.textos()[0], dialog.FLOW_ANTIGO);
   assert.equal(d.pedido().estado, "selected");
-  assert.ok(antigo);
+});
+
+test("V6-07: acesso legítimo após mudança do pedido descarta somente a contratação pendente", () => {
+  const c = new Conversa(QUARTA, "mariana");
+  c.expirar();
+  c.texto(REFERENCIA);
+  c.tocar("Pedir à Lia");
+  const acesso = c.ultimoFlow();
+  c.texto("Na verdade, o conserto é em Curitiba, amanhã à tarde.");
+  const antes = negocioDaConversa(c);
+  assert.ok(c.pedido().versao > antes.pendentes[c.contaAtiva().id].versaoPedido);
+  assert.ok(dialog.consultarAcoes(c.sessao, { agora: c.agora })(acesso, acesso.acoes[0]));
+  c.entrar({}, acesso);
+  assert.equal(c.fluxo.aplicado, true);
+  assert.match(c.textos().join(" "), /o pedido mudou/i);
+  assert.deepEqual(negocioDaConversa(c), { ...antes, pendentes: {} });
+});
+
+test("V6-07: cadastro com estimativa divergente não envia a oferta antiga", () => {
+  const c = new Conversa();
+  c.texto(REFERENCIA);
+  c.tocar("Pedir à Lia");
+  // Mesmos ID, versão, prestador e horário. Só o valor da seleção diverge.
+  const pedido = c.pedido();
+  c.sessao.pedidos = c.sessao.pedidos.map(item => item.id === pedido.id ? { ...item, estimativa: item.estimativa + 100 } : item);
+  const antes = negocioDaConversa(c);
+  c.cadastrar();
+  assert.equal(c.fluxo.aplicado, true);
+  assert.ok(c.contaAtiva());
+  assert.match(c.textos().join(" "), /oferta mudou.*novas opções/i);
+  assert.deepEqual(negocioDaConversa(c), { ...antes, pendentes: {} });
 });
 
 test("profissional com sessão expirada aceita depois do acesso", () => {

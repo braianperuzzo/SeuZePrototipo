@@ -381,6 +381,12 @@ function createHarness({ page, result, outputDir, artifactDir }) {
       await h.closeFlow();
       h.note("Após a captura final, o formulário foi fechado pela interface para permitir exportar os eventos. Esse encerramento técnico pode constar no CSV.");
     }
+    const profile = page.locator("#perfil[open]");
+    if (await profile.isVisible()) {
+      await profile.getByRole("button", { name: "Voltar à conversa", exact: true }).click();
+      await profile.waitFor({ state: "hidden" });
+      h.note("Após a captura final, o coletor fechou o perfil comercial para exportar os eventos.");
+    }
     const target = await h.panelButton("Exportar eventos (CSV)");
     const [download] = await Promise.all([
       page.waitForEvent("download", { timeout: 15000 }),

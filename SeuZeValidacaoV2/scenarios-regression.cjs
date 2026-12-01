@@ -6,6 +6,7 @@
  * Preparações e alterações passam pela UI; clocks são controlados pelo teste.
  * Não representa sessões humanas nem transações financeiras reais.
  */
+const { isDeepStrictEqual } = require("node:util");
 const REQUEST = "Oi, preciso de um encanador para consertar uma torneira que está pingando. Moro no Centro de Caxias do Sul e queria amanhã à tarde.";
 const PASSWORD = "Vento leve sobre a serra! 2026";
 const NEW_PASSWORD = "Fogueira azul na praia! 2027";
@@ -322,14 +323,18 @@ module.exports = [
       await h.check("Pedido selecionado aguarda cadastro", initial?.estado === "selected");
       await h.step("Ocupar a vaga enquanto o cadastro está pendente", "Revalidar a disponibilidade antes de enviar o pedido", async () => {
         await h.control("Ocupar o horário escolhido");
+        const before = (await h.state()).sessao;
         await registerClient(h, "bruno.conflito@exemplo.test");
         const state = await h.state();
-        const after = byId(state, initial.id);
         await h.check("A conta foi criada mesmo com perda da vaga", Boolean(state.sessao.contas?.[BRUNO]));
-        await h.check("A vaga ocupada não vira pedido enviado ou reserva", !["pending", "accepted", "reserved"].includes(after?.estado));
+        await h.check("Pedidos e versões permanecem iguais depois do cadastro", isDeepStrictEqual(state.sessao.pedidos, before.pedidos));
+        await h.check("A ocupação externa permanece e nenhuma reserva ou proposta foi criada", isDeepStrictEqual(state.sessao.agenda, before.agenda) && isDeepStrictEqual(state.sessao.propostas, before.propostas));
+        await h.check("A tentativa de envio foi consumida", !state.sessao.aparelho.pendentes[BRUNO]);
         await h.check("A conversa explica o conflito e oferece alternativas", /horário.*ocupado/.test(await h.readText()) && /Quer\?|outras opções/.test(await h.readText()));
-        await noCash(h, "Conflito de vaga não cria lançamento financeiro");
+        await h.check("O conflito preserva todo o financeiro", isDeepStrictEqual(state.sessao.financeiro, before.financeiro));
         await h.capture("Vaga revalidada depois do cadastro");
+        const restored = await reload(h);
+        await h.check("A conta e o pedido selecionado sobrevivem à recarga", restored.sessao.contas[BRUNO]?.email === "bruno.conflito@exemplo.test" && byId(restored, initial.id)?.estado === "selected");
       });
     },
   }),
