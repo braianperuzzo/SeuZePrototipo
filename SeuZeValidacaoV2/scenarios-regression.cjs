@@ -478,16 +478,16 @@ module.exports = [
     preparation: "Pós-serviço preparado; contestação, resolução e reabertura executadas pela interface nesta rodada.",
     run: async h => {
       await prepare(h, "Pós-serviço: valor, pagamento e avaliação");
-      await h.click("Tem algo errado");
+      await h.contestarValor();
       const original = values((await h.state()).sessao.ocorrencias).find(item => item.status === "aberta");
       await h.check("Contestação cria uma ocorrência", Boolean(original));
       await h.step("Resolver a primeira análise", "Registrar decisão e manter o protocolo rastreável", async () => {
-        await h.control("Operação ZeTech");
-        const screen = h.page.locator("#tela-operacao");
-        await h.click("Analisar", screen);
-        await h.click("Manter valor", screen);
+        await h.profile(/^Lia Nunes/);
+        await h.revisarValor(null, "escopo");
+        await h.control("Cliente");
+        await h.click("Aprovar valor revisado");
         const state = await h.state();
-        await h.check("Ocorrência foi resolvida com decisão registrada", state.sessao.ocorrencias[original.id].status === "resolvida" && state.sessao.ocorrencias[original.id].decisao?.codigo === "valor_mantido");
+        await h.check("Ocorrência foi resolvida pelo aceite do cliente", state.sessao.ocorrencias[original.id].status === "resolvida" && state.sessao.ocorrencias[original.id].decisao?.codigo === "valor_aceito");
         await h.capture("Primeira análise resolvida");
       });
       await h.step("Cliente consulta e reabre o caso", "Reabrir a mesma ocorrência, sem gerar protocolo duplicado", async () => {
@@ -497,16 +497,20 @@ module.exports = [
         const sheet = h.page.locator("#folha");
         await sheet.getByRole("radio", { name: new RegExp(original.protocolo) }).first().check();
         await h.click("Enviar", sheet);
+        await h.click("Informar motivo");
+        await h.page.locator("#flow").getByLabel("Motivo", { exact: true }).selectOption("outro");
+        await h.finishFlow("Registrar");
         const state = await h.state();
         const reopened = state.sessao.ocorrencias[original.id];
         await h.check("Reabertura conserva ID e protocolo", reopened.status === "aberta" && reopened.protocolo === original.protocolo);
         await h.check("Histórico registra reabertura, sem ocorrência duplicada", reopened.historico.some(item => item.acao === "reaberta") && values(state.sessao.ocorrencias).length === 1);
-        await h.check("Cliente recebe confirmação com o mesmo protocolo", (await h.readText()).includes(`Reabri o caso ${original.protocolo}`));
+        await h.check("Cliente recebe o mesmo protocolo e a situação da cobrança", (await h.readText()).includes(`Protocolo ${original.protocolo}`)
+          && reopened.proximoPasso === "operacao" && reopened.bloqueios.cobranca && values(state.sessao.financeiro.cobrancas).every(c => c.estado === "cancelada"));
         await h.capture("Cliente reabre o mesmo protocolo");
         await h.control("Operação ZeTech");
         await h.check("A ocorrência reaberta retorna à Operação", (await h.page.locator("#tela-operacao").innerText()).includes(original.protocolo));
         await h.capture("Operação recebe novamente a ocorrência");
-        await noCash(h, "Reabrir suporte não cria transação financeira");
+        await h.check("Reabrir suporte não gera recebimento, estorno ou repasse", state.sessao.financeiro.lancamentos.every(l => ["comissao_reconhecida", "obrigacao_profissional"].includes(l.tipo)));
       });
     },
   }),

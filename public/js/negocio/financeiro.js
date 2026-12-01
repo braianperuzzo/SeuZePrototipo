@@ -100,50 +100,98 @@
   }
 
   function fechamentoVigente(fin, pedidoId) {
-    const lista = fechamentosDoPedido(fin, pedidoId).filter((item) => item.estado !== "substituido");
+    const lista = fechamentosDoPedido(fin, pedidoId).filter((item) => !["substituido", "proposta", "recusada"].includes(item.estado));
     return lista[lista.length - 1] || null;
   }
 
-  // Profissional declara término físico e composição. Revisão anterior não aprovada vira "substituida".
-  function declararFechamento(fin, { pedidoId, profissionalId, clienteId, itens, acordado, em }) {
+  function declararFechamento(fin, { pedidoId, profissionalId, clienteId, autorId, itens, acordado, acordoId, em }) {
     const atual = fechamentoVigente(fin, pedidoId);
-    if (atual && atual.estado === "aprovado") return { ok: false, motivo: "ja_aprovado", fechamento: atual };
-    const composicao = compor(itens);
-    if (atual) atual.estado = "substituido";
+    if (atual) return { ok: false, motivo: "ja_declarado", fechamento: atual };
     const fechamento = {
-      id: novoId(fin, "F"), pedidoId, profissionalId, clienteId, rev: atual ? atual.rev + 1 : 1, composicao, acordado: acordado ?? null,
-      estado: "declarado", declaradoEm: em, aprovadoEm: null, contestadoEm: null,
+      id: novoId(fin, "F"), pedidoId, profissionalId, clienteId, rev: 1, composicao: compor(itens), acordado: acordado ?? null, acordoId: acordoId ?? null,
+      estado: "declarado", declaradoEm: em, conclusaoEm: em, aprovadoEm: null, contestadoEm: null, autor: "profissional", autorId,
     };
     fin.fechamentos[fechamento.id] = fechamento;
     return { ok: true, fechamento };
+  }
+
+  function revisarFechamento(fin, { fechamentoId, profissionalId, autorId, itens, justificativa, em, mediada = false }) {
+    const anterior = fin.fechamentos[fechamentoId];
+    if (!anterior || fechamentoVigente(fin, anterior.pedidoId)?.id !== fechamentoId || anterior.estado !== "contestado"
+        || (!mediada && anterior.profissionalId !== profissionalId)) return { ok: false };
+    const revisoes = fechamentosDoPedido(fin, anterior.pedidoId);
+    if (revisoes.some((item) => item.estado === "proposta")) return { ok: false };
+    const { pedidoId, clienteId, acordado, acordoId } = anterior;
+    const fechamento = {
+      id: novoId(fin, "F"), pedidoId, profissionalId: anterior.profissionalId, clienteId, acordado, acordoId,
+      rev: revisoes.at(-1).rev + 1, anteriorId: anterior.id, composicao: compor(itens), justificativa,
+      estado: mediada ? "proposta" : "declarado", declaradoEm: em, conclusaoEm: anterior.conclusaoEm ?? revisoes[0].declaradoEm,
+      autor: mediada ? "operador" : "profissional", autorId, aprovadoEm: null, contestadoEm: null,
+    };
+    if (!mediada) anterior.estado = "substituido";
+    fin.fechamentos[fechamento.id] = fechamento;
+    return { ok: true, fechamento };
+  }
+
+  function responderPropostaMediada(fin, { fechamentoId, profissionalId, autorId, aceitar, em }) {
+    const proposta = fin.fechamentos[fechamentoId];
+    if (!proposta || proposta.estado !== "proposta" || proposta.profissionalId !== profissionalId) return { ok: false };
+    const anterior = fechamentoVigente(fin, proposta.pedidoId);
+    if (anterior?.id !== proposta.anteriorId || anterior.estado !== "contestado") return { ok: false };
+    proposta.respostaProfissional = { autorId, aceitar, em };
+    proposta.estado = aceitar ? "declarado" : "recusada";
+    if (aceitar) anterior.estado = "substituido";
+    return { ok: true, fechamento: proposta };
   }
 
   /*
    * Cliente aprova a revisão (nunca por silêncio). Registra o direito de comissão
    * uma vez, com competência fixa na data da aprovação, e a obrigação ao profissional.
    */
-  function aprovarFechamento(fin, { fechamentoId, clienteId, em }) {
+  function aprovarFechamento(fin, { fechamentoId, clienteId, em, aceiteComercial = false }) {
     const fechamento = fin.fechamentos[fechamentoId];
     if (!fechamento) return { ok: false, motivo: "inexistente" };
     if (fechamento.clienteId !== clienteId) return { ok: false, motivo: "sem_permissao" };
+    if (fechamentoVigente(fin, fechamento.pedidoId)?.id !== fechamentoId) return { ok: false, motivo: "revisao_antiga" };
     if (fechamento.estado === "aprovado") return { ok: true, fechamento, repetido: true };
     if (fechamento.estado !== "declarado") return { ok: false, motivo: fechamento.estado };
-    if (politicaPendente(fechamento.composicao) || fechamento.composicao.total <= 0) {
+    const politicaBloqueada = politicaPendente(fechamento.composicao) || fechamento.composicao.total <= 0;
+    if (politicaBloqueada && !aceiteComercial) {
       return { ok: false, motivo: "politica_pendente", fechamento };
     }
     fechamento.estado = "aprovado";
     fechamento.aprovadoEm = em;
+    fechamento.aprovadoPor = clienteId;
+    return { ok: true, fechamento, politicaBloqueada, ...reconhecerObrigacao(fin, fechamento, em) };
+  }
+
+  function reconhecerObrigacao(fin, fechamento, em) {
+    const fechamentoId = fechamento.id;
+    if (pagamentoRegistrado(fin, fechamento.pedidoId)) return {};
+    const anteriores = fin.lancamentos.filter((item) => item.pedidoId === fechamento.pedidoId && !item.revertido
+      && ["comissao_reconhecida", "obrigacao_profissional"].includes(item.tipo));
+    const origem = fin.fechamentos[anteriores[0]?.fechamentoId];
+    if (origem && RUBRICAS.every((r) => origem.composicao.itens[r] === fechamento.composicao.itens[r])) {
+      fechamento.obrigacaoFechamentoId = origem.id;
+      return {};
+    }
     const mes = competencia(em);
+    for (const item of anteriores) {
+      item.revertido = true;
+      lancar(fin, { tipo: item.tipo === "comissao_reconhecida" ? "reversao_comissao" : "reversao_obrigacao",
+        valor: -item.valor, competencia: mes, data: em, pedidoId: fechamento.pedidoId, fechamentoId, reverteId: item.id, contaId: item.contaId });
+    }
+    if (politicaPendente(fechamento.composicao) || fechamento.composicao.total <= 0) return {};
     lancar(fin, { tipo: "comissao_reconhecida", valor: fechamento.composicao.comissao, competencia: mes, data: em, pedidoId: fechamento.pedidoId, fechamentoId, contaId: null });
     lancar(fin, { tipo: "obrigacao_profissional", valor: fechamento.composicao.liquido, competencia: mes, data: em, pedidoId: fechamento.pedidoId, fechamentoId, contaId: fechamento.profissionalId });
-    return { ok: true, fechamento };
+    return { comissaoReconhecida: true };
   }
 
   function contestarFechamento(fin, { fechamentoId, clienteId, em, motivo }) {
     const fechamento = fin.fechamentos[fechamentoId];
     if (!fechamento) return { ok: false, motivo: "inexistente" };
     if (fechamento.clienteId !== clienteId) return { ok: false, motivo: "sem_permissao" };
-    if (fechamento.estado !== "declarado") return { ok: false, motivo: fechamento.estado };
+    if (fechamentoVigente(fin, fechamento.pedidoId)?.id !== fechamentoId || !["declarado", "aprovado"].includes(fechamento.estado)) return { ok: false, motivo: fechamento.estado };
     fechamento.estado = "contestado";
     fechamento.contestadoEm = em;
     fechamento.motivoContestacao = motivo || null;
@@ -161,6 +209,29 @@
     return lista[lista.length - 1] || null;
   }
 
+  function pagamentoRegistrado(fin, pedidoId) {
+    return cobrancasDe(fin, pedidoId).find((c) => ["confirmada", "liquidada", "estornada"].includes(c.estado)) || null;
+  }
+
+  function impedimentoCobranca(fin, pedidoId) {
+    if (fin.bloqueiosPedido?.[pedidoId]) return "em_analise";
+    if (Object.values(fin.divergencias).some((d) => d.objetoId === pedidoId && d.estado === "aberta" && d.tipo === "confirmacao_inesperada")) return "conciliacao";
+    return null;
+  }
+
+  function bloquearCobranca(fin, pedidoId, bloquear, em) {
+    fin.bloqueiosPedido ||= {};
+    if (!bloquear) {
+      delete fin.bloqueiosPedido[pedidoId];
+      return;
+    }
+    fin.bloqueiosPedido[pedidoId] = true;
+    const cobranca = cobrancaVigente(fin, pedidoId);
+    if (cobranca?.estado !== "pendente") return;
+    if (cobranca.solicitadaEm == null) cancelarCobranca(fin, cobranca.id);
+    else cobranca.invalidadaEm ??= em;
+  }
+
   /*
    * Uma cobrança ativa por obrigação. Se já existir uma pendente ou paga, devolve a
    * mesma. Nova tentativa só depois de expirada, falha ou cancelada (outro ID).
@@ -169,14 +240,23 @@
     if (!["servico", "assinatura"].includes(finalidade)) throw new Error("finalidade inválida");
     if (!Number.isInteger(valor) || valor <= 0) throw new Error("valor inválido");
     const atual = cobrancaVigente(fin, objetoId);
-    if (atual && ["pendente", "confirmada", "liquidada"].includes(atual.estado)) return { ok: true, cobranca: atual, existente: true };
-    if (atual && atual.estado === "estornada") return { ok: false, motivo: "estornada" };
     const fechamento = fin.fechamentos[fechamentoId];
+    const impedimento = finalidade === "servico" && impedimentoCobranca(fin, objetoId);
+    if (impedimento) return { ok: false, motivo: impedimento };
+    if (atual?.invalidadaEm != null && atual.estado === "pendente") {
+      if (em < atual.venceEm) return { ok: false, motivo: "conciliacao" };
+      atual.estado = "expirada";
+    }
+    if (atual && atual.estado === "estornada") return { ok: false, motivo: "estornada" };
     if (finalidade === "servico" && (!fechamento || fechamento.estado !== "aprovado" || fechamento.pedidoId !== objetoId
-      || fechamento.clienteId !== pagadorId || fechamento.composicao.total !== valor)) {
+      || fechamentoVigente(fin, objetoId)?.id !== fechamentoId || fechamento.clienteId !== pagadorId || fechamento.composicao.total !== valor)) {
       return { ok: false, motivo: "fechamento_invalido" };
     }
     if (fechamento && politicaPendente(fechamento.composicao)) return { ok: false, motivo: "politica_pendente" };
+    if (atual && ["pendente", "confirmada", "liquidada"].includes(atual.estado)) {
+      if (atual.fechamentoId !== fechamentoId) return { ok: false, motivo: "cobranca_anterior" };
+      return { ok: true, cobranca: atual, existente: true };
+    }
     const cobranca = {
       id: novoId(fin, "C"), finalidade, objetoId, fechamentoId, valor, pagadorId, recebedorId, tentativa: atual ? atual.tentativa + 1 : 1,
       estado: "pendente", criadaEm: em, venceEm, confirmadaEm: null, liquidadaEm: null, eventoProvedorId: null, solicitadaEm: null,
@@ -190,6 +270,7 @@
     const cobranca = fin.cobrancas[cobrancaId];
     if (!cobranca) return { ok: false, motivo: "inexistente" };
     if (cobranca.pagadorId !== pagadorId) return { ok: false, motivo: "sem_permissao" };
+    if (cobranca.finalidade === "servico" && (impedimentoCobranca(fin, cobranca.objetoId) || cobranca.invalidadaEm != null)) return { ok: false, motivo: "em_analise" };
     if (cobranca.estado !== "pendente") return { ok: false, motivo: cobranca.estado, cobranca };
     if (em >= cobranca.venceEm) {
       cobranca.estado = "expirada";
@@ -258,9 +339,10 @@
         if (!cobranca) return { ok: false, motivo: "cobranca_inexistente", efeitos };
         if (cobranca.estado === "pendente" && em >= cobranca.venceEm) cobranca.estado = "expirada";
         const assinaturaSemPedido = cobranca.finalidade === "assinatura" && cobranca.solicitadaEm == null;
-        if (cobranca.estado !== "pendente" || evento.valor !== cobranca.valor || assinaturaSemPedido) {
+        if (cobranca.estado !== "pendente" || cobranca.invalidadaEm != null || evento.valor !== cobranca.valor || assinaturaSemPedido) {
           // Confirmação inesperada, atrasada, de valor diferente ou após cancelamento: vai à conciliação.
           const item = divergencia(fin, { tipo: "confirmacao_inesperada", cobrancaId: cobranca.id, objetoId: cobranca.objetoId, valor: evento.valor, estadoCobranca: cobranca.estado, eventoId: evento.id, em });
+          if (cobranca.invalidadaEm != null && cobranca.estado === "pendente") cobranca.estado = "expirada";
           efeitos.push({ tipo: "divergencia", divergencia: item, cobranca });
           return { ok: true, efeitos };
         }
@@ -411,9 +493,15 @@
    */
   function extrato(fin, { profissionalId, base = "conclusao", mes }) {
     const linhas = [];
-    const doProfissional = Object.values(fin.fechamentos).filter((item) => item.profissionalId === profissionalId && item.estado === "aprovado");
+    const ids = new Set(fin.lancamentos.filter((l) => l.tipo === "obrigacao_profissional" && !l.revertido).map((l) => l.fechamentoId));
+    const doProfissional = Object.values(fin.fechamentos).filter((item) => {
+      if (item.profissionalId !== profissionalId) return false;
+      const paga = pagamentoRegistrado(fin, item.pedidoId);
+      const fechamentoPago = paga && fin.fechamentos[paga.fechamentoId];
+      return paga ? item.id === (fechamentoPago?.obrigacaoFechamentoId || paga.fechamentoId) : ids.has(item.id);
+    });
     for (const fechamento of doProfissional) {
-      const cobranca = Object.values(fin.cobrancas).find((item) => item.fechamentoId === fechamento.id && ["confirmada", "liquidada", "estornada"].includes(item.estado));
+      const cobranca = pagamentoRegistrado(fin, fechamento.pedidoId);
       const repasse = repasseDoPedido(fin, fechamento.pedidoId);
       const data = base === "conclusao" ? fechamento.aprovadoEm : base === "pagamento" ? (cobranca && cobranca.confirmadaEm) : (repasse && repasse.estado === "confirmado" ? repasse.confirmadoEm : null);
       if (!data || (mes && competencia(data) !== mes)) continue;
@@ -441,8 +529,8 @@
 
   const financeiro = {
     PERCENTUAL_COMISSAO, RUBRICAS, NOMES_RUBRICAS, vazio, garantir, percentual, formatar, competencia, compor, linhasComposicao, politicaPendente,
-    fechamentosDoPedido, fechamentoVigente, declararFechamento, aprovarFechamento, contestarFechamento,
-    cobrancasDe, cobrancaVigente, criarCobranca, solicitarPagamento, expirarCobrancas, cancelarCobranca,
+    fechamentosDoPedido, fechamentoVigente, declararFechamento, revisarFechamento, responderPropostaMediada, aprovarFechamento, contestarFechamento,
+    cobrancasDe, cobrancaVigente, criarCobranca, solicitarPagamento, expirarCobrancas, cancelarCobranca, pagamentoRegistrado, impedimentoCobranca, bloquearCobranca,
     repasseDoPedido, bloquearRepasse, eventoProvedor, solicitarEstorno, decidirEstorno, situacaoDoPedido, extrato, resumo,
   };
   SeuZe.financeiro = financeiro;

@@ -173,30 +173,33 @@ async function journey(h, { newCustomer = false, dispute = false, guaranteeProbe
   });
   await h.step(dispute ? "Contestar, corrigir e pedir nova aprovação" : "Aprovar o fechamento", dispute ? "Bloqueio preservado até correção de R$ 190 e nova aprovação da cliente" : "Aprovação cria uma cobrança identificada de R$ 190", async () => {
     if (dispute) {
-      await h.click("Tem algo errado");
+      await h.contestarValor();
       let s = (await h.state()).sessao;
       const c = values(s.ocorrencias).find(caso => caso.pedidoId === orderId && caso.status === "aberta");
       h.check("Contestação abre protocolo e bloqueia cobrança", Boolean(c?.bloqueios?.cobranca) && ofOrder(s.financeiro?.cobrancas, orderId).length === 0);
       await h.capture("Contestação: nada cobrado");
-      await h.control("Operação ZeTech");
-      const op = h.page.locator("#tela-operacao");
-      const card = op.locator(".operacao-cartao").filter({ hasText: c.protocolo });
-      await h.click("Analisar", card);
-      await card.getByLabel("Mão de obra corrigida (R$)").fill("190");
-      await h.click("Corrigir valor", card);
+      await h.click(/^Abrir conversa d[ao] Lia/, h.page.locator("#barra-demo"));
+      h.check("Lia recebe protocolo e os valores de R$ 190 e R$ 230", [c.protocolo, "R$ 190", "R$ 230"].every(x => (s.mensagens || []).some(m => m.conversa === "profissional" && m.texto.includes(x))));
+      await h.capture("Prestadora recebe a contestação com protocolo");
+      await h.revisarValor("190", "acordo", true);
       s = (await h.state()).sessao;
-      h.check("Operação registra decisão de valor corrigido", s.ocorrencias[c.id].decisao?.codigo === "valor_corrigido");
-      h.check("Correção não substitui aprovação do cliente", ofOrder(s.financeiro?.cobrancas, orderId).length === 0);
-      await h.capture("Operação corrige sem autorizar pelo cliente");
-      h.note("A interface existente registra a composição corrigida pela Operação após mediação. Este ensaio não afirma que o profissional corrigiu sozinho; essa diferença em relação ao texto literal de A04 deve permanecer visível.");
-      await h.finding({ id: "A04-autoria-da-correcao", severity: "info", title: "Autoria da composição corrigida", expected: "A04 menciona correção pelo profissional; avaliar a aderência do caminho de mediação existente", observed: "O caminho executado corrige pela Operação e exige nova aprovação da cliente; não houve edição direta pelo profissional." });
-      await h.control("Cliente");
-      h.check("Cliente recebe nova revisão", /190/.test(await h.readText()) && await visible(h, "Está certo"));
+      const f = ofOrder(s.financeiro.fechamentos, orderId).at(-1);
+      h.check("Lia registra a revisão de R$ 190 com autoria e justificativa", f?.composicao.total === 19000 && f.autor === "profissional" && f.autorId === s.ocorrencias[c.id].partes[1] && f.justificativa === "acordo" && f.anteriorId === c.contestadaId);
+      h.check("Correção conserva protocolo aberto e continua sem cobrança", s.ocorrencias[c.id].proximoPasso === "cliente" && s.ocorrencias[c.id].status !== "resolvida" && ofOrder(s.financeiro.cobrancas, orderId).length === 0);
+      await h.click(/^Voltar para/, h.page.locator("#barra-demo"));
+      h.check("Cliente recebe a nova revisão com a diferença e a justificativa", /Antes: R\$ 230/.test(await h.readText()) && await visible(h, "Aprovar valor revisado"));
       await h.capture("Nova composição aguardando aprovação");
     }
-    await h.click("Está certo");
-    const charge = ofOrder((await h.state()).sessao.financeiro?.cobrancas, orderId).at(-1);
-    h.check("Cobrança nasce somente após aprovação", charge?.valor === 19000);
+    await h.click(dispute ? "Aprovar valor revisado" : "Está certo");
+    const s = (await h.state()).sessao;
+    const charges = ofOrder(s.financeiro?.cobrancas, orderId);
+    h.check("Cobrança nasce somente após aprovação", charges.length === 1 && charges[0].valor === 19000);
+    if (dispute) {
+      const c = ofOrder(s.ocorrencias, orderId)[0];
+      const f = ofOrder(s.financeiro.fechamentos, orderId).at(-1);
+      h.check("Cliente aprova esta revisão e encerra a divergência", f.aprovadoPor === s.pedidos.find(p => p.id === orderId).clienteId && c.decisao?.revisaoId === f.id && c.status === "resolvida");
+      h.check("Conclusão física registrada uma única vez", s.eventos.filter(e => e.pedidoId === orderId && e.tipo === "conclusao_fisica").length === 1);
+    }
   });
   await h.step("Pagar, confirmar repasse e avaliar", "Cobrança liquidada única, comissão R$ 28,50, repasse R$ 161,50 e avaliação elegível", async () => {
     await pay(h);

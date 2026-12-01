@@ -12,6 +12,8 @@ const config = require("../public/js/config.js");
 const clock = require("../public/js/clock.js");
 const dialog = require("../public/js/dialog.js");
 const cenarios = require("../public/js/cenarios.js");
+const armazenamento = require("../public/js/armazenamento.js");
+const store = require("../public/js/store.js");
 
 class Conversa {
   constructor(perfil = "mariana") {
@@ -39,6 +41,21 @@ class Conversa {
 
   textos(conversa) {
     return this.ultimas.filter((item) => item.conversa === conversa && item.autor === "ze").map((item) => item.texto).join("\n");
+  }
+
+  perspectiva(perspectiva) {
+    this.executar({ tipo: "sistema", acao: "perspectiva", perspectiva });
+  }
+
+  responderValor(id, resposta, token = this.ultimas.find((m) => m.flow?.id === id)?.flow.token) {
+    assert.ok(token, id);
+    return this.executar({ tipo: "flow_concluir", flowToken: token, resposta });
+  }
+
+  contestar(titulo = "Tem algo errado") {
+    this.tocar(titulo, "cliente");
+    assert.equal(this.responderValor("contestacao_valor", { motivo: "diferente", descricao: "Detalhe temporário da contestação" }).fluxo.aplicado, true);
+    return Object.values(this.sessao.ocorrencias).find((item) => item.motivo === "divergencia_valor");
   }
 
   // Responde aos pedidos ao provedor como o simulador da interface (ids próprios).
@@ -119,17 +136,194 @@ test("percurso 3: contestação do valor abre ocorrência com protocolo e não c
   c.tocar("Outro valor", "profissional");
   c.executar({ tipo: "texto", conversa: "profissional", texto: "230" });
   c.tocar("Só mão de obra", "profissional");
-  c.tocar("Tem algo errado", "cliente");
-  const ocorrencia = Object.values(c.sessao.ocorrencias)[0];
+  const ocorrencia = c.contestar();
   assert.match(ocorrencia.protocolo, /^ZT-\d{4}-\d{4}$/);
   assert.equal(ocorrencia.motivo, "divergencia_valor");
   assert.equal(ocorrencia.bloqueios.cobranca, true);
-  assert.match(c.textos("cliente"), new RegExp(`protocolo ${ocorrencia.protocolo}`));
-  assert.match(c.textos("profissional"), /O pagamento fica pausado/);
+  assert.match(c.textos("cliente"), new RegExp(`Protocolo ${ocorrencia.protocolo}`));
+  assert.match(c.textos("profissional"), /A cobrança desse valor fica pausada/);
   assert.deepEqual(Object.keys(c.sessao.financeiro.cobrancas), [], "nenhuma cobrança enquanto a equipe confere");
   assert.equal(c.pedido(pedido.id).estado, "reserved");
   // A mesma mensagem não aceita mais "Está certo" depois de contestar (o botão fica usado).
   assert.ok(!c.sessao.mensagens.some((item) => item.conversa === "cliente" && !item.usada && item.acoes.some((acao) => acao.titulo === "Está certo")));
+});
+
+test("V6-08: serviço incompleto abre suporte sem confirmar realização nem cobrar", () => {
+  const c = new Conversa();
+  const pedido = c.ateOServico();
+  c.tocar("Concluí", "profissional");
+  c.tocar("Manter R$ 190", "profissional");
+  c.tocar("Só mão de obra", "profissional");
+  c.tocar("Serviço incompleto", "cliente");
+  const [item] = Object.values(c.sessao.ocorrencias);
+  assert.equal(item.motivo, "servico_incompleto");
+  assert.equal(item.bloqueios.cobranca, true);
+  assert.equal(dialog.estadoOperacao(c.sessao, c.agora).casos[0].protocolo, item.protocolo);
+  assert.equal(c.pedido(pedido.id).estado, "reserved");
+  assert.equal(c.sessao.eventos.filter((e) => e.tipo === "realizacao_confirmada" || e.tipo === "valor_aprovado").length, 0);
+  assert.deepEqual(c.sessao.financeiro.lancamentos, []);
+});
+
+test("V6-08: valores iguais e inferiores continuam contestáveis e não recebem aceite automático", () => {
+  for (const total of [190, 175]) {
+    const c = new Conversa();
+    c.ateOServico();
+    c.tocar("Concluí", "profissional");
+    c.tocar("Outro valor", "profissional");
+    c.executar({ tipo: "texto", conversa: "profissional", texto: String(total) });
+    c.tocar("Só mão de obra", "profissional");
+    const r = c.executar({ tipo: "texto", conversa: "cliente", texto: "Quero contestar o valor" });
+    const token = r.saidas.find((m) => m.flow?.id === "contestacao_valor")?.flow.token;
+    assert.ok(token, c.textos("cliente"));
+    assert.equal(c.responderValor("contestacao_valor", { motivo: "calculo" }, token).fluxo.aplicado, true);
+    assert.equal(c.responderValor("contestacao_valor", { motivo: "calculo" }, token).fluxo.aplicado, false);
+    assert.equal(Object.values(c.sessao.ocorrencias).length, 1);
+    assert.equal(Object.values(c.sessao.financeiro.fechamentos)[0].composicao.total, total * 100);
+    assert.deepEqual(c.sessao.financeiro.cobrancas, {});
+  }
+});
+
+test("V6-08: ajuste na reserva exige aceite e reaparece no fechamento sem liberar rubricas D1", () => {
+  const c = new Conversa();
+  const pedido = c.ateOServico();
+  c.perspectiva("profissional");
+  c.executar({ tipo: "texto", conversa: "profissional", texto: "Quero propor mão de obra 190 e adicional 40" });
+  c.tocar("Enviar proposta", "profissional");
+  const ajuste = Object.values(c.sessao.propostas).at(-1);
+  assert.equal(ajuste.estado, "enviada");
+  assert.ok(!c.pedido(pedido.id).acordoId);
+  c.perspectiva("cliente");
+  c.tocar("Aceitar ajuste", "cliente");
+  assert.equal(c.pedido(pedido.id).acordoId, ajuste.id);
+  c.perspectiva("profissional");
+  c.executar({ tipo: "texto", conversa: "profissional", texto: "Concluí" });
+  c.tocar("Manter R$ 190", "profissional");
+  c.tocar("Enviar composição", "profissional");
+  const fechamento = Object.values(c.sessao.financeiro.fechamentos)[0];
+  assert.equal(fechamento.acordoId, ajuste.id);
+  assert.equal(fechamento.acordado, 23000);
+  c.perspectiva("cliente");
+  const caso = c.contestar();
+  c.perspectiva("profissional");
+  c.tocar("Corrigir valor", "profissional");
+  const f = c.ultimas.find((m) => m.flow?.id === "revisao_valor");
+  assert.equal(f.flow.dadosIniciais.adicionais, "40");
+  c.responderValor("revisao_valor", { ...f.flow.dadosIniciais, maoDeObra: "185", justificativa: "erro" });
+  c.perspectiva("cliente");
+  c.tocar("Aprovar valor revisado", "cliente");
+  const revisao = Object.values(c.sessao.financeiro.fechamentos).at(-1);
+  assert.equal(revisao.composicao.itens.adicionais, 4000);
+  assert.equal(revisao.composicao.total, 22500);
+  assert.equal(revisao.acordoId, ajuste.id);
+  assert.equal(c.sessao.ocorrencias[caso.id].status, "resolvida");
+  assert.deepEqual(c.sessao.financeiro.lancamentos, []);
+  assert.deepEqual(c.sessao.financeiro.cobrancas, {});
+});
+
+test("V6-08: persistência conserva o caso, histórico, rubricas e um lembrete por revisão e etapa", () => {
+  const c = new Conversa();
+  const pedido = c.ateOServico();
+  c.tocar("Concluí", "profissional");
+  c.tocar("Manter R$ 190", "profissional");
+  c.tocar("Só mão de obra", "profissional");
+  const caso = c.contestar();
+  const salvo = () => armazenamento.limpar({ ...store.projecao(c.sessao), versao: armazenamento.VERSAO });
+  assert.ok(!JSON.stringify(salvo()).includes("Detalhe temporário"));
+  c.agora += 15 * clock.MINUTO;
+  c.executar({ tipo: "prazos" });
+  assert.match(c.textos("profissional"), /Lembrete/);
+  assert.equal(salvo().financeiro.bloqueiosPedido[pedido.id], true);
+  c.sessao = store.sessaoDeDados(salvo());
+  c.executar({ tipo: "prazos" });
+  assert.equal(c.sessao.eventos.filter((e) => e.tipo === "lembrete_fechamento").length, 1);
+  c.perspectiva("profissional");
+  c.executar({ tipo: "retomar", conversa: "profissional" });
+  c.tocar("Justificar valor", "profissional");
+  const token = c.ultimas.find(m => m.flow?.id === "revisao_valor").flow.token;
+  assert.equal(c.responderValor("revisao_valor", { justificativa: "escopo" }, token).fluxo.aplicado, true);
+  assert.equal(c.responderValor("revisao_valor", { justificativa: "escopo" }, token).fluxo.aplicado, false);
+  c.agora += 15 * clock.MINUTO;
+  c.executar({ tipo: "prazos" });
+  assert.match(c.textos("cliente"), /Lembrete/);
+  c.sessao = store.sessaoDeDados(salvo());
+  c.executar({ tipo: "prazos" });
+  const lembretes = c.sessao.eventos.filter((e) => e.tipo === "lembrete_fechamento");
+  assert.deepEqual(lembretes.map((e) => e.protocolo), [caso.protocolo, caso.protocolo]);
+  assert.equal(new Set(lembretes.map((e) => e.revisaoId)).size, 2);
+  assert.equal(c.sessao.ocorrencias[caso.id].proximoPasso, "cliente");
+  assert.deepEqual(c.sessao.financeiro.cobrancas, {});
+});
+
+test("V6-08: preserva Pix e repasse ao reabrir antes ou depois da transferência", () => {
+  for (const repassado of [false, true]) {
+    const c = new Conversa();
+    c.ateOServico();
+    c.tocar("Concluí", "profissional");
+    c.tocar("Manter R$ 190", "profissional");
+    c.tocar("Só mão de obra", "profissional");
+    const caso = c.contestar();
+    c.perspectiva("profissional");
+    c.tocar("Justificar valor", "profissional");
+    c.responderValor("revisao_valor", { justificativa: "escopo" });
+    c.perspectiva("cliente");
+    c.tocar("Aprovar valor revisado", "cliente");
+    const [pix] = Object.values(c.sessao.financeiro.cobrancas);
+    c.executar({ tipo: "pagamento", acao: "pagar", cobrancaId: pix.id });
+    c.executar({ tipo: "provedor", evento: { id: "Pv-1", tipo: "pagamento_confirmado", cobrancaId: pix.id, valor: pix.valor } });
+    c.executar({ tipo: "provedor", evento: { id: "Pv-2", tipo: "liquidado", cobrancaId: pix.id } });
+    const [repasse] = Object.values(c.sessao.financeiro.repasses);
+    if (repassado) c.executar({ tipo: "provedor", evento: { id: "Pv-3", tipo: "repasse_confirmado", repasseId: repasse.id, valor: repasse.valor } });
+    const lancamentos = c.sessao.financeiro.lancamentos;
+    c.executar({ tipo: "texto", conversa: "cliente", texto: "meu protocolo" });
+    c.tocar(caso.protocolo, "cliente");
+    assert.equal(c.responderValor("contestacao_valor", { motivo: "outro" }).fluxo.aplicado, true);
+    const reaberto = c.sessao.ocorrencias[caso.id];
+    assert.equal(reaberto.protocolo, caso.protocolo);
+    assert.deepEqual(reaberto.bloqueios, { cobranca: false, repasse: !repassado });
+    assert.ok(reaberto.decisao.revisaoId && reaberto.historico.some((h) => h.acao === "reaberta" && h.fundamento === "outro" && h.autorId === caso.autorId));
+    assert.match(c.textos("cliente"), new RegExp(`Recibo de teste RC-${pix.id}`));
+    assert.equal(c.sessao.financeiro.cobrancas[pix.id].estado, "liquidada");
+    assert.equal(c.sessao.financeiro.repasses[repasse.id].estado, repassado ? "confirmado" : "bloqueado");
+    assert.deepEqual(c.sessao.financeiro.lancamentos, lancamentos);
+    c.perspectiva("operacao");
+    const operacao = { tipo: "operacao", ocorrenciaId: caso.id, versaoCaso: reaberto.versao, fechamentoId: reaberto.revisaoId, justificativa: "conciliacao" };
+    assert.equal(c.executar({ ...operacao, acao: "encaminhar_financeiro" }).fluxo.ok, true);
+    const encaminhado = c.sessao.ocorrencias[caso.id];
+    assert.equal(encaminhado.proximoPasso, "financeiro");
+    assert.deepEqual(c.sessao.financeiro.lancamentos, lancamentos);
+    assert.equal(c.executar({ ...operacao, versaoCaso: encaminhado.versao, acao: "retomar_mediacao" }).fluxo.ok, true);
+    assert.equal(c.sessao.ocorrencias[caso.id].proximoPasso, "operacao");
+  }
+});
+
+test("V6-08: contestação de tentativa em andamento leva confirmação tardia à conciliação", () => {
+  const c = new Conversa();
+  c.ateOServico();
+  c.tocar("Concluí", "profissional");
+  c.tocar("Manter R$ 190", "profissional");
+  c.tocar("Só mão de obra", "profissional");
+  c.tocar("Está certo", "cliente");
+  const [pix] = Object.values(c.sessao.financeiro.cobrancas);
+  c.executar({ tipo: "pagamento", acao: "pagar", cobrancaId: pix.id });
+  const caso = c.contestar("Contestar valor");
+  assert.equal(c.sessao.financeiro.cobrancas[pix.id].estado, "pendente");
+  assert.ok(c.sessao.financeiro.cobrancas[pix.id].invalidadaEm);
+  assert.match(c.textos("cliente"), /Pix anterior já foi solicitado/);
+  c.executar({ tipo: "provedor", evento: { id: "p-tardio", tipo: "pagamento_confirmado", cobrancaId: pix.id, valor: pix.valor } });
+  assert.equal(Object.values(c.sessao.financeiro.divergencias)[0].tipo, "confirmacao_inesperada");
+  assert.ok(!c.sessao.financeiro.lancamentos.some((l) => l.tipo === "pagamento_recebido"));
+  c.perspectiva("profissional");
+  c.tocar("Justificar valor", "profissional");
+  c.responderValor("revisao_valor", { justificativa: "escopo" });
+  c.perspectiva("cliente");
+  c.tocar("Aprovar valor revisado", "cliente");
+  assert.equal(c.sessao.ocorrencias[caso.id].status, "resolvida");
+  assert.equal(Object.values(c.sessao.financeiro.cobrancas).length, 1, "aguarda conciliação mesmo após o aceite comercial");
+  assert.equal(c.sessao.financeiro.lancamentos.filter((l) => l.tipo === "comissao_reconhecida").length, 1);
+  c.perspectiva("operacao");
+  const [divergencia] = Object.values(c.sessao.financeiro.divergencias);
+  c.executar({ tipo: "operacao", acao: "conciliar", divergenciaId: divergencia.id });
+  assert.deepEqual(Object.values(c.sessao.financeiro.cobrancas).map((item) => item.estado), ["expirada", "pendente"]);
 });
 
 test("cobrança de teste vencida gera outra tentativa, com outro id e o mesmo valor", () => {
@@ -182,29 +376,47 @@ test("pagamento só pela conta do cliente do pedido", () => {
 
 // ---------- Operação ZeTech ----------
 
-test("percurso 3 até o fim: a equipe analisa, corrige o valor e o cliente aprova a nova composição", () => {
+test("V6-08 mediação: justificativa de R$ 230, divergência e aceites de prestador e cliente", () => {
   const c = new Conversa();
   const pedido = c.ateOServico();
   c.tocar("Concluí", "profissional");
   c.tocar("Outro valor", "profissional");
   c.executar({ tipo: "texto", conversa: "profissional", texto: "230" });
   c.tocar("Só mão de obra", "profissional");
-  c.tocar("Tem algo errado", "cliente");
-  const caso = Object.values(c.sessao.ocorrencias)[0];
+  const caso = c.contestar();
+  c.perspectiva("profissional");
+  c.tocar("Justificar valor", "profissional");
+  c.responderValor("revisao_valor", { justificativa: "escopo" });
+  const justificada = Object.values(c.sessao.financeiro.fechamentos).at(-1);
+  assert.equal(justificada.composicao.total, 23000);
+  assert.equal(justificada.anteriorId, caso.contestadaId);
+  c.perspectiva("cliente");
+  c.tocar("Continuo sem concordar", "cliente");
   let painel = dialog.estadoOperacao(c.sessao, c.agora, config);
   assert.equal(painel.casos[0].protocolo, caso.protocolo);
-  c.executar({ tipo: "sistema", acao: "perspectiva", perspectiva: "operacao" });
-  assert.equal(c.executar({ tipo: "operacao", acao: "analisar", ocorrenciaId: caso.id }).fluxo.ok, true);
-  assert.ok(c.sessao.mensagens.some((item) => item.conversa === "cliente" && /Estou conferindo o caso .* O pagamento desse pedido está pausado/.test(item.texto)));
-  assert.equal(c.executar({ tipo: "operacao", acao: "decidir", ocorrenciaId: caso.id, decisao: "valor_corrigido" }).fluxo.ok, false, "corrigir sem valor não decide");
-  c.executar({ tipo: "operacao", acao: "decidir", ocorrenciaId: caso.id, decisao: "valor_corrigido", maoDeObra: 190 });
-  assert.equal(c.sessao.ocorrencias[caso.id].status, "resolvida");
-  assert.equal(c.sessao.ocorrencias[caso.id].decisao.autor, "operador");
-  c.tocar("Está certo", "cliente");
+  c.perspectiva("operacao");
+  const proposta = { tipo: "operacao", acao: "propor_mediacao", ocorrenciaId: caso.id, versaoCaso: painel.casos[0].versaoCaso, fechamentoId: justificada.id,
+    maoDeObra: "190", materiais: "0", deslocamento: "0", adicionais: "0", desconto: "0", justificativa: "conciliacao" };
+  assert.equal(c.executar({ tipo: "operacao", acao: "decidir", ocorrenciaId: caso.id, decisao: "valor_corrigido" }).fluxo.ok, false);
+  assert.equal(c.executar(proposta).fluxo.ok, true);
+  assert.equal(c.executar(proposta).fluxo.ok, false, "proposta repetida é obsoleta");
+  const mediada = Object.values(c.sessao.financeiro.fechamentos).at(-1);
+  assert.equal(mediada.autor, "operador");
+  assert.equal(mediada.estado, "proposta");
+  assert.deepEqual(c.sessao.financeiro.cobrancas, {});
+  c.perspectiva("profissional");
+  c.tocar("Aceitar proposta da ZeTech", "profissional");
+  assert.equal(c.sessao.financeiro.fechamentos[mediada.id].respostaProfissional.autorId, caso.partes[1]);
+  assert.equal(c.sessao.ocorrencias[caso.id].proximoPasso, "cliente");
+  assert.deepEqual(c.sessao.financeiro.cobrancas, {});
+  c.perspectiva("cliente");
+  c.tocar("Aprovar valor revisado", "cliente");
   assert.equal(c.pedido(pedido.id).estado, "completed");
   assert.equal(Object.values(c.sessao.financeiro.cobrancas)[0].valor, 19000, "cobra o valor corrigido");
   painel = dialog.estadoOperacao(c.sessao, c.agora, config);
   assert.equal(painel.casos[0].status, "resolvida");
+  assert.equal(c.sessao.ocorrencias[caso.id].decisao.autorId, caso.autorId);
+  assert.equal(c.sessao.eventos.filter((e) => e.tipo === "conclusao_fisica").length, 1);
 });
 
 test("cadastro profissional é reconhecido por mensagens naturais e oferece acesso separado", () => {
@@ -576,7 +788,7 @@ test("D1: fechamento com material guarda a composição sem criar cobrança ou c
   assert.equal(fechamento.composicao.itens.materiais, 4000);
   c.tocar("Está certo", "cliente");
   assert.match(c.textos("cliente"), /política.*pendente/i);
-  assert.equal(c.pedido(pedido.id).estado, "reserved");
+  assert.equal(c.pedido(pedido.id).estado, "completed", "o serviço é confirmado com o aceite comercial explícito");
   assert.deepEqual(Object.values(c.sessao.financeiro.cobrancas), []);
   assert.deepEqual(c.sessao.financeiro.lancamentos, []);
 });

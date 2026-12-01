@@ -17,6 +17,9 @@
   const contasDemo = dep("contasDemo", "./data/contas-demo.js");
   const definicoes = dep("definicoesFlows", "./data/flows.js");
   const acesso = dep("acesso", "./negocio/acesso.js");
+  const financeiro = dep("financeiro", "./negocio/financeiro.js");
+  const ocorrencias = dep("ocorrencias", "./negocio/ocorrencias.js");
+  const model = dep("model", "./model.js");
 
   // Limites da plataforma (seção 6.1).
   const LIMITES = Object.freeze({
@@ -29,7 +32,8 @@
     "CheckboxGroup", "ChipsSelector", "OptIn", "EmbeddedLink", "NavigationList"]);
   // "senha": campo de senha da demonstração (V5); nunca chega ao diálogo em claro.
   const ENTRADAS = Object.freeze(["text", "email", "number", "passcode", "senha"]);
-  const FORMATOS = Object.freeze(["nome", "email", "livre"]);
+  const FORMATOS = Object.freeze(["nome", "email", "livre", "moeda"]);
+  const MOEDA = /^\d{1,4}(?:[,.]\d{1,2})?$/;
   // Nome: 2 a 60 caracteres, só letras, espaços, apóstrofo e hífen (9.2).
   const NOME = /^(?=.{2,60}$)\p{L}[\p{L}' -]*$/u;
   const EMAIL = /^[^\s@]{1,64}@[^\s@.]+(\.[^\s@.]+)+$/;
@@ -52,6 +56,7 @@
     if (componente.formato === "nome" && !NOME.test(String(texto))) return "Digite seu nome";
     if (componente.formato === "email" && (String(texto).length > 120 || !EMAIL.test(String(texto)))) return "E-mail inválido";
     if (componente.formato === "livre" && String(texto).length > (componente.maximo || 60)) return `Até ${componente.maximo || 60} caracteres`;
+    if (componente.formato === "moeda" && (typeof texto !== "string" || !MOEDA.test(texto))) return "Confira o valor em reais";
     return "";
   }
 
@@ -256,6 +261,20 @@
     return ["senha", "confirmacao", "codigo", "novaSenha", "novaConfirmacao"].some((campo) => resposta[campo] !== undefined);
   }
 
+  function comporRevisao(resposta, atual, manter) {
+    if (!Object.hasOwn(ocorrencias.JUSTIFICATIVAS, resposta.justificativa)) return { ok: false, erro: "Escolha uma justificativa", campo: "justificativa" };
+    if (manter) return { ok: true, composicao: atual };
+    const itens = {};
+    for (const campo of financeiro.RUBRICAS) {
+      const erro = erroDoCampo({ formato: "moeda", obrigatorio: true }, resposta[campo]);
+      if (erro) return { ok: false, erro, campo };
+      itens[campo] = Math.round(Number(resposta[campo].trim().replace(",", ".")) * 100);
+    }
+    if (!model.valorValido(itens.maoDeObra / 100)) return { ok: false, erro: "Entre R$ 50 e R$ 2.000", campo: "maoDeObra" };
+    if (itens.desconto > itens.maoDeObra + itens.deslocamento + itens.adicionais) return { ok: false, erro: "Desconto maior que o serviço", campo: "desconto" };
+    return { ok: true, composicao: financeiro.compor(itens) };
+  }
+
   function credencialPronta(credencial) {
     return Boolean(credencial && Number.isInteger(credencial.iteracoes) && typeof credencial.sal === "string" && typeof credencial.verificador === "string");
   }
@@ -273,6 +292,12 @@
     const falha = (erro, campo) => ({ ok: false, erro, campo });
     const regioes = catalogo.ordemRegioes;
     switch (definicao.id) {
+      case "contestacao_valor":
+        if (!Object.hasOwn(ocorrencias.MOTIVOS_VALOR, resposta.motivo)) return falha("Escolha um motivo", "motivo");
+        if (resposta.descricao != null && (typeof resposta.descricao !== "string" || resposta.descricao.length > 120)) return falha("Até 120 caracteres", "descricao");
+        return { ok: true };
+      case "revisao_valor":
+        return Object.hasOwn(ocorrencias.JUSTIFICATIVAS, resposta.justificativa) ? { ok: true } : falha("Escolha uma justificativa", "justificativa");
       case "cadastro_cliente": {
         const digitados = falhaDosDigitados(resposta, true, true);
         if (digitados) return digitados;
@@ -332,7 +357,7 @@
 
   const flows = {
     LIMITES, SENHA_MAX, COMPONENTES, erroDoCampo, errosDaDefinicao, errosDeTodas, dadosCompletos, preencher, componentesVisiveis, opcoesDe, linhasDe,
-    valorInicial, telaPorId, validarTela, montarResposta, validarResposta, caminho, semTextoDeSenha, rascunhoProfissional,
+    valorInicial, telaPorId, validarTela, montarResposta, validarResposta, caminho, semTextoDeSenha, rascunhoProfissional, comporRevisao,
   };
   SeuZe.flows = flows;
   if (typeof module === "object" && module.exports) module.exports = flows;

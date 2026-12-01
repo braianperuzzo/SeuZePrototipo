@@ -21,7 +21,6 @@
   const eventos = dep("eventos", "../negocio/eventos.js");
   const assinaturas = dep("assinaturas", "../negocio/assinaturas.js");
   const avaliacoes = dep("avaliacoes", "../negocio/avaliacoes.js");
-  const model = dep("model", "../model.js");
 
   const MINUTO = 60 * 1000;
   const formatar = (centavos) => financeiro.formatar(centavos);
@@ -56,11 +55,31 @@
       const casos = Object.values(ctx.s.ocorrencias || {}).sort((a, b) => b.abertaEm - a.abertaEm).map((caso) => {
         const pedido = caso.pedidoId ? pedidoPorId(ctx, caso.pedidoId) : null;
         const fechamento = pedido ? financeiro.fechamentoVigente(fin, pedido.id) : null;
+        const acordo = ctx.s.propostas?.[fechamento?.acordoId || pedido?.acordoId];
+        const situacao = pedido && financeiro.situacaoDoPedido(fin, pedido.id);
         return {
           id: caso.id, protocolo: caso.protocolo, status: caso.status, motivo: caso.motivo, motivoTexto: ocorrencias.MOTIVOS[caso.motivo] || caso.motivo,
           pedidoId: caso.pedidoId, cliente: pedido ? nomeDaConta(ctx, pedido.clienteId) : null,
           profissional: pedido && pessoa(ctx, pedido.profissionalId) ? pessoa(ctx, pedido.profissionalId).nome : null,
-          valor: fechamento ? formatar(fechamento.composicao.total) : null, maoDeObra: fechamento ? fechamento.composicao.itens.maoDeObra / 100 : null,
+          valor: fechamento ? formatar(fechamento.composicao.total) : null,
+          fechamentoId: fechamento?.id, versaoCaso: caso.versao ?? 0, fase: caso.proximoPasso,
+          motivoValor: ocorrencias.MOTIVOS_VALOR[caso.motivoValor], descricao: caso.descricaoTemporaria,
+          acordo: fechamento?.acordado != null ? formatar(fechamento.acordado) : null,
+          itensAcordados: acordo && financeiro.linhasComposicao(financeiro.compor({ ...acordo.termos?.itens, maoDeObra: acordo.maoDeObra })),
+          execucao: caso.motivo === "servico_incompleto" && caso.status !== "resolvida" ? "Cliente informou serviço incompleto"
+            : pedido?.estado === "completed" ? "Confirmada pelo cliente" : fechamento ? "Término informado pelo prestador" : "Sem término informado",
+          pagamento: situacao?.cobranca?.estado, repasse: situacao?.repasse?.estado, itens: fechamento?.composicao.itens,
+          trataPagamento: situacao?.cobranca?.solicitadaEm != null || (pedido && Boolean(financeiro.pagamentoRegistrado(fin, pedido.id))),
+          podeRetomarMediacao: fechamento?.estado === "contestado",
+          revisoes: caso.motivo === "divergencia_valor" && financeiro.fechamentosDoPedido(fin, caso.pedidoId).map((f) => ({
+            rev: f.rev, estado: f.estado, valor: formatar(f.composicao.total), linhas: financeiro.linhasComposicao(f.composicao),
+            autor: f.autor, justificativa: ocorrencias.JUSTIFICATIVAS[f.justificativa], aceitePro: f.respostaProfissional?.aceitar, aceiteCliente: f.aprovadoEm != null,
+          })),
+          historico: caso.motivo === "divergencia_valor" && caso.historico.filter((h) => ["reaberta", "manifestacao_operacao", "orientar_revisao", "solicitar_esclarecimentos", "encaminhar_financeiro", "retomar_mediacao"].includes(h.acao)).map((h) => ({
+            acao: h.acao, autor: h.autor, motivo: ocorrencias.JUSTIFICATIVAS[h.fundamento] || ocorrencias.MOTIVOS_VALOR[h.fundamento],
+          })),
+          atrasado: ["prestador", "cliente", "aceite_prestador"].includes(caso.proximoPasso) && ctx.agora - caso.atualizadaEm >= ctx.config.PRAZOS.RESPOSTA_PEDIDO_MIN * MINUTO,
+          lembrete: caso.lembretes?.includes(`${caso.proximoPasso}:${caso.revisaoId}`),
           bloqueios: caso.bloqueios, decisao: caso.decisao ? (ocorrencias.DECISOES[caso.decisao.codigo] || {}).titulo || caso.decisao.codigo : null,
           abertaEm: caso.abertaEm, devolucaoDecidida: caso.motivo === "devolucao" && !Object.values(fin.estornos).some((e) =>
             e.cobrancaId === financeiro.cobrancaVigente(fin, caso.pedidoId)?.id && e.estado === "em_analise"),
@@ -75,7 +94,7 @@
         minutos: Math.round((ctx.agora - pedido.atualizadoEm) / MINUTO),
       }));
       for (const f of Object.values(fin.fechamentos)) {
-        if (f.estado !== "declarado" || ctx.agora - f.declaradoEm < prazo) continue;
+        if (f.estado !== "declarado" || ctx.agora - f.declaradoEm < prazo || ocorrencias.financeiraDoPedido(ctx.s, f.pedidoId)) continue;
         const pedido = pedidoPorId(ctx, f.pedidoId);
         if (pedido) semResposta.push({ pedidoId: pedido.id, cliente: nomeDaConta(ctx, pedido.clienteId), profissional: pessoa(ctx, pedido.profissionalId)?.nome,
           fechamentoId: f.id, avisado: f.lembradoEm != null, minutos: Math.floor((ctx.agora - f.declaradoEm) / MINUTO) });
@@ -90,7 +109,7 @@
         repassesFalhos: Object.values(fin.repasses).filter((r) => r.estado === "falhou" && !r.bloqueado),
         indicadores: {
           mes, funil, assinaturasAtivas: ativas,
-          comissaoReconhecida: formatar(totais.comissao_reconhecida || 0), recebido: formatar(totais.pagamento_recebido || 0), devolvido: formatar(-(totais.estorno_pagamento || 0)),
+          comissaoReconhecida: formatar((totais.comissao_reconhecida || 0) + (totais.reversao_comissao || 0)), recebido: formatar(totais.pagamento_recebido || 0), devolvido: formatar(-(totais.estorno_pagamento || 0)),
           repassado: formatar(totais.repasse || 0), mensalidades: formatar(totais.mensalidade_recebida || 0),
         },
       };
@@ -110,6 +129,16 @@
           return analisar(ctx, entrada.ocorrenciaId);
         case "decidir":
           return decidir(ctx, entrada);
+        case "propor_mediacao":
+        case "orientar_revisao":
+        case "solicitar_esclarecimentos":
+        case "encaminhar_financeiro":
+        case "retomar_mediacao":
+        case "registrar_manifestacao": {
+          const caso = ctx.s.ocorrencias?.[entrada.ocorrenciaId];
+          const pedido = caso && pedidoPorId(ctx, caso.pedidoId);
+          return caso?.motivo === "divergencia_valor" && pedido && pag().mediar(ctx, pedido, caso, entrada);
+        }
         case "reenviar_repasse": {
           const fin = financeiro.garantir(ctx.s);
           const r = fin.repasses[entrada.repasseId];
@@ -162,29 +191,26 @@
     function analisar(ctx, ocorrenciaId) {
       const caso = ctx.s.ocorrencias && ctx.s.ocorrencias[ocorrenciaId];
       if (!caso || caso.status !== "aberta") return false;
+      if (caso.motivo === "divergencia_valor" && caso.proximoPasso === "prestador") return false;
       ocorrencias.transicionar(ctx.s, { ocorrenciaId, status: "em_analise", autor: "operador", em: ctx.agora, proximoPasso: "falar_com_partes" });
+      if (caso.motivo === "divergencia_valor") caso.proximoPasso = "operacao";
       const pedido = caso.pedidoId ? pedidoPorId(ctx, caso.pedidoId) : null;
       if (pedido) {
         const item = pessoa(ctx, pedido.profissionalId);
         // Só diz que o repasse está pausado quando o bloqueio existe de fato.
-        const pausa = caso.bloqueios.repasse || caso.bloqueios.cobranca ? " O pagamento desse pedido está pausado enquanto isso." : "";
+        const pausa = caso.bloqueios.cobranca ? " A cobrança deste pedido está pausada." : caso.bloqueios.repasse ? " O repasse deste pedido está pausado." : "";
         avisarEquipe(ctx, "cliente", pedido, `Estou conferindo o caso ${caso.protocolo} com ${item ? kit.oNome(item) : "o profissional"}.${pausa}`);
         avisarEquipe(ctx, "profissional", pedido, `Estou conferindo o caso ${caso.protocolo}, do pedido de ${nomeDaConta(ctx, pedido.clienteId).split(" ")[0]}.${pausa}`);
       }
       return true;
     }
 
-    /*
-     * Decisão com autor e fundamento. Para divergência de valor:
-     * - valor_mantido: a mesma composição volta para o cliente aprovar;
-     * - valor_corrigido: nova composição com a mão de obra informada pela equipe.
-     */
-    function decidir(ctx, { ocorrenciaId, decisao, maoDeObra }) {
+    function decidir(ctx, { ocorrenciaId, decisao }) {
       const caso = ctx.s.ocorrencias && ctx.s.ocorrencias[ocorrenciaId];
       if (!caso || caso.status === "resolvida" || !ocorrencias.DECISOES[decisao]) return false;
+      if (caso.motivo === "divergencia_valor" || ["valor_corrigido", "valor_mantido", "valor_aceito"].includes(decisao)) return false;
       const pedido = caso.pedidoId ? pedidoPorId(ctx, caso.pedidoId) : null;
       const fin = financeiro.garantir(ctx.s);
-      const fechamento = pedido ? financeiro.fechamentoVigente(fin, pedido.id) : null;
       if (caso.motivo === "contestacao_avaliacao") {
         if (!["nota_confirmada", "nota_pedido_incorreto"].includes(decisao) || !pedido) return false;
         const nota = avaliacoes.doPedido(ctx.s, pedido.id);
@@ -196,7 +222,6 @@
         }
         avaliacoes.moderar(ctx.s, { avaliacaoId: nota.id, manter: decisao === "nota_confirmada", autor: "operador", fundamento: decisao, em: ctx.agora });
       } else if (["nota_confirmada", "nota_pedido_incorreto"].includes(decisao)) return false;
-      if (decisao === "valor_corrigido" && (!model.valorValido(maoDeObra) || maoDeObra * 100 < (fechamento?.composicao.itens.desconto || 0))) return false;
       if (caso.motivo === "devolucao") {
         const cobranca = pedido && financeiro.cobrancaVigente(fin, pedido.id);
         const estorno = Object.values(fin.estornos).find((item) => item.cobrancaId === cobranca?.id && item.estado === "em_analise");
@@ -205,10 +230,6 @@
         const aprovado = decisao === "estorno_integral";
         if (estorno) financeiro.decidirEstorno(fin, { estornoId: estorno.id, aprovado, autor: "operador", fundamento: decisao, em: ctx.agora });
         if (aprovado) ctx.provedor.push({ tipo: "estornar", estornoId: estorno.id });
-        else if (estorno) {
-          const { repasse } = financeiro.bloquearRepasse(fin, pedido.id, false);
-          if (repasse?.estado === "pendente") ctx.provedor.push({ tipo: "repasse", repasseId: repasse.id, valor: repasse.valor });
-        }
       } else if (decisao === "estorno_integral") return false;
       ocorrencias.transicionar(ctx.s, { ocorrenciaId, status: "resolvida", autor: "operador", em: ctx.agora, decisao, fundamento: decisao });
       registrar(ctx, "ocorrencia_resolvida", pedido, { para: decisao });
@@ -216,13 +237,8 @@
       if (pedido) {
         avisarEquipe(ctx, "cliente", pedido, `Caso ${caso.protocolo}: ${textos.cliente}`);
         avisarEquipe(ctx, "profissional", pedido, `Caso ${caso.protocolo}: ${textos.profissional}`);
-      }
-      if (pedido && fechamento && pedido.estado === "reserved" && caso.motivo === "divergencia_valor" && ["valor_mantido", "valor_corrigido", "sem_procedencia"].includes(decisao)) {
-        const itens = fechamento.composicao.itens;
-        pag().declarar(ctx, pedido, {
-          maoDeObra: decisao === "valor_corrigido" ? maoDeObra : itens.maoDeObra / 100,
-          materiais: itens.materiais / 100,
-        }, "operador");
+        if (["servico_incompleto", "devolucao"].includes(caso.motivo)) pag().sincronizarBloqueios(ctx, pedido);
+        if (caso.motivo === "servico_incompleto") naConversaDe(ctx, pedido, () => pag().retomar(ctx, pedido));
       }
       return true;
     }
@@ -232,7 +248,9 @@
       const item = fin.divergencias[divergenciaId];
       if (!item || item.estado !== "aberta") return false;
       item.estado = "resolvida";
-      registrar(ctx, "operacao_fim", item.objetoId ? pedidoPorId(ctx, item.objetoId) : null, { para: "conciliada" });
+      const pedido = item.objetoId && pedidoPorId(ctx, item.objetoId);
+      registrar(ctx, "operacao_fim", pedido, { para: "conciliada" });
+      if (pedido && item.tipo === "confirmacao_inesperada") naConversaDe(ctx, pedido, () => pag().retomar(ctx, pedido));
       return true;
     }
 
@@ -240,7 +258,7 @@
       const pedido = pedidoPorId(ctx, pedidoId);
       if (fechamentoId && pedido) {
         const f = financeiro.fechamentoVigente(financeiro.garantir(ctx.s), pedido.id);
-        if (!f || f.id !== fechamentoId || f.estado !== "declarado" || f.lembradoEm != null) return false;
+        if (!f || f.id !== fechamentoId || f.estado !== "declarado" || f.lembradoEm != null || ocorrencias.financeiraDoPedido(ctx.s, pedido.id)) return false;
         f.lembradoEm = ctx.agora;
         avisarEquipe(ctx, "cliente", pedido, "O profissional enviou o valor do atendimento. Você pode conferir ou pedir ajuda à equipe antes de aprovar.");
         naConversaDe(ctx, pedido, () => pag().retomar(ctx, pedido));

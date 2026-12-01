@@ -43,7 +43,7 @@ test("campos de texto só com formato de validação; nenhum TextArea; todo OptI
       for (const componente of tela.componentes) {
         assert.notEqual(componente.tipo, "TextArea");
         if (componente.tipo === "TextInput" && ["text", "email"].includes(componente.entrada)) {
-          assert.ok(["nome", "email", "livre"].includes(componente.formato), `${definicao.id}: ${componente.nome}`);
+          assert.ok(["nome", "email", "livre", "moeda"].includes(componente.formato), `${definicao.id}: ${componente.nome}`);
           digitaveis.add(componente.nome);
         }
         if (componente.tipo === "OptIn") {
@@ -54,7 +54,7 @@ test("campos de texto só com formato de validação; nenhum TextArea; todo OptI
     }
   }
   // V5 (D5): entra o código de recuperação, digitado só na tela de "Esqueci a senha".
-  assert.deepEqual([...digitaveis].sort(), ["codigo", "email", "nome", "referencia"]);
+  assert.deepEqual([...digitaveis].sort(), ["adicionais", "codigo", "desconto", "descricao", "deslocamento", "email", "maoDeObra", "materiais", "nome", "referencia"]);
 });
 
 // V5 (D5): senha oculta, criada pela pessoa, com confirmação; nunca chega ao diálogo em claro.

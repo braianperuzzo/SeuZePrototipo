@@ -451,6 +451,8 @@
       corpo.appendChild(el("p", "pagamento-recibo", `Recibo de teste ${dados.recibo} · ${dados.valorTexto} · SEM VALOR FINANCEIRO`));
     } else if (dados.estado === "estornada") {
       corpo.appendChild(el("p", "pagamento-estado", "Pagamento de teste estornado."));
+    } else if (dados.emAnalise) {
+      corpo.appendChild(el("p", "pagamento-estado", "Este Pix está em análise. Confira a atualização na conversa."));
     } else if (dados.finalidade === "assinatura" && dados.estado === "cancelada") {
       corpo.appendChild(el("p", "pagamento-estado", "Adesão cancelada. Este código de teste foi encerrado."));
     } else if (dados.finalidade === "assinatura" && dados.estado === "pendente" && dados.solicitadaEm != null) {

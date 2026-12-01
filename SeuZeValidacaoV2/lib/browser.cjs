@@ -72,7 +72,7 @@ function createHarness({ page, result, outputDir, artifactDir }) {
       await page.waitForTimeout(15);
       if (await page.evaluate(() => window.SeuZe.app.filasVazias())) {
         await page.clock.runFor(500);
-        return;
+        if (await page.evaluate(() => window.SeuZe.app.filasVazias())) return;
       }
       await page.clock.runFor(2100);
     }
@@ -136,6 +136,22 @@ function createHarness({ page, result, outputDir, artifactDir }) {
       return !flow?.open || !button || button.getAttribute("aria-busy") !== "true";
     }, null, { timeout: 20000 });
     await h.settle();
+  };
+  h.contestarValor = async (motivo = "diferente") => {
+    await h.click("Tem algo errado");
+    await h.click("Contestar valor");
+    await page.locator("#flow").getByLabel("Motivo", { exact: true }).selectOption(motivo);
+    await h.finishFlow("Registrar");
+  };
+  h.revisarValor = async (maoDeObra, justificativa, capturar = false) => {
+    await h.click(maoDeObra == null ? "Justificar valor" : "Corrigir valor");
+    await h.click("Abrir revisão");
+    const flow = page.locator("#flow");
+    if (maoDeObra != null) await flow.getByLabel("Mão de obra (R$)").fill(maoDeObra);
+    await flow.getByLabel("Justificativa", { exact: true }).selectOption(justificativa);
+    await h.finishFlow("Conferir revisão");
+    if (capturar) await h.capture("Prestadora confere a composição antes do envio");
+    await h.finishFlow("Enviar revisão");
   };
   h.closeRecovery = async () => {
     const modal = page.locator("#confirmar");

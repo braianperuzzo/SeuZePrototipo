@@ -318,7 +318,7 @@
   function limparProposta(p) {
     if (!p || !ehCodigo(p.id) || !ehCodigo(p.pedidoId) || !ehInteiro(p.maoDeObra)) return null;
     return {
-      id: p.id, pedidoId: p.pedidoId, finalidade: entre(p.finalidade, ["condicoes", "horario"], "condicoes"), rev: ehInteiro(p.rev) ? p.rev : 0, parentId: cod(p.parentId),
+      id: p.id, pedidoId: p.pedidoId, finalidade: entre(p.finalidade, ["condicoes", "horario", "ajuste_execucao"], "condicoes"), rev: ehInteiro(p.rev) ? p.rev : 0, parentId: cod(p.parentId),
       termos: p.termos ? { diagnostico: p.termos.diagnostico === true,
         itens: Object.fromEntries(["materiais", "deslocamento", "adicionais", "desconto"].filter((k) => ehInteiro(p.termos.itens?.[k]) && p.termos.itens[k] >= 0).map((k) => [k, p.termos.itens[k]])) } : null,
       autorPapel: entre(p.autorPapel, ["cliente", "profissional"], "cliente"), autorId: cod(p.autorId), destinatarioId: cod(p.destinatarioId),
@@ -333,7 +333,7 @@
     const itens = {};
     for (const rubrica of ["maoDeObra", "deslocamento", "adicionais", "materiais", "desconto"]) itens[rubrica] = ehInteiro(c.itens[rubrica]) ? c.itens[rubrica] : 0;
     const inteiro = (valor) => (ehInteiro(valor) ? valor : 0);
-    return { itens, base: inteiro(c.base), total: inteiro(c.total), comissao: inteiro(c.comissao), liquido: inteiro(c.liquido) };
+    return { itens, base: inteiro(c.base), total: inteiro(c.total), comissao: inteiro(c.comissao), liquido: inteiro(c.liquido), reembolso: itens.materiais };
   }
 
   function limparFinanceiro(fin) {
@@ -344,8 +344,12 @@
       fechamentos: mapa(fin.fechamentos, (f) => (f && ehCodigo(f.id) && ehCodigo(f.pedidoId) ? {
         id: f.id, pedidoId: f.pedidoId, profissionalId: cod(f.profissionalId), clienteId: cod(f.clienteId), rev: ehInteiro(f.rev) ? f.rev : 1,
         composicao: limparComposicao(f.composicao), acordado: ehInteiro(f.acordado) ? f.acordado : null,
-        estado: entre(f.estado, ["declarado", "aprovado", "contestado", "substituido"], "declarado"),
+        estado: entre(f.estado, ["declarado", "aprovado", "contestado", "substituido", "proposta", "recusada"], "declarado"),
         declaradoEm: num(f.declaradoEm), lembradoEm: num(f.lembradoEm), aprovadoEm: num(f.aprovadoEm), contestadoEm: num(f.contestadoEm), motivoContestacao: cod(f.motivoContestacao),
+        acordoId: cod(f.acordoId), anteriorId: cod(f.anteriorId), conclusaoEm: num(f.conclusaoEm), aprovadoPor: cod(f.aprovadoPor), obrigacaoFechamentoId: cod(f.obrigacaoFechamentoId),
+        autor: entre(f.autor, ["profissional", "operador"], null), autorId: cod(f.autorId), justificativa: cod(f.justificativa),
+        respostaProfissional: f.respostaProfissional && ehCodigo(f.respostaProfissional.autorId)
+          ? { autorId: f.respostaProfissional.autorId, aceitar: f.respostaProfissional.aceitar === true, em: num(f.respostaProfissional.em) } : null,
         competencia: MES.test(f.competencia || "") ? f.competencia : null,
       } : null)),
       cobrancas: mapa(fin.cobrancas, (c) => (c && ehCodigo(c.id) && ehCodigo(c.objetoId) && ehInteiro(c.valor) ? {
@@ -353,7 +357,7 @@
         valor: c.valor, pagadorId: cod(c.pagadorId), recebedorId: cod(c.recebedorId), tentativa: ehInteiro(c.tentativa) ? c.tentativa : 1,
         estado: entre(c.estado, ["pendente", "confirmada", "liquidada", "falhou", "expirada", "cancelada", "estornada"], "cancelada"),
         codigo: cod(c.codigo), criadaEm: num(c.criadaEm), venceEm: num(c.venceEm), solicitadaEm: num(c.solicitadaEm), confirmadaEm: num(c.confirmadaEm),
-        liquidadaEm: num(c.liquidadaEm), eventoProvedorId: cod(c.eventoProvedorId),
+        liquidadaEm: num(c.liquidadaEm), eventoProvedorId: cod(c.eventoProvedorId), invalidadaEm: num(c.invalidadaEm),
       } : null)),
       lancamentos: Array.isArray(fin.lancamentos)
         ? fin.lancamentos.filter((l) => l && ehCodigo(l.id) && ehCodigo(l.tipo) && ehInteiro(l.valor) && MES.test(l.competencia || "")).slice(-3000).map((l) => ({
@@ -379,6 +383,7 @@
         valor: ehInteiro(d.valor) ? d.valor : null, repasseId: cod(d.repasseId), eventoId: cod(d.eventoId), em: num(d.em), estadoCobranca: cod(d.estadoCobranca),
       } : null)),
       eventosProcessados: codigos(fin.eventosProcessados, ehCodigo, 3000),
+      bloqueiosPedido: mapa(fin.bloqueiosPedido, (ativo) => ativo === true ? true : null),
     };
   }
 
@@ -405,9 +410,12 @@
       status: entre(o.status, ["aberta", "em_analise", "aguardando_parte", "aguardando_provedor", "resolvida"], "aberta"),
       bloqueios: { cobranca: Boolean(o.bloqueios && o.bloqueios.cobranca), repasse: Boolean(o.bloqueios && o.bloqueios.repasse) },
       abertaEm: ehNumero(o.abertaEm) ? o.abertaEm : 0, atualizadaEm: ehNumero(o.atualizadaEm) ? o.atualizadaEm : 0, proximoPasso: cod(o.proximoPasso),
-      decisao: o.decisao && ehCodigo(o.decisao.codigo) ? { codigo: o.decisao.codigo, autor: cod(o.decisao.autor), fundamento: cod(o.decisao.fundamento) || o.decisao.codigo, em: num(o.decisao.em) } : null,
+      contestadaId: cod(o.contestadaId), revisaoId: cod(o.revisaoId), motivoValor: cod(o.motivoValor), versao: ehInteiro(o.versao) && o.versao >= 0 ? o.versao : 0,
+      lembretes: codigos(o.lembretes, ehCodigo, 80),
+      decisao: o.decisao && ehCodigo(o.decisao.codigo) ? { codigo: o.decisao.codigo, autor: cod(o.decisao.autor), autorId: cod(o.decisao.autorId), fundamento: cod(o.decisao.fundamento) || o.decisao.codigo, em: num(o.decisao.em), revisaoId: cod(o.decisao.revisaoId) } : null,
       historico: Array.isArray(o.historico)
-        ? o.historico.filter((h) => h && ehNumero(h.em) && ehCodigo(h.status)).slice(-30).map((h) => ({ em: h.em, autor: cod(h.autor), status: h.status }))
+        ? o.historico.filter((h) => h && ehNumero(h.em) && ehCodigo(h.status)).slice(-100).map((h) => ({ em: h.em, autor: cod(h.autor), autorId: cod(h.autorId),
+          acao: cod(h.acao), fundamento: cod(h.fundamento), decisao: cod(h.decisao), revisaoId: cod(h.revisaoId), status: h.status }))
         : [],
     };
   }
@@ -432,6 +440,7 @@
       origem: entre(e.origem, ["participante", "coordenador", "operador", "provedor", "seed", "automacao"], "participante"),
       metodo: cod(e.metodo), categoria: cod(e.categoria), municipioId: cod(e.municipioId), de: cod(e.de), para: cod(e.para),
       monotonoMs: num(e.monotonoMs), duracaoMs: num(e.duracaoMs), emReal: num(e.emReal), emDemo: num(e.emDemo), valor: ehInteiro(e.valor) ? e.valor : null,
+      revisaoId: cod(e.revisaoId), protocolo: cod(e.protocolo),
     };
   }
 

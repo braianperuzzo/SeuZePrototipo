@@ -127,6 +127,7 @@
         entrada.autocomplete = "off";
         entrada.placeholder = " ";
         entrada.setAttribute("enterkeyhint", "next");
+        if (componente.formato === "moeda") entrada.inputMode = "decimal";
         const numerico = componente.entrada === "passcode" || componente.entrada === "number";
         if (componente.entrada === "senha") {
           // Senha da demonstração: oculta por padrão; colar e gerenciador de senhas funcionam.
@@ -410,6 +411,7 @@
     if (acao.tipo === "data_exchange") {
       const resposta = atual.aoDados(acao.nome, motor.montarResposta(acao, atual.valores, dados));
       if (!resposta || !resposta.ok) {
+        if (resposta?.campo) definirErro(resposta.campo, resposta.erro);
         anunciar(resposta && resposta.erro ? resposta.erro : "Não foi possível continuar.");
         return;
       }

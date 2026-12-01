@@ -19,13 +19,15 @@
     "estorno", "ocorrencia_aberta", "ocorrencia_resolvida", "avaliacao", "recontratacao", "habilitacao", "operacao_inicio", "operacao_fim",
     "assistencia", "abandono", "objecao", "ocorrencia_reaberta", "lembrete_fechamento", "divergencia_financeira", "repasse_reenviado", "repasse_falhou",
     "pro_adesao", "pro_ativacao", "pro_renovacao", "pro_cancelamento", "pro_expiracao", "cadastro_cliente", "acesso",
+    "valor_revisado", "valor_justificado", "ajuda_solicitada", "divergencia_persistente", "mediacao_proposta", "mediacao_aceita_prestador",
+    "mediacao_recusada_prestador", "manifestacao_operacao", "solicitar_esclarecimentos", "orientar_revisao", "aceite_com_analise_financeira", "encaminhar_financeiro", "retomar_mediacao",
   ]);
   const ORIGENS = Object.freeze(["participante", "coordenador", "operador", "provedor", "seed", "automacao"]);
   // Origens que não entram nos indicadores observados de usuário.
   const FORA_DOS_INDICADORES = Object.freeze(["seed", "coordenador", "automacao"]);
   const COLUNAS = Object.freeze([
     "build", "runId", "scenarioId", "eventoId", "tipo", "pedido", "papel", "persona", "participante", "origem", "metodo", "categoria",
-    "municipio", "estadoAnterior", "estadoNovo", "horaReal", "horaSimulada", "centavos", "instanteMonotonoMs", "duracaoMs",
+    "municipio", "estadoAnterior", "estadoNovo", "horaReal", "horaSimulada", "centavos", "instanteMonotonoMs", "duracaoMs", "revisao", "protocolo",
   ]);
 
   function novaRodada(scenarioId, criadaEm, anterior = {}) {
@@ -54,6 +56,7 @@
       metodo: dados.metodo || null, categoria: dados.categoria || null, municipioId: dados.municipioId || null,
       de: dados.de || null, para: dados.para || null, emReal: dados.emReal ?? null, emDemo: dados.emDemo ?? null,
       valor: Number.isInteger(dados.valor) ? dados.valor : null,
+      revisaoId: dados.revisaoId || null, protocolo: dados.protocolo || null,
     };
     sessao.eventos.push(evento);
     if (sessao.eventos.length > 4000) sessao.eventos.splice(0, sessao.eventos.length - 4000);
@@ -88,6 +91,7 @@
         papel: evento.papel, persona: evento.persona, participante: evento.participante, origem: evento.origem, metodo: evento.metodo,
         categoria: evento.categoria, municipio: evento.municipioId, estadoAnterior: evento.de, estadoNovo: evento.para,
         horaReal: iso(evento.emReal), horaSimulada: iso(evento.emDemo), centavos: evento.valor, instanteMonotonoMs: evento.monotonoMs, duracaoMs: evento.duracaoMs,
+        revisao: evento.revisaoId, protocolo: evento.protocolo,
       };
       linhas.push(COLUNAS.map((coluna) => celula(valores[coluna])).join(","));
     }
