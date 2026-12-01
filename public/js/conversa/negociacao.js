@@ -53,6 +53,19 @@
     return partes.length ? ` (${partes.join(", ")})` : "";
   }
 
+  function resumoComposicao(proposta) {
+    const total = proposta.composicao?.total;
+    return total == null ? "" : ` Total: ${reais(total)} · versão ${proposta.rev + 1}.${resumoData(proposta.vaga)}`;
+  }
+
+  function resumoData(vaga) {
+    if (!vaga) return "";
+    const acrescimo = vaga.acrescimoData ? ` Acréscimo de ${agenda.DATAS_ESPECIAIS[vaga.classeData].toLowerCase()}: ${reais(vaga.acrescimoData)}.` : "";
+    const feriado = vaga.feriado === "ficticio" ? " Feriado fictício da demonstração."
+      : vaga.feriado === "desconhecido" ? " Calendário local de feriados sem confirmação." : "";
+    return `${acrescimo}${feriado}`;
+  }
+
   /*
    * Valor proposto num texto já normalizado: "consigo 150", "faz por 160?",
    * "ofereço 150 reais", "pode ser 140". Horas ("às 16", "16h") não contam.
@@ -133,7 +146,7 @@
       const novaJanela = ["dia", "periodo", "horario", "depoisDe", "antesDe"].some((campo) => preferencia?.[campo]);
       const base = vigente?.vaga || pedido.vaga;
       const vaga = novaJanela
-        ? agenda.vagaParaPreferencia(item, { preferencia: { ...preferencia, dia: preferencia.dia || base.dia } }, contexto)
+        ? agenda.vagaParaPreferencia(item, { regiao: pedido.regiao, preferencia: { ...preferencia, dia: preferencia.dia || base.dia } }, contexto)
         : base;
       if (!agenda.vagaLivre(vaga, contexto, pedido)) {
         const hora = preferencia?.horario ? ` às ${preferencia.horario}` : "";
@@ -160,14 +173,14 @@
       const proposta = resultado.proposta;
       registrar(ctx, pedido, origem, "cliente", proposta.maoDeObra);
       const horario = novaJanela ? `, ${agenda.descreverVaga(vaga, ctx.agora)}` : "";
-      ze(ctx, `Mandei sua proposta para ${oNome(item)}: mão de obra de ${reais(proposta.maoDeObra)}${horario} (a estimativa era ${reais(Math.round((pedido.estimativa || 0) * 100))}). Vale por ${ctx.config.PRAZOS.PROPOSTA_MIN} minutos. Te aviso quando ${kit.ela(item)} responder.`);
+      ze(ctx, `Mandei sua proposta para ${oNome(item)}: mão de obra de ${reais(proposta.maoDeObra)}${resumoTermos(proposta.termos)}${horario}.${resumoComposicao(proposta)} Vale por ${ctx.config.PRAZOS.PROPOSTA_MIN} minutos. Te aviso quando ${kit.ela(item)} responder.`);
       ofertaAoProfissional(ctx, pedido, proposta);
       return true;
     }
 
     function ofertaAoProfissional(ctx, pedido, proposta) {
       const horario = `, ${agenda.descreverVaga(proposta.vaga || pedido.vaga, ctx.agora)}`;
-      proBotoes(ctx, pedido.profissionalId, `${capitalizar(nomeClienteDoPedido(ctx, pedido))} propôs ${reais(proposta.maoDeObra)} de mão de obra${resumoTermos(proposta.termos)}${horario} para este pedido (sua estimativa: ${reais(Math.round((pedido.estimativa || 0) * 100))}).`, [
+      proBotoes(ctx, pedido.profissionalId, `${capitalizar(nomeClienteDoPedido(ctx, pedido))} propôs ${reais(proposta.maoDeObra)} de mão de obra${resumoTermos(proposta.termos)}${horario} para este pedido.${resumoComposicao(proposta)}`, [
         { titulo: `Aceitar ${reais(proposta.maoDeObra)}`, comando: { tipo: "pro_proposta", propostaId: proposta.id, acao: "aceitar", pedidoId: pedido.id } },
         { titulo: "Contrapropor", comando: { tipo: "pro_proposta", propostaId: proposta.id, acao: "contrapor", pedidoId: pedido.id } },
         { titulo: "Recusar proposta", comando: { tipo: "pro_proposta", propostaId: proposta.id, acao: "recusar", pedidoId: pedido.id } },
@@ -258,7 +271,7 @@
           return;
         }
         const termos = combinarTermos(ctx.s.propostas?.[pedido.acordoId]?.termos, condicao.termos);
-        if ((termos?.itens.desconto || 0) > valor * 100) {
+        if ((termos?.itens.desconto || 0) > Math.round(valor * 100) + (termos?.itens.deslocamento || 0) + (termos?.itens.adicionais || 0)) {
           proMsg(ctx, item.id, "Confira o desconto informado antes de enviar.");
           return;
         }
@@ -288,7 +301,7 @@
       const anterior = base?.vaga || pedido.vaga;
       const pref = condicao.preferencia;
       const vaga = pref && Object.values(pref).some(Boolean)
-        ? agenda.vagaParaPreferencia(item, { preferencia: { ...pref, dia: pref.dia || anterior.dia } }, contexto) : anterior;
+        ? agenda.vagaParaPreferencia(item, { regiao: pedido.regiao, preferencia: { ...pref, dia: pref.dia || anterior.dia } }, contexto) : anterior;
       if (!agenda.vagaLivre(vaga, contexto, pedido) || (confirmado && condicao.inicio !== vaga.inicio)) {
         proMsg(ctx, item.id, "O horário da proposta ficou indisponível. O pedido continua com as condições anteriores.");
         return;
@@ -320,13 +333,13 @@
       const item = pessoa(ctx, pedido.profissionalId);
       const horario = `, ${agenda.descreverVaga(proposta.vaga || pedido.vaga, ctx.agora)}`;
       if (proposta.finalidade === "ajuste_execucao") {
-        zeBotoes(ctx, `Ajuste do pedido ${pedido.id} com ${oNome(item)}. Mão de obra: ${reais(proposta.maoDeObra)}${resumoTermos(proposta.termos)}. Responda até ${clock.hora(proposta.validaAte)}.`, [
+        zeBotoes(ctx, `Ajuste do pedido ${pedido.id} com ${oNome(item)}. Mão de obra: ${reais(proposta.maoDeObra)}${resumoTermos(proposta.termos)}.${resumoComposicao(proposta)} Responda até ${clock.hora(proposta.validaAte)}.`, [
           { titulo: "Aceitar ajuste", comando: { tipo: "proposta_cliente", pedidoId: pedido.id, propostaId: proposta.id, aceitar: true } },
           { titulo: "Recusar ajuste", comando: { tipo: "proposta_cliente", pedidoId: pedido.id, propostaId: proposta.id, aceitar: false } },
         ], vinculoPedido(pedido, ["reserved"]), { propostaId: proposta.id });
         return;
       }
-      zeBotoes(ctx, `${capitalizar(oNome(item))} propôs ${reais(proposta.maoDeObra)} de mão de obra${resumoTermos(proposta.termos)}${horario}. Responda até ${clock.hora(proposta.validaAte)}.`, [
+      zeBotoes(ctx, `${capitalizar(oNome(item))} propôs ${reais(proposta.maoDeObra)} de mão de obra${resumoTermos(proposta.termos)}${horario}.${resumoComposicao(proposta)} Responda até ${clock.hora(proposta.validaAte)}.`, [
         { titulo: `Aceitar ${reais(proposta.maoDeObra)}`, comando: { tipo: "proposta_cliente", propostaId: proposta.id, aceitar: true } },
         { titulo: "Recusar", comando: { tipo: "proposta_cliente", propostaId: proposta.id, aceitar: false } },
       ], vinculoPedido(pedido, ["pending", "accepted"]), { propostaId: proposta.id });
@@ -409,7 +422,7 @@
     return { enviar, valorProposto, clientePropoe, proResponde, proContrapoe, clienteResponde, simular, retomar };
   }
 
-  const negociacao = { criar, valorProposto, condicoes, resumoTermos, politica };
+  const negociacao = { criar, valorProposto, condicoes, resumoTermos, resumoData, politica };
   SeuZe.conversaNegociacao = negociacao;
   if (typeof module === "object" && module.exports) module.exports = negociacao;
 })(globalThis);

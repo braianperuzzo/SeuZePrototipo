@@ -5,9 +5,8 @@
  * Funções sobre o estado financeiro da rodada (sessao.financeiro), sem DOM e
  * sem relógio próprio: todo instante chega por parâmetro (relógio demonstrativo).
  *
- * Valores em centavos inteiros. A demonstração cobra 15% apenas no cenário
- * de mão de obra. Composições com outras rubricas são guardadas para conferência
- * enquanto a política D1 está pendente.
+ * Valores em centavos inteiros. Sinal e comissão usam a remuneração do serviço
+ * após o desconto. Materiais ressarcidos entram no total, sem compor essa base.
  * Custos de processamento, suporte e incidentes do Business Plan são premissas
  * da ZeTech e nunca são descontados do profissional.
  *
@@ -18,11 +17,13 @@
   const SeuZe = root.SeuZe || (root.SeuZe = {});
 
   const PERCENTUAL_COMISSAO = 15;
+  const PERCENTUAL_SINAL = 20;
+  const MEIOS = Object.freeze(["pix", "cartao"]);
   const RUBRICAS = Object.freeze(["maoDeObra", "deslocamento", "adicionais", "materiais", "desconto"]);
   const NOMES_RUBRICAS = Object.freeze({ maoDeObra: "Mão de obra", deslocamento: "Deslocamento", adicionais: "Adicionais", materiais: "Materiais", desconto: "Desconto" });
 
   function vazio() {
-    return { seq: 0, fechamentos: {}, cobrancas: {}, lancamentos: [], repasses: {}, estornos: {}, divergencias: {}, eventosProcessados: [] };
+    return { seq: 0, fechamentos: {}, preReservas: {}, obrigacoes: {}, cobrancas: {}, lancamentos: [], repasses: {}, estornos: {}, divergencias: {}, eventosProcessados: [] };
   }
 
   function garantir(sessao) {
@@ -37,7 +38,11 @@
 
   // Meio centavo para cima, para valores positivos (uma vez por obrigação).
   function percentual(centavos, pct) {
-    return Math.floor((centavos * pct + 50) / 100);
+    if (!Number.isSafeInteger(centavos) || centavos < 0 || !Number.isInteger(pct) || pct < 0 || pct > 100) {
+      throw new Error("percentual ou valor inválido");
+    }
+    const resto = centavos % 100;
+    return ((centavos - resto) / 100) * pct + Math.floor((resto * pct + 50) / 100);
   }
 
   function formatar(centavos) {
@@ -54,27 +59,115 @@
     return `${data.getFullYear()}-${String(data.getMonth() + 1).padStart(2, "0")}`;
   }
 
-  /*
-   * Composição do valor (D1). itens: { maoDeObra, deslocamento, adicionais,
-   * materiais, desconto } em centavos inteiros não negativos.
-   */
+  // Cada rubrica e o total são inteiros seguros em centavos.
   function compor(entrada = {}) {
     const itens = {};
     for (const rubrica of RUBRICAS) {
       const valor = entrada[rubrica] ?? 0;
-      if (!Number.isInteger(valor) || valor < 0) throw new Error(`rubrica inválida: ${rubrica}`);
+      if (!Number.isSafeInteger(valor) || valor < 0) throw new Error(`rubrica inválida: ${rubrica}`);
       itens[rubrica] = valor;
     }
     const servico = itens.maoDeObra + itens.deslocamento + itens.adicionais;
+    if (!Number.isSafeInteger(servico)) throw new Error("serviço acima do limite de centavos");
     if (itens.desconto > servico) throw new Error("desconto maior que o serviço");
     const base = servico - itens.desconto;
     const total = base + itens.materiais;
+    if (!Number.isSafeInteger(total)) throw new Error("total acima do limite de centavos");
     const comissao = percentual(base, PERCENTUAL_COMISSAO);
     return { itens, base, total, comissao, liquido: total - comissao, reembolso: itens.materiais };
   }
 
-  function politicaPendente(composicao) {
-    return RUBRICAS.some((rubrica) => rubrica !== "maoDeObra" && composicao.itens[rubrica] > 0);
+  function valorSinal(composicao) {
+    return percentual(composicao.base, PERCENTUAL_SINAL);
+  }
+
+  function comporOrcamento(maoDeObra, itens, vaga) {
+    const acrescimo = vaga?.acrescimoData ?? 0;
+    const adicionais = itens?.adicionais ?? 0;
+    if (!Number.isSafeInteger(acrescimo) || acrescimo < 0 || !Number.isSafeInteger(adicionais) || adicionais < 0) throw new Error("adicionais inválidos");
+    return compor({ ...itens, maoDeObra, adicionais: adicionais + acrescimo });
+  }
+
+  function apurarSaldo(total, recebido) {
+    if (!Number.isSafeInteger(total) || total < 0 || !Number.isSafeInteger(recebido) || recebido < 0) {
+      throw new Error("total ou recebimento inválido");
+    }
+    return { saldo: Math.max(0, total - recebido), excesso: Math.max(0, recebido - total) };
+  }
+
+  function preReservaDoPedido(fin, pedidoId) {
+    return Object.values(fin.preReservas || {}).findLast((h) => h.pedidoId === pedidoId) || null;
+  }
+
+  function preReservar(fin, { pedidoId, propostaId = null, composicao, pagadorId, profissionalId, vaga, versaoPedido, em, venceEm }) {
+    fin.preReservas ||= {};
+    const atual = preReservaDoPedido(fin, pedidoId);
+    if (atual?.estado === "vigente") {
+      if (atual.pagadorId !== pagadorId || atual.profissionalId !== profissionalId || atual.versaoPedido !== versaoPedido
+          || atual.vaga.inicio !== vaga?.inicio || atual.propostaId !== propostaId) return { ok: false, motivo: "pre_reserva_invalida" };
+      return { ok: em < atual.venceEm, preReserva: atual, existente: true };
+    }
+    if (atual?.estado === "confirmada") return { ok: false, motivo: "sinal_confirmado" };
+    const snapshot = compor(composicao.itens);
+    if (snapshot.total !== composicao.total || snapshot.base !== composicao.base) return { ok: false, motivo: "composicao_invalida" };
+    const valor = valorSinal(snapshot);
+    if (valor <= 0 || !pagadorId || !profissionalId || vaga?.profissionalId !== profissionalId
+        || !Number.isFinite(venceEm) || venceEm <= em || venceEm > vaga.inicio) return { ok: false, motivo: "condicoes_invalidas" };
+    const conflito = Object.values(fin.preReservas).some((h) => h.profissionalId === profissionalId && h.estado === "vigente" && em < h.venceEm
+      && vaga.inicio < h.vaga.fim && h.vaga.inicio < vaga.fim);
+    if (conflito) return { ok: false, motivo: "vaga_ocupada" };
+    const id = novoId(fin, "H");
+    const obrigacao = registrarObrigacao(fin, { finalidade: "sinal", objetoId: pedidoId, revisaoId: id,
+      valor, pagadorId, recebedorId: profissionalId, em });
+    if (!obrigacao) return { ok: false, motivo: "obrigacao_invalida" };
+    const preReserva = { id, pedidoId, propostaId, versaoPedido, obrigacaoId: obrigacao.id, composicao: snapshot, pagadorId,
+      profissionalId, vaga: { ...vaga }, criadaEm: em, venceEm, estado: "vigente" };
+    fin.preReservas[id] = preReserva;
+    return { ok: true, preReserva };
+  }
+
+  function encerrarPreReserva(fin, pedidoId, estado, em) {
+    const preReserva = preReservaDoPedido(fin, pedidoId);
+    if (!preReserva || preReserva.estado !== "vigente") return null;
+    preReserva.estado = estado;
+    preReserva.encerradaEm = em;
+    const cobranca = cobrancaVigente(fin, pedidoId, "sinal");
+    if (cobranca?.estado === "pendente") {
+      if (cobranca.solicitadaEm == null && estado === "cancelada") cancelarCobranca(fin, cobranca.id);
+      else if (estado === "expirada") cobranca.estado = "expirada";
+      else cobranca.invalidadaEm ??= em;
+    }
+    return preReserva;
+  }
+
+  function preReservaConfirmada(fin, pedidoId) {
+    const h = preReservaDoPedido(fin, pedidoId);
+    return h?.estado === "confirmada" ? h : null;
+  }
+
+  function recebimentosDoPedido(fin, pedidoId) {
+    return cobrancasDe(fin, pedidoId).filter((c) => ["sinal", "servico"].includes(c.finalidade) && c.confirmadaEm != null);
+  }
+
+  function devolvido(fin, cobrancaId, incluirReservado = false) {
+    return Object.values(fin.estornos).filter((e) => e.cobrancaId === cobrancaId && !e.divergenciaId
+      && (e.estado === "estornado" || (incluirReservado && ["aprovado", "em_analise", "falhou"].includes(e.estado))))
+      .reduce((total, e) => total + e.valor, 0);
+  }
+
+  function saldoDoPedido(fin, pedidoId, total) {
+    const recebimentos = recebimentosDoPedido(fin, pedidoId);
+    const recebido = recebimentos.reduce((soma, c) => soma + c.valor - devolvido(fin, c.id), 0);
+    return { ...apurarSaldo(total, recebido), recebido, recebimentos };
+  }
+
+  function politicaPendente(composicao, composicaoAcordada = null) {
+    return RUBRICAS.some((rubrica) => {
+      const valor = composicao.itens[rubrica];
+      if (!composicaoAcordada) return rubrica !== "maoDeObra" && valor > 0;
+      const acordado = composicaoAcordada.itens[rubrica];
+      return rubrica === "desconto" ? valor < acordado && composicao.total > 0 : valor > acordado;
+    });
   }
 
   // Linhas da composição para mostrar (só as rubricas com valor).
@@ -104,11 +197,17 @@
     return lista[lista.length - 1] || null;
   }
 
-  function declararFechamento(fin, { pedidoId, profissionalId, clienteId, autorId, itens, acordado, acordoId, em }) {
+  function declararFechamento(fin, { pedidoId, profissionalId, clienteId, autorId, itens, acordado, acordoId, propostaAceita, em }) {
     const atual = fechamentoVigente(fin, pedidoId);
     if (atual) return { ok: false, motivo: "ja_declarado", fechamento: atual };
+    const partes = [propostaAceita?.autorId, propostaAceita?.destinatarioId];
+    const composicaoAcordada = propostaAceita?.composicao && propostaAceita.estado === "aceita" && propostaAceita.id === acordoId
+      && propostaAceita.pedidoId === pedidoId && clienteId && autorId && clienteId !== autorId
+      && partes.includes(clienteId) && partes.includes(autorId)
+      ? compor(propostaAceita.composicao.itens) : preReservaConfirmada(fin, pedidoId)?.composicao || null;
     const fechamento = {
       id: novoId(fin, "F"), pedidoId, profissionalId, clienteId, rev: 1, composicao: compor(itens), acordado: acordado ?? null, acordoId: acordoId ?? null,
+      composicaoAcordada,
       estado: "declarado", declaradoEm: em, conclusaoEm: em, aprovadoEm: null, contestadoEm: null, autor: "profissional", autorId,
     };
     fin.fechamentos[fechamento.id] = fechamento;
@@ -121,9 +220,9 @@
         || (!mediada && anterior.profissionalId !== profissionalId)) return { ok: false };
     const revisoes = fechamentosDoPedido(fin, anterior.pedidoId);
     if (revisoes.some((item) => item.estado === "proposta")) return { ok: false };
-    const { pedidoId, clienteId, acordado, acordoId } = anterior;
+    const { pedidoId, clienteId, acordado, acordoId, composicaoAcordada } = anterior;
     const fechamento = {
-      id: novoId(fin, "F"), pedidoId, profissionalId: anterior.profissionalId, clienteId, acordado, acordoId,
+      id: novoId(fin, "F"), pedidoId, profissionalId: anterior.profissionalId, clienteId, acordado, acordoId, composicaoAcordada,
       rev: revisoes.at(-1).rev + 1, anteriorId: anterior.id, composicao: compor(itens), justificativa,
       estado: mediada ? "proposta" : "declarado", declaradoEm: em, conclusaoEm: anterior.conclusaoEm ?? revisoes[0].declaradoEm,
       autor: mediada ? "operador" : "profissional", autorId, aprovadoEm: null, contestadoEm: null,
@@ -155,14 +254,133 @@
     if (fechamentoVigente(fin, fechamento.pedidoId)?.id !== fechamentoId) return { ok: false, motivo: "revisao_antiga" };
     if (fechamento.estado === "aprovado") return { ok: true, fechamento, repetido: true };
     if (fechamento.estado !== "declarado") return { ok: false, motivo: fechamento.estado };
-    const politicaBloqueada = politicaPendente(fechamento.composicao) || fechamento.composicao.total <= 0;
+    const politicaBloqueada = politicaPendente(fechamento.composicao, fechamento.composicaoAcordada)
+      || (fechamento.composicao.total === 0 && !fechamento.composicaoAcordada);
     if (politicaBloqueada && !aceiteComercial) {
       return { ok: false, motivo: "politica_pendente", fechamento };
     }
     fechamento.estado = "aprovado";
     fechamento.aprovadoEm = em;
     fechamento.aprovadoPor = clienteId;
+    if (preReservaConfirmada(fin, fechamento.pedidoId)) return {
+      ok: true, fechamento, politicaBloqueada, ...(politicaBloqueada ? {} : reconhecerAcerto(fin, fechamento, em)),
+    };
     return { ok: true, fechamento, politicaBloqueada, ...reconhecerObrigacao(fin, fechamento, em) };
+  }
+
+  function lancarDiferenca(fin, fechamento, em, tipo, valor, contaId) {
+    const anteriores = fin.lancamentos.filter((l) => l.pedidoId === fechamento.pedidoId && l.tipo === tipo);
+    const anterior = anteriores.at(-1);
+    const reversao = tipo === "obrigacao_profissional" ? "reversao_obrigacao" : tipo === "comissao_recebida" ? "reversao_comissao_recebida" : "reversao_comissao";
+    const acumulado = anteriores.reduce((total, l) => total + l.valor, 0)
+      + fin.lancamentos.filter((l) => l.pedidoId === fechamento.pedidoId && l.tipo === reversao).reduce((total, l) => total + l.valor, 0);
+    const diferenca = valor - acumulado;
+    if (!diferenca) return null;
+    return lancar(fin, { tipo: diferenca > 0 ? tipo : reversao, valor: diferenca, competencia: competencia(em), data: em,
+      pedidoId: fechamento.pedidoId, fechamentoId: fechamento.id, contaId, reverteId: diferenca < 0 ? anterior?.id || null : null });
+  }
+
+  function reconhecerAcerto(fin, fechamento, em) {
+    const { pedidoId, composicao: c, profissionalId } = fechamento;
+    const comissao = lancarDiferenca(fin, fechamento, em, "comissao_reconhecida", c.comissao, null);
+    const obrigacao = lancarDiferenca(fin, fechamento, em, "obrigacao_profissional", c.liquido, profissionalId);
+    const repasse = repasseDoPedido(fin, pedidoId);
+    if (fin.lancamentos.some((l) => l.tipo === "comissao_recebida" && l.pedidoId === pedidoId && l.valor > 0)) {
+      const atual = fin.lancamentos.filter((l) => l.pedidoId === pedidoId && ["comissao_recebida", "reversao_comissao_recebida"].includes(l.tipo))
+        .reduce((total, l) => total + l.valor, 0);
+      if (c.comissao < atual) lancarDiferenca(fin, fechamento, em, "comissao_recebida", c.comissao, null);
+    }
+    if (repasse?.estado === "confirmado" && obrigacao?.valor < 0) {
+      const ultima = fin.lancamentos.findLast((l) => l.tipo === "recuperacao_pendente" && l.repasseId === repasse.id);
+      const valor = repasse.valor - c.liquido;
+      if (valor > (ultima?.valor || 0)) {
+        lancar(fin, { tipo: "recuperacao_pendente", valor, competencia: competencia(em), data: em, pedidoId,
+          fechamentoId: fechamento.id, repasseId: repasse.id, contaId: profissionalId, reverteId: ultima?.id || null });
+      }
+    }
+    return { comissaoReconhecida: Boolean(comissao && comissao.valor > 0), comissao, obrigacao };
+  }
+
+  function reservarDevolucao(fin, { cobranca, valor, ajusteId, divergenciaId = null, motivo, autor, em, alocacao = null }) {
+    const estorno = { id: novoId(fin, "E"), cobrancaId: cobranca.id, valor, ajusteId, divergenciaId, motivo,
+      solicitanteId: autor, transacaoId: divergenciaId ? fin.divergencias[divergenciaId].transacaoId : cobranca.transacaoId,
+      meio: cobranca.meio, estado: "aprovado", solicitadoEm: em, decididoEm: em, decisao: { autor, fundamento: motivo }, alocacao };
+    fin.estornos[estorno.id] = estorno;
+    return estorno;
+  }
+
+  function devolverExcesso(fin, { pedidoId, fechamentoId = null, cancelamento = false, autor, em }) {
+    const h = preReservaConfirmada(fin, pedidoId);
+    if (!h || !autor) return [];
+    const f = fechamentoVigente(fin, pedidoId);
+    if (cancelamento ? Boolean(f) : f?.id !== fechamentoId || f.estado !== "aprovado" || politicaPendente(f.composicao, f.composicaoAcordada)) return [];
+    const ajusteId = cancelamento ? h.id : f.id;
+    const { excesso, recebimentos } = saldoDoPedido(fin, pedidoId, cancelamento ? 0 : f.composicao.total);
+    const anteriores = Object.values(fin.estornos).filter((e) => e.ajusteId === ajusteId && e.estado !== "indeferido");
+    if (!excesso || anteriores.length) return [];
+    const jaReservado = recebimentos.reduce((soma, c) => soma + devolvido(fin, c.id, true) - devolvido(fin, c.id), 0);
+    let restante = Math.max(0, excesso - jaReservado);
+    const motivo = cancelamento ? "cancelamento_sem_execucao" : "ajuste_valor_aprovado";
+    const anterior = fechamentosDoPedido(fin, pedidoId).findLast((r) => r.id !== fechamentoId && r.aprovadoEm != null);
+    const origem = anterior?.composicao || h.composicao;
+    const fim = cancelamento ? compor() : f.composicao;
+    const rubricas = linhasComposicao(origem).map(({ rubrica }) => rubrica);
+    if (!rubricas.includes("desconto")) rubricas.push("desconto");
+    const reducoes = Object.fromEntries(rubricas.map((r) => [r, Math.max(0, (origem.itens[r] - fim.itens[r]) * (r === "desconto" ? -1 : 1))]));
+    if (Object.values(reducoes).reduce((soma, v) => soma + v, 0) < restante) return [];
+    const estornos = [];
+    for (const cobranca of recebimentos.sort((a, b) => b.confirmadaEm - a.confirmadaEm || Number(b.id.slice(1)) - Number(a.id.slice(1)))) {
+      const valor = Math.min(restante, cobranca.valor - devolvido(fin, cobranca.id, true));
+      if (valor <= 0) continue;
+      const alocacao = {};
+      let distribuir = valor;
+      for (const rubrica of rubricas) {
+        const parcela = Math.min(distribuir, reducoes[rubrica]);
+        if (!parcela) continue;
+        alocacao[rubrica] = parcela;
+        reducoes[rubrica] -= parcela;
+        distribuir -= parcela;
+      }
+      estornos.push(reservarDevolucao(fin, { cobranca, valor, ajusteId, motivo, autor, em, alocacao }));
+      restante -= valor;
+    }
+    if (estornos.length) bloquearRepasse(fin, pedidoId, true, "devolucao");
+    return estornos;
+  }
+
+  function devolverIndevido(fin, { divergenciaId, autor, em }) {
+    const d = fin.divergencias[divergenciaId];
+    const cobranca = d && fin.cobrancas[d.cobrancaId];
+    if (!autor || !cobranca || d.estado !== "aberta" || d.tipo !== "confirmacao_inesperada" || !d.transacaoId || d.moeda !== "BRL"
+        || !Number.isSafeInteger(d.valor) || d.valor <= 0 || Object.values(fin.estornos).some((e) => e.divergenciaId === d.id)) return null;
+    return reservarDevolucao(fin, { cobranca, valor: d.valor, ajusteId: d.id, divergenciaId: d.id, motivo: "pagamento_indevido", autor, em });
+  }
+
+  function reenviarEstorno(fin, estornoId) {
+    const estorno = fin.estornos[estornoId];
+    if (!estorno || estorno.estado !== "falhou") return false;
+    estorno.estado = "aprovado";
+    return true;
+  }
+
+  function liberarAcerto(fin, pedidoId, em) {
+    if (!preReservaConfirmada(fin, pedidoId) || impedimentoCobranca(fin, pedidoId)) return {};
+    const fechamento = fechamentoVigente(fin, pedidoId);
+    if (fechamento?.estado !== "aprovado" || politicaPendente(fechamento.composicao, fechamento.composicaoAcordada)) return {};
+    const { saldo, excesso, recebimentos } = saldoDoPedido(fin, pedidoId, fechamento.composicao.total);
+    if (saldo || excesso || !fechamento.composicao.total || recebimentos.some((c) => c.liquidadaEm == null && c.valor > devolvido(fin, c.id, true))
+        || Object.values(fin.estornos).some((e) => ["aprovado", "em_analise", "falhou"].includes(e.estado) && fin.cobrancas[e.cobrancaId]?.objetoId === pedidoId)) return {};
+    const comissao = lancarDiferenca(fin, fechamento, em, "comissao_recebida", fechamento.composicao.comissao, null);
+    let repasse = repasseDoPedido(fin, pedidoId);
+    if (repasse?.estado === "confirmado" || repasse?.estado === "falhou") return { comissao };
+    if (!repasse) {
+      repasse = { id: novoId(fin, "R"), pedidoId, cobrancaId: recebimentos.at(-1).id, profissionalId: fechamento.profissionalId, tentativas: 0 };
+      fin.repasses[repasse.id] = repasse;
+    }
+    repasse.valor = fechamento.composicao.liquido;
+    repasse.liberavelEm ??= em;
+    repasse.estado = repasse.bloqueado ? "bloqueado" : "pendente";
+    return { comissao, repasse };
   }
 
   function reconhecerObrigacao(fin, fechamento, em) {
@@ -181,7 +399,7 @@
       lancar(fin, { tipo: item.tipo === "comissao_reconhecida" ? "reversao_comissao" : "reversao_obrigacao",
         valor: -item.valor, competencia: mes, data: em, pedidoId: fechamento.pedidoId, fechamentoId, reverteId: item.id, contaId: item.contaId });
     }
-    if (politicaPendente(fechamento.composicao) || fechamento.composicao.total <= 0) return {};
+    if (politicaPendente(fechamento.composicao, fechamento.composicaoAcordada) || fechamento.composicao.total <= 0) return {};
     lancar(fin, { tipo: "comissao_reconhecida", valor: fechamento.composicao.comissao, competencia: mes, data: em, pedidoId: fechamento.pedidoId, fechamentoId, contaId: null });
     lancar(fin, { tipo: "obrigacao_profissional", valor: fechamento.composicao.liquido, competencia: mes, data: em, pedidoId: fechamento.pedidoId, fechamentoId, contaId: fechamento.profissionalId });
     return { comissaoReconhecida: true };
@@ -204,13 +422,24 @@
     return Object.values(fin.cobrancas).filter((item) => item.objetoId === objetoId).sort((a, b) => a.tentativa - b.tentativa);
   }
 
-  function cobrancaVigente(fin, objetoId) {
-    const lista = cobrancasDe(fin, objetoId);
+  function registrarObrigacao(fin, { finalidade, objetoId, revisaoId = null, valor, pagadorId, recebedorId, em }) {
+    fin.obrigacoes ||= {};
+    const vigente = Object.values(fin.obrigacoes).find((o) => o.objetoId === objetoId && o.finalidade === finalidade && o.revisaoId === revisaoId);
+    if (vigente) {
+      return vigente.valor === valor && vigente.pagadorId === pagadorId && vigente.recebedorId === recebedorId ? vigente : null;
+    }
+    const obrigacao = { id: novoId(fin, "B"), finalidade, objetoId, revisaoId, valor, moeda: "BRL", pagadorId, recebedorId, criadaEm: em };
+    fin.obrigacoes[obrigacao.id] = obrigacao;
+    return obrigacao;
+  }
+
+  function cobrancaVigente(fin, objetoId, finalidade = null) {
+    const lista = cobrancasDe(fin, objetoId).filter((cobranca) => !finalidade || cobranca.finalidade === finalidade);
     return lista[lista.length - 1] || null;
   }
 
   function pagamentoRegistrado(fin, pedidoId) {
-    return cobrancasDe(fin, pedidoId).find((c) => ["confirmada", "liquidada", "estornada"].includes(c.estado)) || null;
+    return cobrancasDe(fin, pedidoId).find((c) => c.finalidade === "servico" && ["confirmada", "liquidada", "estornada"].includes(c.estado)) || null;
   }
 
   function impedimentoCobranca(fin, pedidoId) {
@@ -226,7 +455,7 @@
       return;
     }
     fin.bloqueiosPedido[pedidoId] = true;
-    const cobranca = cobrancaVigente(fin, pedidoId);
+    const cobranca = cobrancaVigente(fin, pedidoId, "servico");
     if (cobranca?.estado !== "pendente") return;
     if (cobranca.solicitadaEm == null) cancelarCobranca(fin, cobranca.id);
     else cobranca.invalidadaEm ??= em;
@@ -237,28 +466,39 @@
    * mesma. Nova tentativa só depois de expirada, falha ou cancelada (outro ID).
    */
   function criarCobranca(fin, { finalidade, objetoId, valor, pagadorId, recebedorId = null, fechamentoId = null, em, venceEm }) {
-    if (!["servico", "assinatura"].includes(finalidade)) throw new Error("finalidade inválida");
-    if (!Number.isInteger(valor) || valor <= 0) throw new Error("valor inválido");
-    const atual = cobrancaVigente(fin, objetoId);
+    if (!["servico", "assinatura", "sinal"].includes(finalidade)) throw new Error("finalidade inválida");
+    if (!Number.isSafeInteger(valor) || valor <= 0) throw new Error("valor inválido");
+    const atual = cobrancaVigente(fin, objetoId, finalidade);
+    const preReserva = preReservaDoPedido(fin, objetoId);
     const fechamento = fin.fechamentos[fechamentoId];
-    const impedimento = finalidade === "servico" && impedimentoCobranca(fin, objetoId);
+    const impedimento = finalidade !== "assinatura" && impedimentoCobranca(fin, objetoId);
     if (impedimento) return { ok: false, motivo: impedimento };
-    if (atual && atual.estado === "estornada") return { ok: false, motivo: "estornada" };
+    const obrigacaoSinal = fin.obrigacoes?.[preReserva?.obrigacaoId];
+    if (finalidade === "sinal" && (preReserva?.estado !== "vigente" || em >= preReserva.venceEm || venceEm > preReserva.venceEm
+        || !obrigacaoSinal || obrigacaoSinal.valor !== valor || obrigacaoSinal.pagadorId !== pagadorId
+        || obrigacaoSinal.recebedorId !== recebedorId || fechamentoId != null)) return { ok: false, motivo: "pre_reserva_invalida" };
+    const parcelado = finalidade === "servico" && preReservaConfirmada(fin, objetoId);
+    if (!parcelado && atual?.estado === "estornada") return { ok: false, motivo: "estornada" };
     if (finalidade === "servico" && (!fechamento || fechamento.estado !== "aprovado" || fechamento.pedidoId !== objetoId
-      || fechamentoVigente(fin, objetoId)?.id !== fechamentoId || fechamento.clienteId !== pagadorId || fechamento.composicao.total !== valor)) {
+      || fechamentoVigente(fin, objetoId)?.id !== fechamentoId || fechamento.clienteId !== pagadorId
+      || (parcelado && fechamento.profissionalId !== recebedorId)
+      || (parcelado ? saldoDoPedido(fin, objetoId, fechamento.composicao.total).saldo : fechamento.composicao.total) !== valor)) {
       return { ok: false, motivo: "fechamento_invalido" };
     }
-    if (fechamento && politicaPendente(fechamento.composicao)) return { ok: false, motivo: "politica_pendente" };
+    if (fechamento && politicaPendente(fechamento.composicao, fechamento.composicaoAcordada)) return { ok: false, motivo: "politica_pendente" };
     if (atual?.estado === "pendente") {
       if (em >= atual.venceEm) atual.estado = "expirada";
       else if (atual.invalidadaEm != null) return { ok: false, motivo: "conciliacao" };
     }
-    if (atual && ["pendente", "confirmada", "liquidada"].includes(atual.estado)) {
+    if (atual && (atual.estado === "pendente" || (!parcelado && ["confirmada", "liquidada"].includes(atual.estado)))) {
       if (atual.fechamentoId !== fechamentoId) return { ok: false, motivo: "cobranca_anterior" };
       return { ok: true, cobranca: atual, existente: true };
     }
+    const obrigacao = finalidade === "sinal" ? obrigacaoSinal : registrarObrigacao(fin, { finalidade: finalidade === "servico" ? "saldo" : finalidade,
+      objetoId, revisaoId: fechamentoId, valor, pagadorId, recebedorId, em });
+    if (!obrigacao) return { ok: false, motivo: "obrigacao_invalida" };
     const cobranca = {
-      id: novoId(fin, "C"), finalidade, objetoId, fechamentoId, valor, pagadorId, recebedorId, tentativa: atual ? atual.tentativa + 1 : 1,
+      id: novoId(fin, "C"), obrigacaoId: obrigacao.id, finalidade, objetoId, fechamentoId, valor, pagadorId, recebedorId, tentativa: atual ? atual.tentativa + 1 : 1,
       estado: "pendente", criadaEm: em, venceEm, confirmadaEm: null, liquidadaEm: null, eventoProvedorId: null, solicitadaEm: null,
     };
     fin.cobrancas[cobranca.id] = cobranca;
@@ -266,18 +506,22 @@
   }
 
   // Cliente toca em "Pagar no teste": só registra o pedido ao provedor; não confirma nada.
-  function solicitarPagamento(fin, { cobrancaId, pagadorId, em }) {
+  function solicitarPagamento(fin, { cobrancaId, pagadorId, em, meio = "pix" }) {
     const cobranca = fin.cobrancas[cobrancaId];
     if (!cobranca) return { ok: false, motivo: "inexistente" };
     if (cobranca.pagadorId !== pagadorId) return { ok: false, motivo: "sem_permissao" };
-    if (cobranca.finalidade === "servico" && (impedimentoCobranca(fin, cobranca.objetoId) || cobranca.invalidadaEm != null)) return { ok: false, motivo: "em_analise" };
+    if (!MEIOS.includes(meio)) return { ok: false, motivo: "meio_invalido" };
+    const h = cobranca.finalidade === "sinal" && preReservaDoPedido(fin, cobranca.objetoId);
+    if (cobranca.finalidade === "sinal" && (h?.estado !== "vigente" || h.venceEm <= em || h.obrigacaoId !== cobranca.obrigacaoId)) return { ok: false, motivo: "pre_reserva_invalida" };
+    if (cobranca.finalidade !== "assinatura" && (impedimentoCobranca(fin, cobranca.objetoId) || cobranca.invalidadaEm != null)) return { ok: false, motivo: "em_analise" };
     if (cobranca.estado !== "pendente") return { ok: false, motivo: cobranca.estado, cobranca };
     if (em >= cobranca.venceEm) {
       cobranca.estado = "expirada";
       return { ok: false, motivo: "expirada", cobranca };
     }
-    if (cobranca.solicitadaEm) return { ok: true, cobranca, repetido: true };
+    if (cobranca.solicitadaEm != null) return { ok: true, cobranca, repetido: true };
     cobranca.solicitadaEm = em;
+    cobranca.meio = meio;
     return { ok: true, cobranca };
   }
 
@@ -327,7 +571,7 @@
    * Aplica um evento do provedor simulado. Idempotente pelo id do evento.
    * Devolve { ok, efeitos: [...] } para a conversa avisar as partes.
    */
-  function eventoProvedor(fin, evento) {
+  function eventoProvedor(fin, evento, { confirmarPreReserva = () => false, validarCiclo = null } = {}) {
     if (!evento || !evento.id) return { ok: false, motivo: "sem_id", efeitos: [] };
     if (fin.eventosProcessados.includes(evento.id)) return { ok: true, repetido: true, efeitos: [] };
     fin.eventosProcessados.push(evento.id);
@@ -337,11 +581,31 @@
       case "pagamento_confirmado": {
         const cobranca = fin.cobrancas[evento.cobrancaId];
         if (!cobranca) return { ok: false, motivo: "cobranca_inexistente", efeitos };
+        if (evento.transacaoId && (Object.values(fin.cobrancas).some((c) => c.transacaoId === evento.transacaoId)
+            || Object.values(fin.divergencias).some((d) => d.transacaoId === evento.transacaoId))) return { ok: true, repetido: true, efeitos };
         if (cobranca.estado === "pendente" && em >= cobranca.venceEm) cobranca.estado = "expirada";
-        const assinaturaSemPedido = cobranca.finalidade === "assinatura" && cobranca.solicitadaEm == null;
-        if (cobranca.estado !== "pendente" || cobranca.invalidadaEm != null || evento.valor !== cobranca.valor || assinaturaSemPedido) {
+        const assinatura = cobranca.finalidade === "assinatura";
+        const assinaturaSemPedido = assinatura && (cobranca.solicitadaEm == null || (validarCiclo && !validarCiclo(cobranca)));
+        const sinal = cobranca.finalidade === "sinal";
+        const h = sinal && preReservaDoPedido(fin, cobranca.objetoId);
+        const saldo = cobranca.finalidade === "servico" && preReservaConfirmada(fin, cobranca.objetoId);
+        const f = saldo && fechamentoVigente(fin, cobranca.objetoId);
+        const saldoInvalido = saldo && (f?.id !== cobranca.fechamentoId || f.estado !== "aprovado" || impedimentoCobranca(fin, cobranca.objetoId)
+          || saldoDoPedido(fin, cobranca.objetoId, f.composicao.total).saldo !== cobranca.valor);
+        const novaCobranca = sinal || saldo || (assinatura && validarCiclo && cobranca.obrigacaoId);
+        const referenciaInvalida = novaCobranca && (cobranca.solicitadaEm == null || !evento.transacaoId || evento.moeda !== "BRL"
+          || evento.pagadorId !== cobranca.pagadorId || evento.obrigacaoId !== cobranca.obrigacaoId);
+        if (cobranca.estado !== "pendente" || cobranca.invalidadaEm != null || evento.valor !== cobranca.valor || assinaturaSemPedido || saldoInvalido
+            || referenciaInvalida || (sinal && (h?.estado !== "vigente" || h.venceEm <= em || h.obrigacaoId !== cobranca.obrigacaoId || !confirmarPreReserva(h)))) {
           // Confirmação inesperada, atrasada, de valor diferente ou após cancelamento: vai à conciliação.
-          const item = divergencia(fin, { tipo: "confirmacao_inesperada", cobrancaId: cobranca.id, objetoId: cobranca.objetoId, valor: evento.valor, estadoCobranca: cobranca.estado, eventoId: evento.id, em });
+          const item = divergencia(fin, { tipo: "confirmacao_inesperada", cobrancaId: cobranca.id, objetoId: cobranca.objetoId, valor: evento.valor,
+            transacaoId: evento.transacaoId, moeda: evento.moeda, estadoCobranca: cobranca.estado, eventoId: evento.id, em });
+          if (evento.transacaoId && evento.moeda === "BRL" && Number.isSafeInteger(evento.valor) && evento.valor > 0) {
+            lancar(fin, { tipo: "pagamento_indevido_recebido", valor: evento.valor, competencia: competencia(em), data: em,
+              pedidoId: cobranca.finalidade !== "assinatura" ? cobranca.objetoId : null, assinaturaId: cobranca.finalidade === "assinatura" ? cobranca.objetoId : null,
+              cobrancaId: cobranca.id, obrigacaoId: cobranca.obrigacaoId, transacaoId: evento.transacaoId });
+            if (cobranca.finalidade !== "assinatura") bloquearRepasse(fin, cobranca.objetoId, true, "conciliacao");
+          }
           if (cobranca.invalidadaEm != null && cobranca.estado === "pendente") cobranca.estado = "expirada";
           efeitos.push({ tipo: "divergencia", divergencia: item, cobranca });
           return { ok: true, efeitos };
@@ -349,8 +613,17 @@
         cobranca.estado = "confirmada";
         cobranca.confirmadaEm = em;
         cobranca.eventoProvedorId = evento.id;
-        lancar(fin, { tipo: cobranca.finalidade === "servico" ? "pagamento_recebido" : "mensalidade_recebida", valor: cobranca.valor, competencia: competencia(em), data: em, pedidoId: cobranca.finalidade === "servico" ? cobranca.objetoId : null, assinaturaId: cobranca.finalidade === "assinatura" ? cobranca.objetoId : null, cobrancaId: cobranca.id, contaId: cobranca.pagadorId });
-        if (cobranca.finalidade === "servico") {
+        cobranca.transacaoId = evento.transacaoId ?? null;
+        if (sinal) {
+          h.estado = "confirmada";
+          h.encerradaEm = em;
+          h.cobrancaId = cobranca.id;
+        }
+        const mensalidade = cobranca.finalidade === "assinatura";
+        lancar(fin, { tipo: sinal ? "sinal_recebido" : mensalidade ? "mensalidade_recebida" : "pagamento_recebido", valor: cobranca.valor,
+          competencia: competencia(em), data: em, pedidoId: mensalidade ? null : cobranca.objetoId, assinaturaId: mensalidade ? cobranca.objetoId : null,
+          cobrancaId: cobranca.id, obrigacaoId: cobranca.obrigacaoId, transacaoId: cobranca.transacaoId, contaId: cobranca.pagadorId });
+        if (cobranca.finalidade === "servico" && !preReservaConfirmada(fin, cobranca.objetoId)) {
           const fechamento = fin.fechamentos[cobranca.fechamentoId];
           if (!repasseDoPedido(fin, cobranca.objetoId)) {
             const repasse = {
@@ -361,7 +634,7 @@
             fin.repasses[repasse.id] = repasse;
           }
         }
-        efeitos.push({ tipo: "pagamento_confirmado", cobranca });
+        efeitos.push({ tipo: sinal ? "sinal_confirmado" : "pagamento_confirmado", cobranca, preReserva: h || null });
         return { ok: true, efeitos };
       }
       case "pagamento_falhou": {
@@ -376,7 +649,9 @@
         if (!cobranca || cobranca.estado !== "confirmada") return { ok: true, efeitos };
         cobranca.estado = "liquidada";
         cobranca.liquidadaEm = em;
-        if (cobranca.finalidade === "servico") {
+        if (["sinal", "servico"].includes(cobranca.finalidade) && preReservaConfirmada(fin, cobranca.objetoId)) {
+          efeitos.push({ tipo: "liquidado", cobranca, ...liberarAcerto(fin, cobranca.objetoId, em) });
+        } else if (cobranca.finalidade === "servico") {
           const fechamento = fin.fechamentos[cobranca.fechamentoId];
           const comissao = fechamento ? fechamento.composicao.comissao : 0;
           lancar(fin, { tipo: "comissao_recebida", valor: comissao, competencia: competencia(em), data: em, pedidoId: cobranca.objetoId, cobrancaId: cobranca.id, contaId: null });
@@ -394,6 +669,7 @@
       case "repasse_confirmado": {
         const repasse = fin.repasses[evento.repasseId];
         if (!repasse || repasse.estado !== "pendente" || repasse.bloqueado) return { ok: true, efeitos };
+        if (preReservaConfirmada(fin, repasse.pedidoId) && liberarAcerto(fin, repasse.pedidoId, em).repasse !== repasse) return { ok: true, efeitos };
         if (evento.valor != null && evento.valor !== repasse.valor) {
           const item = divergencia(fin, { tipo: "valor_repasse", repasseId: repasse.id, objetoId: repasse.pedidoId, eventoId: evento.id, valor: evento.valor, em });
           efeitos.push({ tipo: "divergencia", divergencia: item, repasse });
@@ -417,8 +693,25 @@
         const estorno = fin.estornos[evento.estornoId];
         if (!estorno || estorno.estado !== "aprovado") return { ok: true, efeitos };
         const cobranca = fin.cobrancas[estorno.cobrancaId];
+        if (estorno.ajusteId && (evento.valor !== estorno.valor || evento.transacaoId !== estorno.transacaoId)) return { ok: false, motivo: "estorno_divergente", efeitos };
         estorno.estado = "estornado";
         estorno.estornadoEm = em;
+        if (estorno.ajusteId) {
+          const d = fin.divergencias[estorno.divergenciaId];
+          if (d) d.estado = "resolvida";
+          const pedidoId = cobranca.finalidade === "assinatura" ? null : cobranca.objetoId;
+          const original = fin.lancamentos.find((l) => l.transacaoId === estorno.transacaoId && ["pagamento_recebido", "sinal_recebido", "pagamento_indevido_recebido"].includes(l.tipo));
+          lancar(fin, { tipo: "estorno_pagamento", valor: -estorno.valor, competencia: competencia(em), data: em, pedidoId,
+            assinaturaId: pedidoId ? null : cobranca.objetoId, cobrancaId: cobranca.id, estornoId: estorno.id, reverteId: original?.id || null,
+            obrigacaoId: cobranca.obrigacaoId, transacaoId: estorno.transacaoId, contaId: cobranca.pagadorId });
+          if (!d && devolvido(fin, cobranca.id) === cobranca.valor) cobranca.estado = "estornada";
+          const r = pedidoId && repasseDoPedido(fin, pedidoId);
+          const aberto = pedidoId && Object.values(fin.estornos).some((e) => e.id !== estorno.id && ["aprovado", "em_analise", "falhou"].includes(e.estado)
+            && fin.cobrancas[e.cobrancaId]?.objetoId === pedidoId);
+          if (r && !aberto && ["devolucao", "conciliacao"].includes(r.motivoBloqueio) && !impedimentoCobranca(fin, pedidoId)) bloquearRepasse(fin, pedidoId, false);
+          efeitos.push({ tipo: "devolucao_confirmada", estorno, cobranca, ...(pedidoId ? liberarAcerto(fin, pedidoId, em) : {}) });
+          return { ok: true, efeitos };
+        }
         const repasse = cobranca ? repasseDoPedido(fin, cobranca.objetoId) : null;
         const reverter = (tipo, valor, reverteTipo) => {
           const original = fin.lancamentos.find((item) => item.tipo === reverteTipo && item.cobrancaId === cobranca.id && !item.revertido)
@@ -449,6 +742,14 @@
         efeitos.push({ tipo: "estornado", estorno, cobranca });
         return { ok: true, efeitos };
       }
+      case "estornar_falhou": {
+        const estorno = fin.estornos[evento.estornoId];
+        if (estorno?.estado !== "aprovado") return { ok: true, efeitos };
+        estorno.estado = "falhou";
+        estorno.tentativas = (estorno.tentativas || 0) + 1;
+        efeitos.push({ tipo: "estorno_falhou", estorno, cobranca: fin.cobrancas[estorno.cobrancaId] });
+        return { ok: true, efeitos };
+      }
       default:
         return { ok: false, motivo: "tipo_desconhecido", efeitos };
     }
@@ -459,6 +760,7 @@
   function solicitarEstorno(fin, { cobrancaId, solicitanteId, motivo, em }) {
     const cobranca = fin.cobrancas[cobrancaId];
     if (!cobranca || !["confirmada", "liquidada"].includes(cobranca.estado)) return { ok: false, motivo: "sem_pagamento" };
+    if (preReservaConfirmada(fin, cobranca.objetoId)) return { ok: false, motivo: "revisao_necessaria" };
     const existente = Object.values(fin.estornos).find((item) => item.cobrancaId === cobrancaId && !["indeferido"].includes(item.estado));
     if (existente) return { ok: true, estorno: existente, existente: true };
     const estorno = { id: novoId(fin, "E"), cobrancaId, valor: cobranca.valor, solicitanteId, motivo: motivo || null, estado: "em_analise", solicitadoEm: em, decididoEm: null, decisao: null };
@@ -482,7 +784,7 @@
     const fechamento = fechamentoVigente(fin, pedidoId);
     const cobranca = cobrancaVigente(fin, pedidoId);
     const repasse = repasseDoPedido(fin, pedidoId);
-    const estornos = cobranca ? Object.values(fin.estornos).filter((item) => item.cobrancaId === cobranca.id) : [];
+    const estornos = Object.values(fin.estornos).filter((item) => fin.cobrancas[item.cobrancaId]?.objetoId === pedidoId);
     return { fechamento, cobranca, repasse, estornos };
   }
 
@@ -496,12 +798,16 @@
     const ids = new Set(fin.lancamentos.filter((l) => l.tipo === "obrigacao_profissional" && !l.revertido).map((l) => l.fechamentoId));
     const doProfissional = Object.values(fin.fechamentos).filter((item) => {
       if (item.profissionalId !== profissionalId) return false;
+      if (preReservaConfirmada(fin, item.pedidoId)) return item.id === fechamentosDoPedido(fin, item.pedidoId)
+        .findLast((f) => f.aprovadoEm != null && !politicaPendente(f.composicao, f.composicaoAcordada))?.id;
       const paga = pagamentoRegistrado(fin, item.pedidoId);
       const fechamentoPago = paga && fin.fechamentos[paga.fechamentoId];
       return paga ? item.id === (fechamentoPago?.obrigacaoFechamentoId || paga.fechamentoId) : ids.has(item.id);
     });
     for (const fechamento of doProfissional) {
-      const cobranca = pagamentoRegistrado(fin, fechamento.pedidoId);
+      const parcelado = preReservaConfirmada(fin, fechamento.pedidoId);
+      const quitacao = parcelado && saldoDoPedido(fin, fechamento.pedidoId, fechamento.composicao.total);
+      const cobranca = parcelado ? (quitacao.saldo === 0 ? quitacao.recebimentos.at(-1) : null) : pagamentoRegistrado(fin, fechamento.pedidoId);
       const repasse = repasseDoPedido(fin, fechamento.pedidoId);
       const data = base === "conclusao" ? fechamento.aprovadoEm : base === "pagamento" ? (cobranca && cobranca.confirmadaEm) : (repasse && repasse.estado === "confirmado" ? repasse.confirmadoEm : null);
       if (!data || (mes && competencia(data) !== mes)) continue;
@@ -509,12 +815,13 @@
         pedidoId: fechamento.pedidoId, bruto: fechamento.composicao.total, base: fechamento.composicao.base, comissao: fechamento.composicao.comissao,
         liquido: fechamento.composicao.liquido, aprovadoEm: fechamento.aprovadoEm, pagoEm: cobranca ? cobranca.confirmadaEm : null,
         repasse: repasse ? repasse.estado : "sem_pagamento", repassadoEm: repasse && repasse.estado === "confirmado" ? repasse.confirmadoEm : null,
-        estornado: Boolean(cobranca && cobranca.estado === "estornada"),
+        valorRepassado: repasse?.estado === "confirmado" ? repasse.valor : 0,
+        estornado: Boolean(!parcelado && cobranca && cobranca.estado === "estornada"),
       });
     }
     linhas.sort((a, b) => a.aprovadoEm - b.aprovadoEm);
     const soma = (campo) => linhas.reduce((total, linha) => total + (linha.estornado ? 0 : linha[campo]), 0);
-    return { linhas, bruto: soma("bruto"), comissao: soma("comissao"), liquido: soma("liquido"), repassado: linhas.filter((linha) => linha.repasse === "confirmado").reduce((t, l) => t + l.liquido, 0) };
+    return { linhas, bruto: soma("bruto"), comissao: soma("comissao"), liquido: soma("liquido"), repassado: linhas.reduce((t, l) => t + l.valorRepassado, 0) };
   }
 
   // Totais por tipo de lançamento (competência ou caixa), para a operação.
@@ -528,8 +835,9 @@
   }
 
   const financeiro = {
-    PERCENTUAL_COMISSAO, RUBRICAS, NOMES_RUBRICAS, vazio, garantir, percentual, formatar, competencia, compor, linhasComposicao, politicaPendente,
+    PERCENTUAL_COMISSAO, PERCENTUAL_SINAL, RUBRICAS, NOMES_RUBRICAS, vazio, garantir, percentual, formatar, competencia, compor, comporOrcamento, linhasComposicao, politicaPendente, valorSinal, apurarSaldo, preReservaDoPedido, preReservar, encerrarPreReserva,
     fechamentosDoPedido, fechamentoVigente, declararFechamento, revisarFechamento, responderPropostaMediada, aprovarFechamento, contestarFechamento,
+    preReservaConfirmada, saldoDoPedido, liberarAcerto, devolverExcesso, devolverIndevido, reenviarEstorno,
     cobrancasDe, cobrancaVigente, criarCobranca, solicitarPagamento, expirarCobrancas, cancelarCobranca, pagamentoRegistrado, impedimentoCobranca, bloquearCobranca,
     repasseDoPedido, bloquearRepasse, eventoProvedor, solicitarEstorno, decidirEstorno, situacaoDoPedido, extrato, resumo,
   };

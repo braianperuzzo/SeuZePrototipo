@@ -240,6 +240,19 @@ async function verTextoEm(local, padrao) {
   else assert.ok(texto.includes(padrao), `esperava "${padrao}"`);
 }
 
+async function pagarSinal(pagina, meio = "Pagar no teste", pedidoId = null) {
+  const id = pedidoId || await pagina.evaluate(() => window.SeuZe.app.sessao().atualId);
+  const estado = () => pagina.evaluate((id) => window.SeuZe.app.sessao().pedidos.find((p) => p.id === id)?.estado, id);
+  assert.equal(await estado(), "accepted");
+  await tocar(pagina, "Ver pagamento");
+  await verTextoEm(pagina.locator("#folha"), "Sinal da reserva");
+  await tocar(pagina, meio);
+  await pagina.evaluate(() => window.SeuZe.app.gravado());
+  await pagina.clock.runFor(3000);
+  await esperarRespostas(pagina);
+  assert.equal(await estado(), "reserved");
+}
+
 function flow(pagina) {
   return pagina.locator("#flow");
 }
@@ -406,6 +419,7 @@ test("caminho rápido no celular: cadastro (abrir, fechar sem enviar, reabrir, c
     await controleDemo(pagina, "Continuar conversa");
     await verTexto(pagina, /Posso confirmar\?/);
     await tocar(pagina, "Confirmar");
+    await pagarSinal(pagina, "Pagar com cartão à vista de teste");
     await verTexto(pagina, /✅ Lia Nunes, amanhã às 15:00/);
     assert.equal(await estadoDoPedido(pagina), "reserved");
   }, { busca: QUARTA });
@@ -767,7 +781,7 @@ for (const largura of [375, 1280]) {
       await verTexto(pagina, "Acesso confirmado");
       await digitar(pagina, "Minha agenda");
       await abrirFlow(pagina, "Abrir agenda");
-      await f.getByLabel("Sábado").check();
+      await f.getByRole("checkbox", { name: "Sábado", exact: true }).check();
       await rodapeFlow(pagina, "Revisar");
       await verTextoEm(f, /horários vão ficar no seu cadastro/);
       await rodapeFlow(pagina, "Salvar agenda");
@@ -1039,6 +1053,7 @@ test("A03: duas contas escolhem a mesma vaga em abas diferentes e só uma conseg
     const titular = enviados[0].clienteId === "conta-0002" ? /^Mariana Alves/ : /^Helena Martins/;
     await controleDemo(pagina, titular);
     await tocar(pagina, "Confirmar");
+    await pagarSinal(pagina);
     const reservas = await pagina.evaluate(() => window.SeuZe.app.sessao().pedidos.filter((p) => p.estado === "reserved"));
     assert.deepEqual(reservas.map((p) => p.id), [enviados[0].id]);
     await outra.close();
@@ -1072,6 +1087,43 @@ test("A03: a mesma cobrança paga em duas abas gera um pagamento e um repasse", 
       assert.equal(financeiro.lancamentos.filter((item) => item.tipo === tipo).length, 1, tipo);
     }
     assert.equal(Object.values(financeiro.repasses)[0].estado, "confirmado");
+    await outra.close();
+  }, { http: true, busca: QUARTA });
+});
+
+test("V6-09: Pix e cartão concorrentes em duas abas confirmam um único sinal", async () => {
+  await abrir(async (pagina, contexto) => {
+    await cenario(pagina, "Demonstração principal");
+    await enviarCampo(pagina);
+    await tocar(pagina, "Pedir à Lia");
+    const pedidoId = await pagina.evaluate(() => SeuZe.app.sessao().atualId);
+    await controleDemo(pagina, /^Lia Nunes/);
+    await tocar(pagina, "Aceitar");
+    await controleDemo(pagina, /^Mariana Alves/);
+    await tocar(pagina, "Confirmar");
+    await pagina.evaluate(() => SeuZe.app.gravado());
+    const outra = await abrirSegundaAba(pagina, contexto);
+    await esperarRespostas(outra);
+    await Promise.all([tocar(pagina, "Ver pagamento"), tocar(outra, "Ver pagamento")]);
+    await Promise.all([tocar(pagina, "Pagar no teste"), tocar(outra, "Pagar com cartão à vista de teste")]);
+    for (let etapa = 0; etapa < 8; etapa += 1) {
+      await Promise.all([pagina, outra].map((aba) => aba.evaluate(() => SeuZe.app.gravado())));
+      if (await estadoDoPedido(pagina) === "reserved") break;
+      await Promise.all([pagina.clock.runFor(1500), outra.clock.runFor(1500)]);
+    }
+    await recarregar(pagina);
+    const dados = await pagina.evaluate((id) => {
+      const s = SeuZe.app.sessao();
+      const f = s.financeiro;
+      return { pedido: s.pedidos.find((p) => p.id === id), cobrancas: Object.values(f.cobrancas).filter((c) => c.objetoId === id),
+        lancamentos: f.lancamentos.filter((l) => l.pedidoId === id), repasses: Object.values(f.repasses).filter((r) => r.pedidoId === id) };
+    }, pedidoId);
+    assert.equal(dados.pedido.estado, "reserved");
+    assert.equal(dados.pedido.eventos.filter((e) => e.tipo === "reserved").length, 1);
+    assert.equal(dados.cobrancas.length, 1);
+    assert.ok(dados.cobrancas[0].transacaoId);
+    assert.deepEqual(dados.lancamentos.map((l) => [l.tipo, l.valor]), [["sinal_recebido", 3800]]);
+    assert.deepEqual(dados.repasses, []);
     await outra.close();
   }, { http: true, busca: QUARTA });
 });
@@ -1632,6 +1684,8 @@ async function jornadaCompleta(pagina, { texto, entrada }) {
   await toque(/^Voltar para/, pagina.locator("#barra-demo"));
   await verTexto(pagina, /Posso confirmar\?/);
   await toque("Confirmar");
+  await pagarSinal(pagina, "Pagar no teste", pedidoId);
+  toques += 2;
   await verTexto(pagina, /✅/);
   await pagina.locator("#barra-demo-abrir").click();
   toques += 1;
@@ -1687,7 +1741,7 @@ for (const jornada of JORNADAS) {
       }
       const { toques, area } = await jornadaCompleta(pagina, jornada);
       assert.equal(area, jornada.area);
-      assert.ok(toques <= 30, `${toques} toques`);
+      assert.ok(toques <= 32, `${toques} toques, incluindo dois do sinal`);
     }, { busca: QUARTA });
   });
 }

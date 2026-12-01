@@ -154,7 +154,7 @@
     const ajuste = sessao.agenda.ajustes[profissionalId] || null;
     const pessoa = lista.find((item) => item.id === profissionalId);
     const diasAtuais = ajuste && ajuste.dias ? ajuste.dias
-      : pessoa ? [1, 2, 3, 4, 5, 6].filter((dia) => (pessoa.agenda[dia] || []).length) : conta.profissional.dias;
+      : pessoa ? [1, 2, 3, 4, 5, 6, 0].filter((dia) => (pessoa.agenda[dia] || []).length) : conta.profissional.dias;
     const periodosAtuais = ajuste && ajuste.periodos ? ajuste.periodos : conta.profissional.periodos.length ? conta.profissional.periodos : ["manha", "tarde"];
     return {
       tipo: "profissional",
@@ -163,7 +163,10 @@
         titulo: `${titulo(catalogo, pedido)} · ${nomeCliente(sessao, pedido)}`,
         descricao: `${quando(pedido, agora)} · ${ESTADO[pedido.estado]}`,
       })),
-      agenda: { dias: diasAtuais, periodos: periodosAtuais },
+      agenda: { dias: diasAtuais, periodos: periodosAtuais,
+        ...Object.fromEntries(Object.entries(ajuste?.datasEspeciais || {}).flatMap(([classe, regra]) => [
+          [classe, regra.modo], [`${classe}Valor`, regra.valor ? String(regra.valor / 100).replace(".", ",") : ""],
+        ])) },
       ganhos: {
         linhas: ganhos.itens.map(({ pedido, em, valores }) => `${clock.rotuloDia(clock.chaveDia(em), agora)} · ${titulo(catalogo, pedido)}: ${model.formatarMoeda(valores.valorFinal, true)}, comissão ${model.formatarMoeda(valores.comissao, true)}, líquido estimado ${model.formatarMoeda(valores.liquido, true)}`),
         total: `Total do mês: ${model.formatarMoeda(ganhos.total, true)}. Comissão: ${model.formatarMoeda(ganhos.comissao, true)}. Líquido estimado: ${model.formatarMoeda(ganhos.liquido, true)}.`,

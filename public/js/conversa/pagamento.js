@@ -26,6 +26,8 @@
     return SeuZe[nome] || (typeof require === "function" ? require(caminho) : undefined);
   }
   const financeiro = dep("financeiro", "../negocio/financeiro.js");
+  const agenda = dep("agenda", "../agenda.js");
+  const clock = dep("clock", "../clock.js");
   const ocorrencias = dep("ocorrencias", "../negocio/ocorrencias.js");
   const eventos = dep("eventos", "../negocio/eventos.js");
   const contasDemo = dep("contasDemo", "../data/contas-demo.js");
@@ -40,7 +42,7 @@
   }
 
   function recibo(cobranca) {
-    return `RC-${cobranca.id}`;
+    return `RC-${cobranca.transacaoId || cobranca.id}`;
   }
 
   function linhas(composicao) {
@@ -64,22 +66,30 @@
     const fechamento = cobranca.fechamentoId ? fin.fechamentos[cobranca.fechamentoId] : null;
     const pedido = (sessao.pedidos || []).find((item) => item.id === cobranca.objetoId) || null;
     const vigente = pedido && financeiro.fechamentoVigente(fin, pedido.id);
-    const emAnalise = cobranca.finalidade === "servico" && Boolean(financeiro.impedimentoCobranca(fin, cobranca.objetoId) || cobranca.invalidadaEm != null || vigente?.id !== cobranca.fechamentoId);
+    const preReserva = cobranca.finalidade === "sinal" && Object.values(fin.preReservas || {}).find((h) => h.obrigacaoId === cobranca.obrigacaoId);
+    const emAnalise = cobranca.finalidade !== "assinatura" && Boolean(financeiro.impedimentoCobranca(fin, cobranca.objetoId) || cobranca.invalidadaEm != null
+      || (cobranca.finalidade === "servico" && vigente?.id !== cobranca.fechamentoId));
+    const composicao = fechamento?.composicao || preReserva?.composicao;
+    const sinalConfirmado = pedido && financeiro.preReservaConfirmada(fin, pedido.id);
     return {
       cobrancaId: cobranca.id, finalidade: cobranca.finalidade, estado: cobranca.estado, solicitadaEm: cobranca.solicitadaEm, valor: cobranca.valor, valorTexto: formatar(cobranca.valor),
-      linhas: fechamento ? linhas(fechamento.composicao) : [], codigo: codigoDemo(cobranca), venceEm: cobranca.venceEm,
+      linhas: composicao ? linhas(composicao) : [], codigo: codigoDemo(cobranca), venceEm: cobranca.venceEm, meio: cobranca.meio,
+      totalAcordado: preReserva && formatar(composicao.total), cicloId: cobranca.finalidade === "assinatura" ? cobranca.objetoId : null,
+      saldo: cobranca.finalidade === "servico" && Boolean(sinalConfirmado), totalFinal: fechamento && formatar(fechamento.composicao.total),
       recibo: ["confirmada", "liquidada"].includes(cobranca.estado) ? recibo(cobranca) : null, confirmadaEm: cobranca.confirmadaEm,
       pedidoId: pedido ? pedido.id : null, profissionalId: pedido ? pedido.profissionalId : null, tentativa: cobranca.tentativa, emAnalise,
     };
   }
 
   function criar(kit) {
-    const { ze, zeBotoes, zeLista, proMsg, proBotoes, emitir, salvar, pessoa, pedidoPorId, naConversaDe, oNome, capitalizar, vinculoPedido, fluxo, nomeClienteDoPedido, model, motorFlows } = kit;
+    const { ze, zeBotoes, zeLista, proMsg, proBotoes, emitir, salvar, pessoa, pedidoPorId, naConversaDe, oNome, capitalizar, vinculoPedido, fluxo,
+      nomeClienteDoPedido, model, motorFlows, confirmarReserva, contextoAgenda } = kit;
 
     const fin = (ctx) => financeiro.garantir(ctx.s);
 
     function registrar(ctx, tipo, pedido, extra = {}) {
       eventos.registrar(ctx.s, {
+        ...extra,
         tipo, pedidoId: pedido ? pedido.id : null, papel: extra.papel || null, origem: extra.origem || "participante", categoria: pedido ? pedido.categoria : null,
         municipioId: pedido ? pedido.regiao : null, de: extra.de || null, para: extra.para || null, emReal: ctx.agoraReal, emDemo: ctx.agora,
         valor: Number.isInteger(extra.valor) ? extra.valor : null, metodo: extra.metodo || null,
@@ -87,24 +97,135 @@
       });
     }
 
-    const POLITICA_PENDENTE = "A política para valores além da mão de obra ainda está pendente. O valor ficou registrado e nenhuma cobrança de teste foi criada.";
+    function referencias(cobranca, extra = {}) {
+      return { obrigacaoId: cobranca.obrigacaoId, cobrancaId: cobranca.id, transacaoId: cobranca.transacaoId,
+        revisaoId: cobranca.fechamentoId, finalidade: cobranca.finalidade === "servico" ? "saldo" : cobranca.finalidade,
+        metodo: cobranca.meio, para: cobranca.estado, ...extra };
+    }
+
+    const POLITICA_PENDENTE = "A composição inclui valores fora das condições acordadas. O valor ficou registrado e nenhuma cobrança de teste foi criada.";
 
     const pedir = (ctx, pedidoAoProvedor) => ctx.provedor.push(pedidoAoProvedor);
+
+    function solicitarDevolucoes(ctx, pedido, dados) {
+      const estornos = financeiro.devolverExcesso(fin(ctx), { pedidoId: pedido.id, em: ctx.agora, ...dados });
+      for (const e of estornos) {
+        registrar(ctx, "estorno_solicitado", pedido, referencias(fin(ctx).cobrancas[e.cobrancaId], { origem: "automacao", valor: e.valor,
+          revisaoId: dados.fechamentoId, estornoId: e.id, motivo: e.motivo, para: e.estado }));
+        pedir(ctx, { tipo: "estornar", estornoId: e.id });
+      }
+      if (estornos.length) {
+        const valor = estornos.reduce((total, e) => total + e.valor, 0);
+        naConversaDe(ctx, pedido, () => ze(ctx, `Devolução de teste de ${formatar(valor)} solicitada. Aguarda confirmação.`));
+        proMsg(ctx, pedido.profissionalId, `Devolução de teste de ${formatar(valor)} solicitada para o pedido ${pedido.id}.`);
+      }
+      return estornos;
+    }
+
+    function processarAcerto(ctx, pedido, resultado) {
+      const { comissao, repasse } = resultado;
+      if (comissao) registrar(ctx, comissao.tipo, pedido, { origem: "automacao", valor: comissao.valor, revisaoId: comissao.fechamentoId,
+        lancamentoId: comissao.id, finalidade: "saldo" });
+      if (repasse?.estado === "pendente") {
+        if (repasse.solicitadoEm == null) {
+          repasse.solicitadoEm = ctx.agora;
+          registrar(ctx, "repasse_solicitado", pedido, { origem: "automacao", valor: repasse.valor, repasseId: repasse.id, finalidade: "saldo" });
+        }
+        pedir(ctx, { tipo: "repasse", repasseId: repasse.id, valor: repasse.valor });
+      }
+    }
+
+    function emitirSinal(ctx, pedido, h) {
+      const obrigacao = fin(ctx).obrigacoes[h.obrigacaoId];
+      const { cobranca, existente } = financeiro.criarCobranca(fin(ctx), { finalidade: "sinal", objetoId: pedido.id, valor: obrigacao.valor,
+        pagadorId: h.pagadorId, recebedorId: h.profissionalId, em: ctx.agora,
+        venceEm: Math.min(h.venceEm, ctx.agora + ctx.config.PRAZOS.COBRANCA_MIN * MINUTO) });
+      if (cobranca && !existente) registrar(ctx, "cobranca_criada", pedido, referencias(cobranca, { origem: "automacao", valor: cobranca.valor,
+        revisaoId: h.propostaId, holdId: h.id }));
+      return cobranca;
+    }
+
+    function resumoSinal(h, valor) {
+      return `Total acordado: ${formatar(h.composicao.total)} · sinal: ${formatar(valor)} · saldo previsto: ${formatar(h.composicao.total - valor)}.`;
+    }
+
+    function mostrarSinal(ctx, pedido, h, cobranca) {
+      const horario = agenda.descreverVaga(h.vaga, ctx.agora);
+      const texto = h.estado === "confirmada"
+        ? `Sinal confirmado · ${formatar(cobranca.valor)} · recibo de teste ${recibo(cobranca)}.`
+        : `Pré-reserva para ${horario} até ${clock.hora(h.venceEm)}. Confirme o horário pagando o sinal de teste.\n${linhas(h.composicao).join(" · ")}\n${resumoSinal(h, cobranca.valor)}`;
+      const acoes = [{ titulo: h.estado === "confirmada" ? "Ver recibo do sinal" : "Ver pagamento", comando: { tipo: "abrir_pagamento", cobrancaId: cobranca.id } }];
+      if (h.estado === "vigente") acoes.push({ titulo: "Cancelar", comando: { tipo: "cancelar" } });
+      zeBotoes(ctx, texto, acoes, vinculoPedido(pedido, h.estado === "vigente" ? [pedido.estado] : ["reserved", "completed"]), { cobrancaId: cobranca.id });
+    }
+
+    function iniciarSinal(ctx, pedido, vaga) {
+      const anterior = financeiro.preReservaDoPedido(fin(ctx), pedido.id);
+      const proposta = ctx.s.propostas?.[pedido.acordoId];
+      const composicao = proposta?.composicao || financeiro.comporOrcamento(Math.round((pedido.estimativa || 0) * 100), proposta?.termos?.itens, vaga);
+      const novoPedido = anterior?.estado === "vigente" ? pedido : model.criarPedido(pedido.id, { ...pedido, versao: pedido.versao + 1 });
+      const resultado = financeiro.preReservar(fin(ctx), { pedidoId: pedido.id, propostaId: proposta?.id, composicao,
+        vaga, pagadorId: pedido.clienteId, profissionalId: pedido.profissionalId, versaoPedido: novoPedido.versao, em: ctx.agora,
+        venceEm: Math.min(vaga.inicio, ctx.agora + ctx.config.PRAZOS.PRE_RESERVA_MIN * MINUTO) });
+      if (!resultado.ok) {
+        ze(ctx, "Esse horário ou valor não permite uma pré-reserva. Confira as condições ou peça ajuda à ZeTech.");
+        return;
+      }
+      const h = resultado.preReserva;
+      if (!resultado.existente) {
+        salvar(ctx, novoPedido, "cliente");
+        const detalhes = { holdId: h.id, obrigacaoId: h.obrigacaoId, finalidade: "sinal", revisaoId: h.propostaId, para: h.estado };
+        registrar(ctx, "pre_reserva_criada", novoPedido, { papel: "cliente", ...detalhes });
+        registrar(ctx, "obrigacao_criada", novoPedido, { origem: "automacao", valor: fin(ctx).obrigacoes[h.obrigacaoId].valor, ...detalhes });
+        if (h.vaga.acrescimoData) registrar(ctx, "acrescimo_data_aceito", novoPedido, { papel: "cliente", valor: h.vaga.acrescimoData, classeData: h.vaga.classeData, ...detalhes });
+        proMsg(ctx, pedido.profissionalId, `O pedido ${pedido.id} tem uma pré-reserva. Aguardando o sinal de teste até ${clock.hora(h.venceEm)}.`);
+      }
+      const cobranca = emitirSinal(ctx, novoPedido, h);
+      if (cobranca) mostrarSinal(ctx, novoPedido, h, cobranca);
+      else ze(ctx, "A pré-reserva está aguardando a conferência do pagamento de teste.");
+    }
+
+    function expirarSinais(ctx) {
+      for (const h of Object.values(ctx.s.financeiro?.preReservas || {})) {
+        if (h.estado !== "vigente" || ctx.agora < h.venceEm) continue;
+        const pedido = pedidoPorId(ctx, h.pedidoId);
+        financeiro.encerrarPreReserva(fin(ctx), h.pedidoId, "expirada", ctx.agora);
+        if (!pedido || pedido.versao !== h.versaoPedido) continue;
+        const cancelado = salvar(ctx, model.cancelar(pedido));
+        registrar(ctx, "pre_reserva_expirada", cancelado, { origem: "automacao", revisaoId: h.propostaId, holdId: h.id,
+          obrigacaoId: h.obrigacaoId, finalidade: "sinal", para: h.estado, motivo: "prazo" });
+        naConversaDe(ctx, pedido, () => ze(ctx, "O prazo do sinal terminou e o horário foi liberado. Você pode consultar outra vaga."));
+        proMsg(ctx, pedido.profissionalId, `A pré-reserva do pedido ${pedido.id} venceu. O horário foi liberado.`);
+      }
+    }
+
+    function retomarSinal(ctx, pedido) {
+      const h = financeiro.preReservaDoPedido(fin(ctx), pedido.id);
+      if (h?.estado !== "vigente") return false;
+      const cobranca = financeiro.cobrancaVigente(fin(ctx), pedido.id, "sinal");
+      if (cobranca?.obrigacaoId === h.obrigacaoId) mostrarSinal(ctx, pedido, h, cobranca);
+      else ze(ctx, "A pré-reserva está aguardando a conferência do pagamento de teste.");
+      return true;
+    }
 
     function declarar(ctx, pedido, { maoDeObra, materiais = 0 }, origem = "participante") {
       if (!model.valorValido(maoDeObra) || !Number.isFinite(materiais) || materiais < 0 || materiais > 2000) return false;
       const item = pessoa(ctx, pedido.profissionalId);
       const acordo = ctx.s.propostas?.[pedido.acordoId];
-      const itens = { ...(acordo?.termos?.itens || {}), maoDeObra: Math.round(maoDeObra * 100), materiais: Math.round(materiais * 100) };
-      if (itens.desconto > itens.maoDeObra) {
-        proMsg(ctx, pedido.profissionalId, "O desconto supera a mão de obra informada. Confira a composição.");
+      const reserva = financeiro.preReservaConfirmada(fin(ctx), pedido.id);
+      const termos = { ...acordo?.termos?.itens, materiais: Math.round(materiais * 100) };
+      let itens;
+      try {
+        itens = financeiro.comporOrcamento(Math.round(maoDeObra * 100), termos, pedido.vaga).itens;
+      } catch {
+        proMsg(ctx, pedido.profissionalId, "O desconto supera o valor do serviço. Confira a composição.");
         return false;
       }
       const resultado = financeiro.declararFechamento(fin(ctx), {
         pedidoId: pedido.id, profissionalId: pedido.profissionalId, clienteId: pedido.clienteId,
-        itens, autorId: contaPrestador(pedido), acordoId: acordo?.id,
-        acordado: acordo ? financeiro.compor({ ...acordo.termos?.itens, maoDeObra: acordo.maoDeObra }).total
-          : Number.isFinite(pedido.estimativa) ? Math.round(pedido.estimativa * 100) : null, em: ctx.agora,
+        itens, autorId: contaPrestador(pedido), acordoId: acordo?.id, propostaAceita: acordo,
+        acordado: acordo ? (acordo.composicao || financeiro.comporOrcamento(acordo.maoDeObra, acordo.termos?.itens, acordo.vaga)).total
+          : reserva?.composicao.total ?? (Number.isFinite(pedido.estimativa) ? Math.round(pedido.estimativa * 100) : null), em: ctx.agora,
       });
       if (!resultado.ok) {
         proMsg(ctx, item.id, "Esse atendimento já está fechado.");
@@ -116,7 +237,7 @@
       ctx.s.aguardandoValor = null;
       registrar(ctx, "conclusao_fisica", pedido, { papel: "profissional", origem, valor: c.total, revisaoId: fechamento.id });
       const cliente = nomeClienteDoPedido(ctx, pedido);
-      const pendente = financeiro.politicaPendente(c);
+      const pendente = financeiro.politicaPendente(c, fechamento.composicaoAcordada);
       const resumo = pendente ? POLITICA_PENDENTE : `Comissão de ${formatar(c.comissao)}. Repasse previsto: ${formatar(c.liquido)} após a liquidação.`;
       proMsg(ctx, item.id, `Enviei para ${cliente} conferir: ${linhas(c).join(", ")}. Total: ${formatar(c.total)}. ${resumo}`);
       naConversaDe(ctx, pedido, () => {
@@ -129,7 +250,7 @@
     function mostrarFechamento(ctx, pedido, fechamento) {
       const item = pessoa(ctx, pedido.profissionalId);
       const c = fechamento.composicao;
-      const pendente = financeiro.politicaPendente(c);
+      const pendente = financeiro.politicaPendente(c, fechamento.composicaoAcordada);
       const caso = ocorrencias.financeiraDoPedido(ctx.s, pedido.id);
       const anterior = fin(ctx).fechamentos[fechamento.anteriorId];
       const acordo = ctx.s.propostas?.[fechamento.acordoId || pedido.acordoId];
@@ -140,8 +261,10 @@
       const previa = anterior ? `Antes: ${formatar(anterior.composicao.total)} · diferença da revisão: ${formatar(c.total - anterior.composicao.total)}\n${alterados || "Mesmos itens e valores"}\nJustificativa: ${ocorrencias.JUSTIFICATIVAS[fechamento.justificativa]}\n` : "";
       const dados = { pedidoId: pedido.id, fechamentoId: fechamento.id, ocorrenciaId: caso?.id, versaoCaso: caso?.versao };
       const titulo = caso ? `Revisão ${fechamento.rev} · ${caso.protocolo}` : `${item ? capitalizar(oNome(item)) : "O profissional"} informou que terminou o serviço ✅`;
+      const sinal = financeiro.preReservaConfirmada(fin(ctx), pedido.id);
+      const adiantamento = sinal ? `\nSinal confirmado: ${formatar(fin(ctx).cobrancas[sinal.cobrancaId].valor)}.` : "";
       const confirmarServico = pedido.estado === "reserved" ? " Ao aprovar, você também confirma que o serviço foi realizado." : "";
-      zeBotoes(ctx, `${titulo}\n${resumoAcordo}${previa}${linhas(c).join("\n")}\nTotal: ${formatar(c.total)}.${pendente ? ` ${POLITICA_PENDENTE}` : ""}${!caso ? " Está certo?" : ""}${confirmarServico}`, [
+      zeBotoes(ctx, `${titulo}\n${resumoAcordo}${previa}${linhas(c).join("\n")}\nTotal: ${formatar(c.total)}.${adiantamento}${pendente ? ` ${POLITICA_PENDENTE}` : ""}${!caso ? " Está certo?" : ""}${confirmarServico}`, [
         { titulo: caso ? "Aprovar valor revisado" : "Está certo", comando: { tipo: "aprovar_valor", ...dados } },
         { titulo: caso ? "Continuo sem concordar" : "Tem algo errado", comando: { tipo: caso ? "ajuda_valor" : "contestar_valor", ...dados } },
         { titulo: caso ? "Pedir ajuda" : "Serviço incompleto", comando: { tipo: caso ? "ajuda_valor" : "servico_incompleto", ...dados, ajuda: true } },
@@ -150,14 +273,18 @@
 
     function retomar(ctx, pedido) {
       const { fechamento } = financeiro.situacaoDoPedido(fin(ctx), pedido.id);
-      let cobranca = financeiro.cobrancaVigente(fin(ctx), pedido.id);
+      const sinal = financeiro.preReservaConfirmada(fin(ctx), pedido.id);
+      let cobranca = financeiro.cobrancaVigente(fin(ctx), pedido.id, "servico");
       const caso = ocorrencias.financeiraDoPedido(ctx.s, pedido.id);
       const incompleto = servicoEmAnalise(ctx, pedido);
       if (incompleto) {
         ze(ctx, `Serviço incompleto · ${incompleto.protocolo}. A equipe da ZeTech está acompanhando.`);
         return true;
       }
-      if (!fechamento) return false;
+      if (!fechamento) {
+        if (sinal && pedido.estado === "reserved") mostrarSinal(ctx, pedido, sinal, fin(ctx).cobrancas[sinal.cobrancaId]);
+        return false;
+      }
       if (caso && (caso.proximoPasso !== "cliente" || fechamento.estado !== "declarado")) {
         mostrarCasoCliente(ctx, pedido, caso);
         return true;
@@ -170,8 +297,12 @@
         ze(ctx, frasePagamento(ctx, pedido));
         return true;
       }
-      if (fechamento.estado === "aprovado" && financeiro.politicaPendente(fechamento.composicao) && !financeiro.pagamentoRegistrado(fin(ctx), pedido.id)) {
+      if (fechamento.estado === "aprovado" && financeiro.politicaPendente(fechamento.composicao, fechamento.composicaoAcordada) && !financeiro.pagamentoRegistrado(fin(ctx), pedido.id)) {
         ze(ctx, POLITICA_PENDENTE);
+        return true;
+      }
+      if (sinal && fechamento.estado === "aprovado") {
+        exibirAcerto(ctx, pedido, fechamento);
         return true;
       }
       if (fechamento.estado === "aprovado" && cobranca?.fechamentoId !== fechamento.id && !financeiro.pagamentoRegistrado(fin(ctx), pedido.id)) {
@@ -198,6 +329,7 @@
         ze(ctx, "Esse valor foi atualizado. Confira a mensagem mais recente.");
         return;
       }
+      const quantidadeLancamentos = fin(ctx).lancamentos.length;
       const resultado = financeiro.aprovarFechamento(fin(ctx), { fechamentoId, clienteId, em: ctx.agora, aceiteComercial: true });
       if (!resultado.ok) {
         if (resultado.motivo === "politica_pendente") {
@@ -212,10 +344,11 @@
         return;
       }
       const c = resultado.fechamento.composicao;
+      const sinal = financeiro.preReservaConfirmada(fin(ctx), pedido.id);
       let atual = pedido;
       const detalhe = { revisaoId: fechamentoId, protocolo: caso?.protocolo };
       if (pedido.estado === "reserved") {
-        const concluido = model.concluir(pedido, c.itens.maoDeObra / 100);
+        const concluido = model.concluir(pedido, c.itens.maoDeObra / 100, { composicaoAprovada: Boolean(sinal) });
         atual = salvar(ctx, model.comEvento(concluido, "valor_aprovado", ctx.agora, "cliente"), "cliente");
         registrar(ctx, "realizacao_confirmada", atual, { papel: "cliente", ...detalhe });
       }
@@ -223,7 +356,7 @@
       const paga = financeiro.pagamentoRegistrado(fin(ctx), pedido.id);
       if (caso) {
         const composicaoPaga = paga && fin(ctx).fechamentos[paga.fechamentoId]?.composicao;
-        if (paga && (!composicaoPaga || financeiro.RUBRICAS.some((r) => composicaoPaga.itens[r] !== c.itens[r]))) {
+        if (!sinal && paga && (!composicaoPaga || financeiro.RUBRICAS.some((r) => composicaoPaga.itens[r] !== c.itens[r]))) {
           mudarCaso(ctx, atual, caso, "financeiro", "cliente", clienteId, "aceite_com_analise_financeira", fechamentoId);
           ze(ctx, `Aceite registrado · ${caso.protocolo}. O pagamento já registrado segue em análise com a equipe.`);
           return;
@@ -234,8 +367,17 @@
         sincronizarBloqueios(ctx, pedido);
         registrar(ctx, "ocorrencia_resolvida", atual, { papel: "cliente", ...detalhe });
       }
-      if (resultado.comissaoReconhecida) registrar(ctx, "comissao_reconhecida", atual, { origem: "automacao", valor: c.comissao, ...detalhe });
+      for (const l of fin(ctx).lancamentos.slice(quantidadeLancamentos)) {
+        registrar(ctx, l.tipo, atual, { origem: "automacao", valor: l.valor, lancamentoId: l.id, repasseId: l.repasseId, finalidade: "saldo", ...detalhe });
+      }
       if (caso) ze(ctx, `Você aprovou a revisão · ${caso.protocolo}.`);
+      if (sinal && !resultado.politicaBloqueada) {
+        solicitarDevolucoes(ctx, atual, { fechamentoId, autor: clienteId });
+        processarAcerto(ctx, atual, financeiro.liberarAcerto(fin(ctx), atual.id, ctx.agora));
+        exibirAcerto(ctx, atual, resultado.fechamento);
+        proMsg(ctx, atual.profissionalId, `Composição de ${formatar(c.total)} aprovada. ${resumoAcerto(ctx, atual, resultado.fechamento)} Repasse previsto: ${formatar(c.liquido)}.`);
+        return;
+      }
       if (paga || resultado.politicaBloqueada) {
         ze(ctx, paga ? frasePagamento(ctx, atual) : POLITICA_PENDENTE);
         proMsg(ctx, atual.profissionalId, `O cliente aprovou a composição de ${formatar(c.total)}.${caso ? ` Protocolo ${caso.protocolo}.` : ""}`);
@@ -251,12 +393,42 @@
       proMsg(ctx, item.id, `${capitalizar(nomeClienteDoPedido(ctx, atual))} aprovou ${formatar(c.total)}. Agora falta o pagamento.`);
     }
 
+    function resumoAcerto(ctx, pedido, fechamento) {
+      const apuracao = financeiro.saldoDoPedido(fin(ctx), pedido.id, fechamento.composicao.total);
+      return `Total final: ${formatar(fechamento.composicao.total)} · recebido líquido: ${formatar(apuracao.recebido)} · saldo: ${formatar(apuracao.saldo)}.`;
+    }
+
+    function exibirAcerto(ctx, pedido, fechamento) {
+      const h = financeiro.preReservaConfirmada(fin(ctx), pedido.id);
+      const sinal = fin(ctx).cobrancas[h.cobrancaId];
+      const apuracao = financeiro.saldoDoPedido(fin(ctx), pedido.id, fechamento.composicao.total);
+      const texto = `${resumoAcerto(ctx, pedido, fechamento)} Sinal de ${formatar(sinal.valor)} registrado no recibo ${recibo(sinal)}.`;
+      if (apuracao.saldo > 0) {
+        const cobranca = emitirCobranca(ctx, pedido, fechamento);
+        if (cobranca) mostrarCobranca(ctx, pedido, cobranca, `${texto} Escolha Pix ou cartão à vista de teste para pagar o saldo.`);
+        else ze(ctx, `${texto} A cobrança anterior está em análise.`);
+        return;
+      }
+      const ultima = apuracao.recebimentos.at(-1);
+      const extra = apuracao.excesso ? " A devolução aguarda confirmação." : "";
+      if (ultima && ultima.id !== sinal.id) mostrarCobranca(ctx, pedido, ultima, `${texto}${extra}`);
+      else ze(ctx, `${texto}${extra}`);
+    }
+
     function emitirCobranca(ctx, pedido, fechamento) {
+      const total = fechamento.composicao.total;
+      const valor = financeiro.preReservaConfirmada(fin(ctx), pedido.id) ? financeiro.saldoDoPedido(fin(ctx), pedido.id, total).saldo : total;
+      if (valor <= 0) return null;
+      const anteriores = financeiro.cobrancasDe(fin(ctx), pedido.id);
       const { cobranca, existente } = financeiro.criarCobranca(fin(ctx), {
-        finalidade: "servico", objetoId: pedido.id, valor: fechamento.composicao.total, pagadorId: pedido.clienteId, recebedorId: pedido.profissionalId,
+        finalidade: "servico", objetoId: pedido.id, valor, pagadorId: pedido.clienteId, recebedorId: pedido.profissionalId,
         fechamentoId: fechamento.id, em: ctx.agora, venceEm: ctx.agora + ctx.config.PRAZOS.COBRANCA_MIN * MINUTO,
       });
-      if (cobranca && !existente) registrar(ctx, "cobranca_criada", pedido, { origem: "automacao", valor: cobranca.valor, revisaoId: fechamento.id });
+      if (cobranca && !existente) {
+        const detalhe = referencias(cobranca, { origem: "automacao", valor: cobranca.valor });
+        if (!anteriores.some((c) => c.obrigacaoId === cobranca.obrigacaoId)) registrar(ctx, "obrigacao_criada", pedido, detalhe);
+        registrar(ctx, "cobranca_criada", pedido, detalhe);
+      }
       return cobranca;
     }
 
@@ -327,11 +499,13 @@
     function fraseCaso(ctx, pedido, caso) {
       const paga = financeiro.pagamentoRegistrado(fin(ctx), pedido.id);
       const cobranca = financeiro.cobrancaVigente(fin(ctx), pedido.id);
+      const h = financeiro.preReservaConfirmada(fin(ctx), pedido.id);
+      const sinal = h && fin(ctx).cobrancas[h.cobrancaId];
       const pagamento = paga?.estado === "estornada" ? "A devolução já registrada continua no histórico."
         : paga ? `O pagamento de ${formatar(paga.valor)} está confirmado. Recibo de teste ${recibo(paga)}.`
         : cobranca?.solicitadaEm != null && cobranca.estado === "pendente" ? "O Pix anterior já foi solicitado. A tentativa será conferida e novas cobranças ficam pausadas."
         : "A cobrança desse valor fica pausada.";
-      return `Protocolo ${caso.protocolo} · pedido ${pedido.id}. Aguardando ${proximos[caso.proximoPasso] || proximos.operacao}. ${pagamento}`;
+      return `Protocolo ${caso.protocolo} · pedido ${pedido.id}. Aguardando ${proximos[caso.proximoPasso] || proximos.operacao}. ${pagamento}${sinal ? ` Sinal de ${formatar(sinal.valor)} confirmado no recibo ${recibo(sinal)}.` : ""}`;
     }
 
     function mostrarCasoCliente(ctx, pedido, caso) {
@@ -342,6 +516,11 @@
     }
 
     function retomarPrestador(ctx, pedido) {
+      const h = financeiro.preReservaDoPedido(fin(ctx), pedido.id);
+      if (h?.estado === "vigente") {
+        proMsg(ctx, pedido.profissionalId, `Pré-reserva até ${clock.hora(h.venceEm)} · aguardando sinal. ${resumoSinal(h, fin(ctx).obrigacoes[h.obrigacaoId].valor)}`);
+        return true;
+      }
       const caso = ocorrencias.financeiraDoPedido(ctx.s, pedido.id);
       const atual = financeiro.fechamentoVigente(fin(ctx), pedido.id);
       if (!caso) {
@@ -543,7 +722,7 @@
      * "Pagar no teste" na folha. Só registra o pedido ao provedor simulado;
      * quem confirma é o evento do provedor. Código vencido gera outra tentativa.
      */
-    function pagar(ctx, cobrancaId) {
+    function pagar(ctx, cobrancaId, meio) {
       const cobranca = fin(ctx).cobrancas[cobrancaId];
       const pedido = cobranca && pedidoPorId(ctx, cobranca.objetoId);
       if (!cobranca || !pedido) return;
@@ -551,12 +730,18 @@
         ze(ctx, `Esse pagamento já foi confirmado. Recibo de teste ${recibo(cobranca)}.`);
         return;
       }
-      const resultado = financeiro.solicitarPagamento(fin(ctx), { cobrancaId, pagadorId: pedido.clienteId, em: ctx.agora });
+      const resultado = financeiro.solicitarPagamento(fin(ctx), { cobrancaId, pagadorId: pedido.clienteId, em: ctx.agora, meio });
       if (!resultado.ok && resultado.motivo === "em_analise") {
         ze(ctx, frasePagamento(ctx, pedido) || "Esse Pix está em análise.");
         return;
       }
       if (!resultado.ok && ["expirada", "falhou", "cancelada"].includes(resultado.motivo)) {
+        if (cobranca.finalidade === "sinal") {
+          const h = financeiro.preReservaDoPedido(fin(ctx), pedido.id);
+          const nova = h?.estado === "vigente" && emitirSinal(ctx, pedido, h);
+          if (nova) mostrarSinal(ctx, pedido, h, nova);
+          return;
+        }
         const f = financeiro.fechamentoVigente(fin(ctx), pedido.id);
         if (f?.id === cobranca.fechamentoId) {
           const nova = emitirCobranca(ctx, pedido, f);
@@ -570,49 +755,90 @@
         return;
       }
       ze(ctx, "Pagamento de teste enviado. Te aviso assim que confirmar.");
+      registrar(ctx, "pagamento_solicitado", pedido, referencias(cobranca, { papel: "cliente", valor: cobranca.valor }));
       pedir(ctx, { tipo: "pagamento", cobrancaId: cobranca.id, valor: cobranca.valor });
     }
 
     // Evento do provedor simulado: aplica no domínio e avisa cada lado.
     function eventoProvedor(ctx, evento) {
-      const resultado = financeiro.eventoProvedor(fin(ctx), evento);
+      const validarCiclo = (c) => {
+        const assinatura = ctx.s.assinaturas?.lista[c.objetoId];
+        return assinatura?.estado === "aguardando_pagamento" && assinatura.cobrancaId === c.id && assinatura.valor === c.valor
+          && contasDemo.contaIdDe(contasDemo.perfilDoProfissional(assinatura.profissionalId)) === c.pagadorId;
+      };
+      const resultado = financeiro.eventoProvedor(fin(ctx), evento, { validarCiclo, confirmarPreReserva: (h) => {
+        const pedido = pedidoPorId(ctx, h.pedidoId);
+        if (!pedido || !["accepted", "countered"].includes(pedido.estado) || pedido.versao !== h.versaoPedido
+            || pedido.clienteId !== h.pagadorId || pedido.profissionalId !== h.profissionalId || (pedido.acordoId || null) !== h.propostaId) return false;
+        const vaga = pedido.estado === "countered" ? pedido.vagaProposta : pedido.vaga;
+        return vaga?.inicio === h.vaga.inicio && !agenda.conflitoNaVaga(h.vaga, contextoAgenda(ctx, { excetoPedidoId: pedido.id }));
+      } });
       for (const efeito of resultado.efeitos || []) {
         const cobranca = efeito.cobranca;
         const pedido = cobranca ? pedidoPorId(ctx, cobranca.objetoId) : (efeito.repasse ? pedidoPorId(ctx, efeito.repasse.pedidoId) : null);
         if (!pedido) continue;
         const item = pessoa(ctx, pedido.profissionalId);
+        const detalhe = cobranca ? referencias(cobranca, { origem: "provedor", provedorId: evento.id, valor: cobranca.valor }) : { origem: "provedor", provedorId: evento.id };
         switch (efeito.tipo) {
+          case "sinal_confirmado": {
+            const h = efeito.preReserva;
+            const reservado = pedido.estado === "countered" ? model.aceitarProposta(pedido) : model.confirmar(pedido);
+            const atual = salvar(ctx, reservado, "provedor");
+            registrar(ctx, "sinal_confirmado", atual, { ...detalhe, revisaoId: h.propostaId, holdId: h.id });
+            naConversaDe(ctx, atual, () => {
+              ctx.s.atualId = atual.id;
+              confirmarReserva(ctx, atual, { cobrancaId: cobranca.id,
+                texto: `Sinal confirmado · recibo de teste ${recibo(cobranca)}. Você já pagou ${formatar(cobranca.valor)} de sinal. Saldo previsto: ${formatar(h.composicao.total - cobranca.valor)}.` });
+            });
+            proMsg(ctx, atual.profissionalId, `Sinal confirmado. ${resumoSinal(h, cobranca.valor)}`);
+            pedir(ctx, { tipo: "liquidar", cobrancaId: cobranca.id });
+            break;
+          }
           case "pagamento_confirmado": {
             sincronizarBloqueios(ctx, pedido);
-            registrar(ctx, "pagamento_confirmado", pedido, { origem: "provedor", valor: cobranca.valor });
+            registrar(ctx, "pagamento_confirmado", pedido, detalhe);
             const fechamento = fin(ctx).fechamentos[cobranca.fechamentoId];
             naConversaDe(ctx, pedido, () => {
               ctx.s.atualId = pedido.id;
               ze(ctx, `Pagamento confirmado ✅\nRecibo de teste ${recibo(cobranca)} · ${formatar(cobranca.valor)} · SEM VALOR FINANCEIRO`);
               if (!ocorrencias.financeiraDoPedido(ctx.s, pedido.id)) pedirAvaliacao(ctx, pedido, item);
             });
-            if (item) proMsg(ctx, item.id, `Pagamento de ${nomeClienteDoPedido(ctx, pedido)} confirmado. Seu repasse de ${formatar(fechamento ? fechamento.composicao.liquido : cobranca.valor)} sai depois da liquidação.`);
+            if (item) proMsg(ctx, item.id, `Pagamento de ${nomeClienteDoPedido(ctx, pedido)} confirmado. Repasse de ${formatar(fechamento ? fechamento.composicao.liquido : cobranca.valor)} previsto após a liquidação.`);
             pedir(ctx, { tipo: "liquidar", cobrancaId: cobranca.id });
             break;
           }
           case "liquidado": {
-            registrar(ctx, "liquidacao", pedido, { origem: "provedor", valor: cobranca.valor });
-            registrar(ctx, "comissao_recebida", pedido, { origem: "provedor" });
-            if (efeito.repasse && efeito.repasse.estado === "pendente") pedir(ctx, { tipo: "repasse", repasseId: efeito.repasse.id, valor: efeito.repasse.valor });
+            registrar(ctx, "liquidacao", pedido, detalhe);
+            if (!financeiro.preReservaConfirmada(fin(ctx), pedido.id) && cobranca.finalidade === "servico") {
+              registrar(ctx, "comissao_recebida", pedido, { ...detalhe, valor: fin(ctx).fechamentos[cobranca.fechamentoId]?.composicao.comissao });
+            }
+            processarAcerto(ctx, pedido, efeito);
             break;
           }
+          case "devolucao_confirmada":
+            registrar(ctx, "estorno", pedido, { ...detalhe, valor: efeito.estorno.valor, estornoId: efeito.estorno.id, transacaoId: efeito.estorno.transacaoId, motivo: efeito.estorno.motivo });
+            naConversaDe(ctx, pedido, () => ze(ctx, `Devolução de teste confirmada: ${formatar(efeito.estorno.valor)}.`));
+            proMsg(ctx, pedido.profissionalId, `Devolução de teste de ${formatar(efeito.estorno.valor)} confirmada no pedido ${pedido.id}.`);
+            processarAcerto(ctx, pedido, efeito);
+            break;
+          case "estorno_falhou":
+            registrar(ctx, "estorno_falhou", pedido, { ...detalhe, valor: efeito.estorno.valor, estornoId: efeito.estorno.id });
+            naConversaDe(ctx, pedido, () => ze(ctx, "O provedor de teste não confirmou a devolução. A ZeTech pode conferir a pendência."));
+            break;
           case "repasse_confirmado":
-            registrar(ctx, "repasse", pedido, { origem: "provedor", valor: efeito.repasse.valor });
+            registrar(ctx, "repasse", pedido, { ...detalhe, valor: efeito.repasse.valor, repasseId: efeito.repasse.id, finalidade: "saldo" });
             if (item) proMsg(ctx, item.id, `Repasse de ${formatar(efeito.repasse.valor)} confirmado ✅ Comprovante de teste RP-${efeito.repasse.id}, sem movimentação de dinheiro.`);
             break;
           case "repasse_falhou":
-            registrar(ctx, "repasse_falhou", pedido, { origem: "provedor", valor: efeito.repasse.valor });
+            registrar(ctx, "repasse_falhou", pedido, { ...detalhe, valor: efeito.repasse.valor, repasseId: efeito.repasse.id, finalidade: "saldo" });
             if (item) proMsg(ctx, item.id, "O repasse de teste falhou. A equipe pode conferir e reenviar pela Operação.");
             break;
           case "pagamento_falhou":
+            registrar(ctx, "pagamento_falhou", pedido, detalhe);
             naConversaDe(ctx, pedido, () => {
               ze(ctx, "O pagamento de teste não foi confirmado. Nada foi cobrado.");
-              mostrarCobranca(ctx, pedido, cobranca, "Quer tentar de novo? O valor é o mesmo.");
+              if (cobranca.finalidade === "sinal") retomarSinal(ctx, pedido);
+              else mostrarCobranca(ctx, pedido, cobranca, "Quer tentar de novo? O valor é o mesmo.");
             });
             break;
           case "estornado":
@@ -648,8 +874,8 @@
       if (caso) return fraseCaso(ctx, pedido, caso);
       if (financeiro.impedimentoCobranca(fin(ctx), pedido.id)) return "O pagamento de teste deste pedido está em análise com a equipe da ZeTech.";
       if (situacao.fechamento?.estado === "contestado") return "O valor deste atendimento está em análise.";
-      if (situacao.fechamento?.estado === "aprovado" && financeiro.politicaPendente(situacao.fechamento.composicao) && !situacao.cobranca) return POLITICA_PENDENTE;
-      if (situacao.fechamento?.estado === "declarado" && financeiro.politicaPendente(situacao.fechamento.composicao)) return POLITICA_PENDENTE;
+      if (["aprovado", "declarado"].includes(situacao.fechamento?.estado) && !situacao.cobranca
+          && financeiro.politicaPendente(situacao.fechamento.composicao, situacao.fechamento.composicaoAcordada)) return POLITICA_PENDENTE;
       if (situacao.fechamento && situacao.fechamento.estado === "declarado") return `Antes do pagamento, confira o valor de ${formatar(situacao.fechamento.composicao.total)}. O recibo fica disponível após a confirmação.`;
       const cobranca = situacao.cobranca;
       if (!cobranca) return null;
@@ -661,7 +887,8 @@
     }
 
     return { declarar, aprovar, contestar, servicoIncompleto, atualPara, revisar, encaminhar, mediar, responderMediacao, reabrirCaso,
-      sincronizarBloqueios, lembretes, pagar, eventoProvedor, frasePagamento, mostrarCobranca, retomar, retomarPrestador, mostrarCasoCliente };
+      sincronizarBloqueios, lembretes, pagar, eventoProvedor, frasePagamento, mostrarCobranca, retomar, retomarPrestador, mostrarCasoCliente,
+      iniciarSinal, expirarSinais, retomarSinal, solicitarDevolucoes };
   }
 
   const pagamento = { criar, dadosPagamento, codigoDemo, recibo, casosParaLembrar };

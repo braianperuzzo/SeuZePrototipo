@@ -11,6 +11,7 @@
  */
 (function (root) {
   const SeuZe = root.SeuZe || (root.SeuZe = {});
+  const financeiro = SeuZe.financeiro || (typeof require === "function" ? require("./financeiro.js") : undefined);
 
   const MAX_REVISOES = 3;
 
@@ -43,7 +44,13 @@
    */
   function enviar(sessao, { pedidoId, autorPapel, autorId, destinatarioId, maoDeObra, vaga, em, validadeMs, revisaoBase = null, origem = "participante", inicial = false, finalidade = "condicoes", termos = null }) {
     garantir(sessao);
-    if (!Number.isInteger(maoDeObra) || maoDeObra <= 0) return { ok: false, motivo: "valor_invalido" };
+    if (!Number.isSafeInteger(maoDeObra) || maoDeObra <= 0) return { ok: false, motivo: "valor_invalido" };
+    let composicao;
+    try {
+      composicao = financeiro.comporOrcamento(maoDeObra, termos?.itens, vaga);
+    } catch {
+      return { ok: false, motivo: "valor_invalido" };
+    }
     const atual = vigente(sessao, pedidoId);
     if ((atual?.rev ?? null) !== revisaoBase) return { ok: false, motivo: "revisao_antiga", vigente: atual };
     if (atual && (atual.destinatarioId !== autorId || atual.autorId !== destinatarioId)) return { ok: false, motivo: "sem_permissao" };
@@ -53,7 +60,8 @@
     sessao.propostasSeq += 1;
     const proposta = {
       id: `N${String(sessao.propostasSeq).padStart(4, "0")}`, pedidoId, rev: ultima ? ultima.rev + 1 : (inicial ? 0 : 1), parentId: ultima ? ultima.id : null,
-      finalidade, termos, autorPapel, autorId, destinatarioId, maoDeObra, vaga: vaga ? { ...vaga } : null, criadaEm: em, validaAte: em + validadeMs, estado: "enviada", origem, respondidaEm: null,
+      finalidade, termos: termos ? { ...termos, itens: { ...termos.itens } } : null, composicao,
+      autorPapel, autorId, destinatarioId, maoDeObra, vaga: vaga ? { ...vaga } : null, criadaEm: em, validaAte: em + validadeMs, estado: "enviada", origem, respondidaEm: null,
     };
     if (atual) {
       atual.estado = "substituida";

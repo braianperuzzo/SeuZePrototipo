@@ -248,8 +248,9 @@
     return Number.isFinite(valor) && Math.round(valor * 100) / 100 === valor && valor >= 50 && valor <= 2000;
   }
 
-  function concluir(pedido, valorFinal) {
-    if (pedido.estado !== "reserved" || !valorValido(valorFinal)) return pedido;
+  function concluir(pedido, valorFinal, { composicaoAprovada = false } = {}) {
+    const valido = composicaoAprovada ? Number.isSafeInteger(Math.round(valorFinal * 100)) && valorFinal >= 0 : valorValido(valorFinal);
+    if (pedido.estado !== "reserved" || !valido) return pedido;
     return copiar(pedido, { estado: "completed", valorFinal });
   }
 

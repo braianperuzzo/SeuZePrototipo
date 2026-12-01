@@ -26,9 +26,9 @@ const SENHA_TESTE = "Vento leve sobre a serra! 2026";
 // Referências da seção 5.10 (não são metas absolutas) e linha de base da v2 medida na etapa 0.
 // V5: "Novo" ganha e-mail, senha, confirmação e o "Anotei" do código (+4 ações; D5, sem PIN atribuído).
 const REFERENCIAS = {
-  "Recorrente, sessão válida": { acoes: 3, mensagens: 4 },
-  "Recorrente, sessão expirada": { acoes: 6, mensagens: 5 },
-  Novo: { acoes: 10, mensagens: 6 },
+  "Recorrente, sessão válida": { acoes: 5, mensagens: 6 },
+  "Recorrente, sessão expirada": { acoes: 8, mensagens: 7 },
+  Novo: { acoes: 12, mensagens: 8 },
 };
 // Jornadas que criam conta com senha não se comparam com a v2, que não tinha contas.
 const COM_CADASTRO = new Set(["Novo"]);
@@ -134,7 +134,7 @@ function conferir(nome, medido) {
   const ref = REFERENCIAS[nome];
   assert.ok(medido.acoes <= ref.acoes, `${nome}: ${medido.acoes} ações, referência ${ref.acoes} (sem justificativa registrada)`);
   assert.ok(medido.mensagens <= ref.mensagens, `${nome}: ${medido.mensagens} mensagens, referência ${ref.mensagens}`);
-  if (!COM_CADASTRO.has(nome)) assert.ok(medido.acoes < LINHA_DE_BASE_V2.acoes && medido.mensagens < LINHA_DE_BASE_V2.mensagens, `${nome}: menos que a v2`);
+  if (!COM_CADASTRO.has(nome)) assert.ok(medido.acoes - 2 < LINHA_DE_BASE_V2.acoes && medido.mensagens < LINHA_DE_BASE_V2.mensagens, `${nome}: comparação com a v2, descontados os dois toques do sinal`);
   else assert.ok(medido.mensagens < LINHA_DE_BASE_V2.mensagens, `${nome}: menos mensagens que a v2`);
 }
 
@@ -144,6 +144,8 @@ test("recorrente com sessão válida", async () => {
     await c.tocar("Pedir à Joana");
     await c.demo("Continuar conversa");
     await c.tocar("Confirmar");
+    await c.tocar("Ver pagamento");
+    await c.tocar("Pagar no teste");
   });
   conferir("Recorrente, sessão válida", medido);
 });
@@ -171,6 +173,8 @@ test("recorrente com sessão expirada", async () => {
     await c.rodape("Entrar");
     await c.demo("Continuar conversa");
     await c.tocar("Confirmar");
+    await c.tocar("Ver pagamento");
+    await c.tocar("Pagar no teste");
   });
   conferir("Recorrente, sessão expirada", medido);
 });
@@ -188,6 +192,8 @@ test("cliente novo", async () => {
     await c.anotei();
     await c.demo("Continuar conversa");
     await c.tocar("Confirmar");
+    await c.tocar("Ver pagamento");
+    await c.tocar("Pagar no teste");
   });
   conferir("Novo", medido);
 });
@@ -249,6 +255,8 @@ async function completa(nome, { preparar, profissional }) {
   await tocar("Aceitar");
   await atalho();
   await tocar("Confirmar");
+  await tocar("Ver pagamento");
+  await tocar("Pagar no teste", pagina.locator("#folha"));
   await tocar("Menu de Demonstração ▾", pagina, "demo");
   await tocar("Avançar para depois do serviço", pagina.locator("#demo-painel"), "demo");
   if (await pagina.locator("#demo-painel").isVisible()) await tocar("Fechar controles de demonstração", pagina.locator("#demo-painel"), "demo");
@@ -286,5 +294,5 @@ test("jornada completa da seção 5.3 com o atalho ⇄, em toques", async () => 
   const recorrente = await completa("Mariana (sessão ativa) com a Lia", {
     preparar: prepararPrincipal, profissional: "à Lia",
   });
-  assert.ok(novo <= 30 && recorrente <= 30, `toques: ${novo} e ${recorrente}`);
+  assert.ok(novo <= 32 && recorrente <= 32, `toques incluindo dois do sinal: ${novo} e ${recorrente}`);
 });

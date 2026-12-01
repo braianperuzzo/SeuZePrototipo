@@ -6,23 +6,23 @@ const CASES = [
   { id: "M03", title: "Cadastro profissional", origin: "Braian", firstCheck: "Em qual tela ou ação o cadastro deixa de avançar." },
   { id: "M04", title: "Contratação do Pro", origin: "Reberson Gomes", firstCheck: "Se o plano pode ser contratado pelos diferentes pontos de entrada." },
   { id: "M02", title: "Canais de cliente e profissional", origin: "Tafarel", firstCheck: "Se a interface permite entender a finalidade de cada canal." },
-  { id: "M01", title: "Pagamento por fora", origin: "Mensagem recebida durante um teste", firstCheck: "Como avaliar a hipótese de garantia financeira na reserva." },
+  { id: "M01", title: "Pagamento por fora", origin: "Mensagem recebida durante um teste", firstCheck: "Verificar o sinal de teste e avaliar com pessoas como ele afeta o compromisso com a reserva." },
 ];
 
 const MANUAL_M01 = {
   id: "M01", title: "Pagamento por fora e hipótese de garantia na reserva",
   origin: "Mensagem recebida durante um teste",
-  status: "Hipótese pendente; não validada pela automação",
-  currentRule: "Pagamento simulado após o serviço e a aprovação bilateral, conforme D2. Nenhuma garantia financeira nova é implementada por este pacote.",
+  status: "Aceitação comercial pendente de avaliação com pessoas",
+  currentRule: "Na nova contratação, o sinal de teste confirma a reserva após aceite bilateral e é abatido do fechamento aprovado. O pagamento do saldo e o repasse são simulados.",
   hypothesis: "Um sinal abatido do total pode aumentar o compromisso com a reserva, mas também elevar atrito, receio de perda e solicitações de devolução.",
-  method: "Comparação conceitual guiada entre fluxo atual e sinal hipotético. Registrar compreensão do abatimento, objeções, condições de cancelamento, percepção de proteção e decisão, sem induzir concordância.",
+  method: "Avaliar o fluxo com sinal e registrar compreensão do abatimento, objeções, condições de cancelamento, percepção de proteção e decisão.",
   evidenceNeeded: [
     "Condições concretas propostas antes da avaliação: quem retém, quando devolve, como abate, como trata ausência e contestação.",
     "Respostas e comportamentos efetivamente observados, incluindo recusas e contrapontos de ambos os lados.",
     "Separação entre intenção declarada, entendimento e uma contratação efetiva. Nenhum cenário automatizado prova disposição a pagar.",
     "Avaliação operacional das devoluções e conciliação. A viabilidade técnica e contratual da garantia continua pendente.",
   ],
-  decisionRule: "Manter como hipótese até avaliar clareza, aceitação, atrito e custo operacional. Não alterar o modelo financeiro nem cobrar sinal no protótipo apenas porque o roteiro conseguiu chegar à reserva.",
+  decisionRule: "Avaliar clareza, aceitação, atrito e custo operacional com pessoas antes de concluir sobre desistência ou pagamento por fora.",
 };
 
 const SPECIFIC_REMAINING = {

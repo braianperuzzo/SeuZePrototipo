@@ -425,6 +425,7 @@
   const EVENTO_DO_ESTADO = Object.freeze({ pending: "pedido_enviado", accepted: "aceite", declined: "recusa", countered: "proposta_enviada", reserved: "reserva", cancelled: "cancelamento" });
   function registrarEvento(ctx, tipo, pedido, extra = {}) {
     return eventosV5.registrar(ctx.s, {
+      ...extra,
       tipo, pedidoId: pedido ? pedido.id : null, papel: extra.papel || null, origem: extra.origem || (ctx.simulado ? "automacao" : (ctx.origemEventos || "participante")),
       categoria: pedido ? pedido.categoria : null, municipioId: pedido ? pedido.regiao : null, de: extra.de || null, para: extra.para || null,
       metodo: extra.metodo || null, emReal: ctx.agoraReal, emDemo: ctx.agora, valor: Number.isInteger(extra.valor) ? extra.valor : null,
@@ -434,9 +435,15 @@
   function salvar(ctx, pedido, por = "sistema") {
     const anterior = pedidoPorId(ctx, pedido.id);
     let final = pedido;
+    const h = anterior && ctx.s.financeiro && financeiroV5.preReservaDoPedido(ctx.s.financeiro, pedido.id);
+    if (h?.estado === "vigente" && (pedido.versao !== h.versaoPedido || !["accepted", "countered"].includes(pedido.estado))) {
+      financeiroV5.encerrarPreReserva(ctx.s.financeiro, pedido.id, "cancelada", ctx.agora);
+      registrarEvento(ctx, "pre_reserva_cancelada", pedido, { holdId: h.id, obrigacaoId: h.obrigacaoId, finalidade: "sinal", para: "cancelada" });
+    }
     const voltouAReserva = anterior?.reservaAnterior && pedido.estado === "reserved" && pedido.vaga.inicio === anterior.reservaAnterior.vaga.inicio;
     if (anterior && anterior.estado !== pedido.estado && EVENTO_DO_ESTADO[pedido.estado] && !voltouAReserva) {
-      registrarEvento(ctx, EVENTO_DO_ESTADO[pedido.estado], pedido, { papel: por === "profissional" ? "profissional" : por === "cliente" ? "cliente" : null, de: anterior.estado, para: pedido.estado });
+      registrarEvento(ctx, EVENTO_DO_ESTADO[pedido.estado], pedido, { origem: por === "provedor" ? "provedor" : null,
+        papel: por === "profissional" ? "profissional" : por === "cliente" ? "cliente" : null, de: anterior.estado, para: pedido.estado });
     }
     if (anterior && anterior.estado !== pedido.estado) final = model.comEvento(pedido, pedido.estado, ctx.agora, por);
     else if (anterior && anterior !== pedido) final = model.criarPedido(pedido.id, { ...pedido, atualizadoEm: ctx.agora });
@@ -448,6 +455,10 @@
       final = model.criarPedido(final.id, { ...final, ofertasAnteriores: [...(anterior.ofertasAnteriores || []), oferta] });
     }
     ctx.s.pedidos = ctx.s.pedidos.map((item) => (item.id === final.id ? final : item));
+    if (anterior && anterior.estado !== "cancelled" && final.estado === "cancelled" && h?.estado === "confirmada"
+        && ctx.agora < (anterior.reservaAnterior?.vaga || anterior.vaga).inicio) {
+      pag().solicitarDevolucoes(ctx, final, { cancelamento: true, autor: por === "profissional" ? contaPro(ctx)?.id : final.clienteId });
+    }
     return final;
   }
 
@@ -466,7 +477,7 @@
     const numero = ctx.s.aparelho.seq.pedido;
     const id = `P${numero}`;
     const pedido = model.criarPedido(id, {
-      chave: `${contaIdCliente(ctx)}-${numero}`, clienteId: contaIdCliente(ctx), criadoEm: ctx.agora, atualizadoEm: ctx.agora, ...dados,
+      chave: `${contaIdCliente(ctx)}-${numero}`, clienteId: contaIdCliente(ctx), exigeSinal: ctx.origemEventos !== "seed", criadoEm: ctx.agora, atualizadoEm: ctx.agora, ...dados,
     });
     ctx.s.pedidos.push(pedido);
     ctx.s.atualId = pedido.id;
@@ -1228,9 +1239,9 @@
       const anos = item.anosExperiencia ? ` · ${item.anosExperiencia} anos` : "";
       const segunda = [mesmoDia ? opcao.vaga.hora : vagaCurta(ctx, opcao.vaga), moeda(opcao.estimativa)];
       if (especialidades[indice] && !todasIguais) segunda.push(especialidades[indice]);
-      linhas.push("", `*${item.nome}* ${linhaAvaliacao(item)}${anos}`, segunda.join(" · "));
+      linhas.push("", `*${item.nome}* ${linhaAvaliacao(item)}${anos}`, segunda.join(" · ") + (opcao.vaga.acrescimoData || opcao.vaga.feriado === "ficticio" ? conversaNegociacao.resumoData(opcao.vaga) : ""));
     });
-    linhas.push("", "Valores: estimativa de mão de obra, sem materiais. Tocar no nome envia o pedido; nada fica reservado até a pessoa aceitar e você confirmar.");
+    linhas.push("", "Valores: estimativa de mão de obra, sem materiais. Tocar no nome envia o pedido. O sinal de teste confirma a reserva após o aceite.");
     return linhas.join("\n");
   }
 
@@ -1445,7 +1456,7 @@
       tipo: "template",
       titulo: `${remarcacao ? "Remarcação" : "Novo pedido"} de ${nomeClienteDoPedido(ctx, pedido)} 🔧`,
       cabecalho: foto ? { imagem: { src: foto.src, alt: foto.alt } } : null,
-      texto: linhasDoPedido(ctx, pedido).join("\n"),
+      texto: linhasDoPedido(ctx, pedido).join("\n") + (pedido.vaga.acrescimoData || pedido.vaga.feriado === "ficticio" ? conversaNegociacao.resumoData(pedido.vaga) : ""),
       rodape: "Responda em até 15 min",
       acoes: [
         { titulo: "Aceitar", comando: { tipo: "pro_aceitar" } },
@@ -1525,7 +1536,11 @@
       `Boa notícia: ${oNome(item)} aceitou${pedido.remarcacao ? " a remarcação" : ""}, ${vaga}, ${lugarDe(ctx, pedido) || regiao.em}.`,
       `${capitalizar(oNome(item))} pode ir${pedido.remarcacao ? " no novo horário" : ""}: ${vaga}, ${lugarDe(ctx, pedido) || regiao.em}.`,
     ]);
-    zeBotoes(ctx, `${inicio} Estimativa de mão de obra: ${moeda(pedido.estimativa)}; o valor final você combina com ${ela(item)}, e materiais ficam à parte. Posso confirmar?`, [
+    const proposta = ctx.s.propostas?.[pedido.acordoId];
+    const termos = proposta?.composicao || pedido.vaga.acrescimoData
+      ? ` Total da proposta: ${financeiroV5.formatar(financeiroV5.comporOrcamento(Math.round(pedido.estimativa * 100), proposta?.termos?.itens, pedido.vaga).total)}${conversaNegociacao.resumoTermos(proposta?.termos)}${proposta ? ` · versão ${proposta.rev + 1}` : ""}.` : "";
+    const complemento = pedido.exigeSinal && !pedido.reservaAnterior ? " A pré-reserva aguarda o sinal de teste para confirmar o horário." : "";
+    zeBotoes(ctx, `${inicio} Estimativa de mão de obra: ${moeda(pedido.estimativa)}.${termos}${conversaNegociacao.resumoData(pedido.vaga)}${complemento} Posso confirmar?`, [
       { titulo: "Confirmar", comando: { tipo: "confirmar" } },
       { titulo: "Ver outras opções", comando: { tipo: "ver_outras" } },
       { titulo: "Cancelar", comando: { tipo: "cancelar" } },
@@ -1575,7 +1590,7 @@
 
   function listaOutroHorario(ctx, pedido) {
     const item = pessoa(ctx, pedido.profissionalId);
-    const vagas = agenda.vagasDoProfissional(item, contextoAgenda(ctx, { excetoPedidoId: pedido.id }), pedido.vaga.inicio);
+    const vagas = agenda.vagasDoProfissional(item, contextoAgenda(ctx, { excetoPedidoId: pedido.id, municipioId: pedido.regiao }), pedido.vaga.inicio);
     if (!vagas.length) {
       proMsg(ctx, item.id, "Não encontrei outros horários livres na sua agenda nos próximos dias.");
       return;
@@ -1617,7 +1632,7 @@
     const item = pessoa(ctx, pedido.profissionalId);
     const vaga = pedido.vagaProposta;
     const antes = vagaAntes ? (vagaAntes.dia === vaga.dia ? `às ${vagaAntes.hora}` : agenda.descreverVaga(vagaAntes, ctx.agora)) : "no horário pedido";
-    zeBotoes(ctx, `${capitalizar(oNome(item))} não consegue ${antes}, mas pode ${agenda.descreverVaga(vaga, ctx.agora)}. Serve?`, [
+    zeBotoes(ctx, `${capitalizar(oNome(item))} não consegue ${antes}, mas pode ${agenda.descreverVaga(vaga, ctx.agora)}.${conversaNegociacao.resumoData(vaga)} Serve?`, [
       { titulo: "Serve, confirmar", comando: { tipo: "aceitar_proposta" } },
       { titulo: "Ver outras opções", comando: { tipo: "ver_outras" } },
     ], vinculoPedido(pedido, ["countered"]));
@@ -1633,10 +1648,14 @@
     ]);
   }
 
-  function confirmarReserva(ctx, reservado) {
+  function confirmarReserva(ctx, reservado, sinal = null) {
     const item = pessoa(ctx, reservado.profissionalId);
     fluxo(ctx, reservado).etapa = "reservado";
-    ze(ctx, textoConfirmado(ctx, reservado));
+    const texto = textoConfirmado(ctx, reservado);
+    if (sinal) zeBotoes(ctx, `${texto}\n${sinal.texto}`, [
+      { titulo: "Ver recibo do sinal", comando: { tipo: "abrir_pagamento", cobrancaId: sinal.cobrancaId } },
+    ], vinculoPedido(reservado, ["reserved", "completed"]), { cobrancaId: sinal.cobrancaId });
+    else ze(ctx, texto);
     const regiao = regiaoDe(ctx, reservado.regiao);
     proMsg(ctx, item.id, `Confirmado ✅ ${nomeClienteDoPedido(ctx, reservado)}, ${agenda.descreverVaga(reservado.vaga, ctx.agora)}, ${lugarDe(ctx, reservado) || regiao.em}. Para ver o endereço, é só me perguntar aqui.`);
   }
@@ -1656,10 +1675,23 @@
       horarioOcupadoDuranteFlow(ctx, "cliente", pedido, pedido.vaga, "");
       return;
     }
-    const reservado = model.confirmar(pedido);
+    let reservado = model.confirmar(pedido);
     if (reservado === pedido) {
       ze(ctx, fraseStatus(ctx));
       return;
+    }
+    if (pedido.exigeSinal && !pedido.reservaAnterior) {
+      pag().iniciarSinal(ctx, pedido, reservado.vaga);
+      return;
+    }
+    if (pedido.reservaAnterior && pedido.exigeSinal && (pedido.vaga.acrescimoData || 0) !== (pedido.reservaAnterior.vaga.acrescimoData || 0)
+        && ctx.s.propostas?.[pedido.acordoId]?.vaga?.inicio !== pedido.vaga.inicio) {
+      const { proposta } = neg().enviar(ctx, pedido, "profissional", pedido.estimativa, pedido.vaga, "participante", "horario");
+      if (!proposta || !propostasV5.responder(ctx.s, { propostaId: proposta.id, contaId: pedido.clienteId, aceitar: true, em: ctx.agora }).ok) {
+        ze(ctx, "A mudança de horário e valor precisa de uma revisão. Sua reserva anterior continua confirmada.");
+        return;
+      }
+      reservado = model.criarPedido(reservado.id, { ...reservado, acordoId: proposta.id });
     }
     confirmarReserva(ctx, salvar(ctx, reservado, "cliente"));
   }
@@ -1682,6 +1714,10 @@
     const reservado = model.aceitarProposta(pedido);
     if (reservado === pedido) {
       ze(ctx, fraseStatus(ctx));
+      return;
+    }
+    if (pedido.exigeSinal && !pedido.reservaAnterior) {
+      pag().iniciarSinal(ctx, pedido, reservado.vaga);
       return;
     }
     confirmarReserva(ctx, salvar(ctx, reservado, "cliente"));
@@ -2162,7 +2198,7 @@
         return;
       }
       const termos = conversaNegociacao.condicoes(texto);
-      if (termos.incompleta || termos.itens.desconto > proposto * 100) {
+      if (termos.incompleta || termos.itens.desconto > Math.round(proposto * 100) + (termos.itens.deslocamento || 0) + (termos.itens.adicionais || 0)) {
         ze(ctx, "Confira os valores separados. Por exemplo: mão de obra 155 e materiais 20.");
         return;
       }
@@ -2628,10 +2664,10 @@
         ze(ctx, `${prefixo}Indico pela área, região, horário e avaliações de clientes. A equipe da ZeTech analisa o cadastro antes de liberar pedidos. A demonstração não verifica identidade nem antecedentes.`);
         break;
       case "tempo":
-        ze(ctx, `${prefixo}Peço que o profissional responda em até 15 minutos. O horário só fica garantido depois que ele aceitar e você confirmar.`);
+        ze(ctx, `${prefixo}Peço que o profissional responda em até 15 minutos. Depois do aceite e da confirmação do sinal de teste, o horário fica reservado.`);
         break;
       case "pagamento":
-        ze(ctx, `${prefixo}Pedir pelo Seu Zé não tem custo para você. Depois do serviço, você confere o valor e faz o pagamento por Pix aqui na conversa. O Pix é de teste e nenhum dinheiro é movimentado.`);
+        ze(ctx, `${prefixo}Consulta e orçamento são gratuitos. O sinal de teste confirma o horário e é abatido do valor final. Depois do serviço, você confere o fechamento e paga o saldo aqui na conversa, por Pix ou cartão de teste.`);
         break;
       case "cobertura":
         responderCobertura(ctx, analise, prefixo);
@@ -3124,6 +3160,10 @@
       ze(ctx, fraseStatus(ctx));
       return;
     }
+    if (resultado.efeito !== "remarcacao" && financeiroV5.preReservaConfirmada(ctx.s.financeiro || {}, pedido.id)) {
+      ze(ctx, "Esse pedido tem um sinal confirmado. Para mudar o serviço ou contratar outra pessoa, cancele o pedido e solicite um novo.");
+      return;
+    }
     if (resultado.efeito === "remarcacao") {
       const proposta = neg().enviar(ctx, pedido, "cliente", pedido.estimativa, vagaMesmo, "participante", "horario");
       if (!proposta.ok) {
@@ -3188,6 +3228,11 @@
 
   function executarCancelamento(ctx, pedido) {
     if (enviadoAoProfissional(pedido) && !exigir(ctx, "cancelar", { tipo: "cancelar_confirmado", pedidoId: pedido.id, versao: pedido.versao }, pedido)) return;
+    if (financeiroV5.preReservaConfirmada(ctx.s.financeiro || {}, pedido.id) && (pedido.reservaAnterior?.vaga || pedido.vaga)?.inicio <= ctx.agora) {
+      registrarCancelamentoEmAnalise(ctx, pedido, "cliente", pedido.clienteId);
+      falarComEquipe(ctx, "problema");
+      return;
+    }
     const cancelado = model.cancelar(pedido);
     if (cancelado === pedido) {
       ze(ctx, fraseStatus(ctx));
@@ -3204,6 +3249,14 @@
       ze(ctx, "Tudo bem, cancelei. Se precisar, é só chamar.");
     }
     delete ctx.s.relays[pedido.id];
+  }
+
+  function registrarCancelamentoEmAnalise(ctx, pedido, papel, autorId) {
+    const outro = papel === "cliente" ? contasDemo.contaIdDe(contasDemo.perfilDoProfissional(pedido.profissionalId)) : pedido.clienteId;
+    const { ocorrencia, existente } = ocorrenciasV5.abrir(ctx.s, { pedidoId: pedido.id, autorId, autorPapel: papel, partes: [outro],
+      motivo: "outro", acaoEsperada: "contato", em: ctx.agora });
+    if (!existente) registrarEvento(ctx, "ocorrencia_aberta", pedido, { papel, motivo: "cancelamento_apos_inicio", protocolo: ocorrencia.protocolo });
+    return ocorrencia.protocolo;
   }
 
   function intencaoTrocar(ctx) {
@@ -3234,6 +3287,10 @@
     if (enviadoAoProfissional(pedido) && !exigir(ctx, "trocar_profissional", { tipo: "trocar_confirmado", pedidoId: pedido.id, forcar }, pedido)) return;
     if (pedido.reservaAnterior) {
       manterReservaAnterior(ctx, pedido, "cliente");
+      return;
+    }
+    if (financeiroV5.preReservaConfirmada(ctx.s.financeiro || {}, pedido.id)) {
+      ze(ctx, "O sinal pertence a este pedido. Para contratar outra pessoa, cancele o pedido e solicite um novo.");
       return;
     }
     const item = pessoa(ctx, pedido.profissionalId);
@@ -4508,6 +4565,19 @@
       proMsg(ctx, proId, "Você não tem pedido em andamento agora. Te aviso aqui quando chegar um novo.");
       return;
     }
+    if (intencao === "cancelar" && ["accepted", "countered", "reserved"].includes(pedido.estado) &&
+        financeiroV5.preReservaDoPedido(ctx.s.financeiro || {}, pedido.id)) {
+      if (!exigir(ctx, "aceitar_pedido", { tipo: "pro_cancelar_atendimento", pedidoId: pedido.id }, pedido)) return;
+      if ((pedido.reservaAnterior?.vaga || pedido.vaga)?.inicio <= ctx.agora) {
+        const protocolo = registrarCancelamentoEmAnalise(ctx, pedido, "profissional", conta.id);
+        proMsg(ctx, proId, `O horário do atendimento já começou. A ZeTech vai conferir o pedido pelo protocolo ${protocolo}.`);
+        return;
+      }
+      salvar(ctx, model.cancelar(pedido), "profissional");
+      proMsg(ctx, proId, "Cancelei o atendimento e liberei o horário.");
+      naConversaDe(ctx, pedido, () => ze(ctx, "O profissional cancelou o atendimento. O horário foi liberado."));
+      return;
+    }
     const base = ctx.s.aguardandoContraproposta;
     const negociando = base?.pedidoId === pedido.id;
     if (pedido.estado === "reserved" && /\b(propor|proponho|proposta|autorizar|autorizacao|ajuste|adicional|adicionais)\b/.test(normal)
@@ -4525,7 +4595,8 @@
       ? ((negociando ? nlu.lerValor(texto) : null) ?? conversaNegociacao.valorProposto(normal, texto)) : null;
     if (negociando || oferta != null) {
       const termos = conversaNegociacao.condicoes(texto);
-      if (!model.valorValido(oferta) || termos.incompleta || termos.itens.desconto > oferta * 100 || /\bou\b/.test(normal)) {
+      if (!model.valorValido(oferta) || termos.incompleta
+          || termos.itens.desconto > Math.round(oferta * 100) + (termos.itens.deslocamento || 0) + (termos.itens.adicionais || 0) || /\bou\b/.test(normal)) {
         proMsg(ctx, proId, "Qual condição você quer enviar? Escreva uma por vez, por exemplo: mão de obra 170 e materiais 20.");
         return;
       }
@@ -4662,11 +4733,11 @@
     const base = pessoa(ctx, proId);
     if (!base) return;
     const original = ctx.base.find((item) => item.id === proId) || base;
-    const pessoaBase = original.cadastrado ? { ...original, agenda: agenda.agendaDeCadastro([1, 2, 3, 4, 5, 6], ["manha", "tarde"]) } : original;
+    const pessoaBase = original.cadastrado ? { ...original, agenda: agenda.agendaDeCadastro([0, 1, 2, 3, 4, 5, 6], ["manha", "tarde"]) } : original;
     const { bloqueios, afetados } = agenda.consequenciasAgenda(ctx.s.pedidos, pessoaBase, ajuste, contextoAgenda(ctx));
     ctx.s.agenda.ajustes[proId] = ajuste.de
       ? { ...ctx.s.agenda.ajustes[proId], lote: ajuste, emLote: true, semanas: 4 }
-      : { dias: [...ajuste.dias], periodos: [...ajuste.periodos], inativo: false };
+      : { ...ctx.s.agenda.ajustes[proId], dias: [...ajuste.dias], periodos: [...ajuste.periodos], inativo: false, datasEspeciais: ajuste.datasEspeciais };
     atualizarLista(ctx);
     const partes = ["Agenda atualizada."];
     for (const pedido of bloqueios) {
@@ -4674,7 +4745,9 @@
     }
     if (afetados.length) partes.push(`${afetados.length === 1 ? "Um pedido em andamento estava" : `${afetados.length} pedidos em andamento estavam`} num horário que saiu; avisei o cliente.`);
     proMsg(ctx, proId, partes.join(" "));
-    for (const pedido of afetados) devolverAoCliente(ctx, pedido, base);
+    for (const pedido of afetados) {
+      if (financeiroV5.preReservaDoPedido(ctx.s.financeiro || {}, pedido.id)?.estado !== "vigente") devolverAoCliente(ctx, pedido, base);
+    }
   }
 
   function devolverAoCliente(ctx, pedido, item) {
@@ -4772,7 +4845,7 @@
       return;
     }
     const base = pedido;
-    const contexto = contextoAgenda(ctx, { excetoPedidoId: pedido.id });
+    const contexto = contextoAgenda(ctx, { excetoPedidoId: pedido.id, municipioId: pedido.regiao });
     const candidata = item && ["selected", "draft", "declined"].includes(pedido.estado) && agenda.proximaVagaDepois(item, vaga, contexto);
     const proxima = agenda.vagaLivre(candidata, contexto, pedido) ? candidata : null;
     const estado = fluxo(ctx, base);
@@ -5014,18 +5087,23 @@
         return concluirTrocaSenha(ctx, "profissional", aberto, resposta, contaId);
       case "texto":
         return { ok: true, fechar: true, aplicado: false, texto: String(resposta.texto || "").slice(0, 120) };
-      case "agenda":
+      case "agenda": {
         if (!exigir(ctx, "editar_agenda", { tipo: "pro_agenda" }, null)) return { ok: true, fechar: true };
+        const ajuste = motorFlows.validarAgenda(resposta);
+        if (!ajuste.ok) return ajuste;
         respostaDeFlow(ctx, "profissional", "Agenda enviada ✓", `${resposta.dias.length} dias · ${resposta.periodos.map((id) => ctx.config.PERIODOS[id].nome).join(" e ")}`);
         if (pessoa(ctx, conta.profissional.id)) {
-          aplicarAgenda(ctx, { dias: resposta.dias.map(Number), periodos: resposta.periodos });
+          aplicarAgenda(ctx, ajuste);
         } else {
           ctx.s.contas = contas.atualizar(ctx.s.contas, contaId, {
-            profissional: { ...conta.profissional, dias: resposta.dias.map(Number), periodos: resposta.periodos },
+            profissional: { ...conta.profissional, dias: ajuste.dias, periodos: ajuste.periodos },
           });
+          ctx.s.agenda.ajustes[conta.profissional.id] = { ...ajuste };
           proMsg(ctx, ctx.s.proAtivo, "Atualizei a disponibilidade do seu cadastro.");
         }
+        registrarEvento(ctx, "agenda_datas_especiais", null, { papel: "profissional" });
         return { ok: true, fechar: true, aplicado: true };
+      }
       case "perfil":
         if (!exigir(ctx, "editar_perfil", { tipo: "pro_conta" }, null)) return { ok: true, fechar: true };
         if (conta.profissional && !conta.profissional.catalogo) {
@@ -5143,14 +5221,18 @@
       ] };
     }
     if (entrada.acao === "previa_agenda") {
+      const ajuste = motorFlows.validarAgenda(entrada.dados || {});
+      if (!ajuste.ok) return ajuste;
+      const especiais = Object.entries(ajuste.datasEspeciais).map(([classe, regra]) => `${agenda.DATAS_ESPECIAIS[classe]} · ${
+        regra.modo === "indisponivel" ? "não atende" : regra.modo === "normal" ? "preço normal" : `acréscimo de ${financeiroV5.formatar(regra.valor)}`}`);
       const item = pessoa(ctx, conta.profissional.id);
-      if (!item) return { ok: true, linhas: ["Esses horários vão ficar no seu cadastro para quando ele for habilitado."] };
-      const { bloqueios, afetados } = agenda.consequenciasAgenda(ctx.s.pedidos, ctx.base.find((p) => p.id === item.id) || item, { dias: entrada.dados.dias.map(Number), periodos: entrada.dados.periodos }, contextoAgenda(ctx));
+      if (!item) return { ok: true, linhas: ["Esses horários vão ficar no seu cadastro para quando ele for habilitado.", ...especiais] };
+      const { bloqueios, afetados } = agenda.consequenciasAgenda(ctx.s.pedidos, ctx.base.find((p) => p.id === item.id) || item, ajuste, contextoAgenda(ctx));
       const linhas = [];
       for (const pedido of bloqueios) linhas.push(`Você tem serviço com ${nomeClienteDoPedido(ctx, pedido)} ${agenda.descreverVaga(pedido.vaga, ctx.agora)}. Esse horário continua marcado; para tirá-lo, remarque ou cancele o serviço antes.`);
       for (const pedido of afetados) linhas.push(`O pedido de ${nomeClienteDoPedido(ctx, pedido)} (${agenda.descreverVaga(pedido.estado === "countered" ? pedido.vagaProposta : pedido.vaga, ctx.agora)}) volta para o cliente, com aviso.`);
       if (!linhas.length) linhas.push("Nenhum serviço ou pedido em andamento é afetado.");
-      return { ok: true, linhas };
+      return { ok: true, linhas: [...linhas, ...especiais] };
     }
     const dados = retomada.dadosDaConta(ctx.s, conta, { agora: ctx.agora, config: ctx.config, profissionais: ctx.lista, catalogo: ctx.catalogo });
     const digitado = ctx.s.digitados[conta.id];
@@ -5225,7 +5307,7 @@
       else perguntar(ctx, pedido, etapa);
       return;
     }
-    if (neg().retomar(ctx, pedido, "cliente") || pag().retomar(ctx, pedido)) return;
+    if (pag().retomarSinal(ctx, pedido) || neg().retomar(ctx, pedido, "cliente") || pag().retomar(ctx, pedido)) return;
     const item = pessoa(ctx, pedido.profissionalId);
     switch (tipo) {
       case "rascunho":
@@ -5256,7 +5338,7 @@
   }
 
   function retomarPedidoProfissional(ctx, pedido, tipo) {
-    if (neg().retomar(ctx, pedido, "profissional") || pag().retomarPrestador(ctx, pedido)) return;
+    if (pag().retomarPrestador(ctx, pedido) || neg().retomar(ctx, pedido, "profissional")) return;
     const cliente = nomeClienteDoPedido(ctx, pedido);
     switch (tipo) {
       case "pendente":
@@ -5465,7 +5547,7 @@
         ecoPro("Recusar", marcarTemplateUsado(ctx, pendente, "Recusar"));
         recusarPeloProfissional(ctx, pendente, false);
       } else if (item.respostaSimulada === "outro_horario") {
-        const vaga = agenda.proximaVagaDepois(item, pendente.vaga, contextoAgenda(ctx, { excetoPedidoId: pendente.id }));
+        const vaga = agenda.proximaVagaDepois(item, pendente.vaga, contextoAgenda(ctx, { excetoPedidoId: pendente.id, municipioId: pendente.regiao }));
         ecoPro("Outro horário", marcarTemplateUsado(ctx, pendente, "Outro horário"));
         if (vaga) {
           ecoPro(`${clock.rotuloDia(vaga.dia, ctx.agora)} às ${vaga.hora}`, null);
@@ -5576,7 +5658,7 @@
         if (antes && antes !== ctx.s.contas[contaId]) {
           const conta = ctx.s.contas[contaId];
           if (!ctx.s.agenda.ajustes[conta.profissional.id]) {
-            ctx.s.agenda.ajustes[conta.profissional.id] = { dias: [...conta.profissional.dias], periodos: [...conta.profissional.periodos], inativo: false };
+            ctx.s.agenda.ajustes[conta.profissional.id] = { ...ctx.s.agenda.ajustes[conta.profissional.id], dias: [...conta.profissional.dias], periodos: [...conta.profissional.periodos], inativo: false };
           }
           atualizarLista(ctx);
           proMsg(ctx, ctx.s.proAtivo, `*Equipe ZeTech*\nOi, ${nomeDaConta(ctx, contaId).split(" ")[0]}! Conferimos seus dados e seu cadastro foi aprovado. A partir de agora você recebe pedidos compatíveis.`, { equipe: true });
@@ -5698,7 +5780,7 @@
       // V5: dados da rodada de avaliação (ambiente, tipo de participante, cenário).
       case "rodada": {
         const rodada = { runId: "R0001", scenarioId: "livre", participante: "humano", ...(ctx.s.rodada || {}) };
-        if (["automatico", "pausado", "falhar_pagamento", "falhar_repasse"].includes(entrada.provedor)) rodada.provedor = entrada.provedor;
+        if (["automatico", "pausado", "falhar_pagamento", "falhar_repasse", "falhar_estornar"].includes(entrada.provedor)) rodada.provedor = entrada.provedor;
         if (["RS", "SC", "PR"].includes(entrada.ambiente)) rodada.ambiente = entrada.ambiente;
         if (["humano", "ia", "script"].includes(entrada.participante)) rodada.participante = entrada.participante;
         if (typeof entrada.runId === "string" && /^[A-Z0-9-]{3,24}$/.test(entrada.runId)) rodada.runId = entrada.runId;
@@ -5825,7 +5907,7 @@
     if (!pagamentoConversa) {
       pagamentoConversa = conversaPagamento.criar({
         ze, zeBotoes, zeLista, proMsg, proBotoes, emitir, salvar, pessoa, pedidoPorId, naConversaDe, oNome, daONome, capitalizar, vinculoPedido, fluxo,
-        nomeClienteDoPedido, model, motorFlows, NOMES_NOTA,
+        nomeClienteDoPedido, model, motorFlows, NOMES_NOTA, confirmarReserva, contextoAgenda,
       });
     }
     return pagamentoConversa;
@@ -5851,6 +5933,15 @@
   function responder(sessao, entrada, contexto) {
     const ctx = criarCtx(sessao || criarSessao(), contexto || {});
     const ultimoEvento = Number(ctx.s.eventos?.at(-1)?.id.slice(1)) || 0;
+    pag().expirarSinais(ctx);
+    if (ctx.s.financeiro && entrada.tipo === "prazos") {
+      for (const c of financeiroV5.expirarCobrancas(ctx.s.financeiro, ctx.agora)) {
+        const assinatura = c.finalidade === "assinatura";
+        registrarEvento(ctx, "cobranca_expirada", assinatura ? null : pedidoPorId(ctx, c.objetoId), { origem: "automacao", valor: c.valor,
+          cobrancaId: c.id, obrigacaoId: c.obrigacaoId, cicloId: assinatura ? c.objetoId : null,
+          finalidade: c.finalidade === "servico" ? "saldo" : c.finalidade, para: c.estado, motivo: "prazo" });
+      }
+    }
     if (entrada.tipo === "prazos" || (entrada.tipo === "demo" && entrada.acao === "avancar_servico")) pag().lembretes(ctx);
     if (Object.values(ctx.s.assinaturas?.lista || {}).some((a) => ["ativa", "cancelamento_agendado"].includes(a.estado) && a.fim <= ctx.agora)) {
       planoPro().conferirVencimento(ctx, ctx.s.proAtivo);
@@ -5921,8 +6012,10 @@
             break;
           }
           if (entrada.acao !== "pagar") break;
-          const pedidoPagamento = financeiroV5.solicitarPagamento(ctx.s.financeiro, { cobrancaId: cobranca.id, pagadorId: contaAtiva.id, em: ctx.agora });
+          const pedidoPagamento = financeiroV5.solicitarPagamento(ctx.s.financeiro, { cobrancaId: cobranca.id, pagadorId: contaAtiva.id, em: ctx.agora, meio: entrada.meio });
           if (pedidoPagamento.ok && !pedidoPagamento.repetido) {
+            registrarEvento(ctx, "pagamento_solicitado", null, { papel: "profissional", valor: cobranca.valor, obrigacaoId: cobranca.obrigacaoId,
+              cobrancaId: cobranca.id, cicloId: assinatura.id, finalidade: "assinatura", metodo: cobranca.meio, para: cobranca.estado });
             proMsg(ctx, ctx.s.proAtivo, "Pagamento de teste enviado. Te aviso quando confirmar.");
             ctx.provedor.push({ tipo: "pagamento", cobrancaId: cobranca.id, valor: cobranca.valor });
           } else if (!pedidoPagamento.ok && pedidoPagamento.motivo === "expirada") {
@@ -5933,8 +6026,8 @@
         const pedido = cobranca && pedidoPorId(ctx, cobranca.objetoId);
         if (!pedido || ctx.s.aparelho.perspectiva !== "cliente" || pedido.clienteId !== contaIdCliente(ctx)) break;
         ctx.s.atualId = pedido.id;
-        if (!exigir(ctx, "pagar", { tipo: "pagar", cobrancaId: cobranca.id, pedidoId: pedido.id }, pedido)) break;
-        if (entrada.acao === "pagar") pag().pagar(ctx, cobranca.id);
+        if (!exigir(ctx, "pagar", { tipo: "pagar", cobrancaId: cobranca.id, pedidoId: pedido.id, meio: entrada.meio }, pedido)) break;
+        if (entrada.acao === "pagar") pag().pagar(ctx, cobranca.id, entrada.meio);
         break;
       }
       // V5: ação da equipe na perspectiva da Operação ZeTech (mesmos registros e regras).

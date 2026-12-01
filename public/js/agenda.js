@@ -11,6 +11,21 @@
   }
   const clock = dep("clock", "./clock.js");
   const catalogoPadrao = dep("catalogo", "./data/catalogo.js");
+  const DATAS_ESPECIAIS = Object.freeze({ sabado: "Sábado", domingo: "Domingo", feriado: "Feriado" });
+  // Fixture V6-09 para demonstrar precedência, sem representar o calendário de Timbó/SC.
+  const FERIADO_DEMO = Object.freeze({ municipioId: "4218202", dia: "2026-12-05" });
+
+  function condicaoDaData(dia, municipioId, preferencias = {}) {
+    const semana = clock.diaDaSemana(dia);
+    const classeSemanal = semana === 6 ? "sabado" : semana === 0 ? "domingo" : null;
+    const feriadoDemo = FERIADO_DEMO.municipioId === municipioId && FERIADO_DEMO.dia === dia;
+    const semanal = preferencias?.[classeSemanal];
+    const feriado = feriadoDemo && preferencias?.feriado;
+    const regra = feriado || semanal;
+    return { disponivel: semanal?.modo !== "indisponivel" && feriado?.modo !== "indisponivel",
+      classeData: feriado ? "feriado" : classeSemanal,
+      feriado: feriadoDemo ? "ficticio" : "desconhecido", acrescimoData: regra?.modo === "acrescimo" ? regra.valor : 0 };
+  }
 
   function periodoDe(hora, config) {
     const total = clock.minutos(hora);
@@ -26,20 +41,22 @@
   }
 
   // Vagas livres de um profissional. ocupadas: [{ profissionalId, inicio }] de outros pedidos.
-  function gerarVagas(profissional, agora, config, ocupadas = []) {
+  function gerarVagas(profissional, agora, config, ocupadas = [], municipioId = null) {
     const limite = agora + config.ANTECEDENCIA_MINIMA_MIN * clock.MINUTO;
     const duracao = config.PRAZOS.DURACAO_ATENDIMENTO_MIN * clock.MINUTO;
     const hoje = clock.chaveDia(agora);
     const vagas = [];
     for (let deslocamento = 0; deslocamento < config.DIAS_AGENDA; deslocamento += 1) {
       const dia = clock.somarDias(hoje, deslocamento);
+      const { disponivel, ...condicao } = condicaoDaData(dia, municipioId, profissional.datasEspeciais);
+      if (!disponivel) continue;
       const lote = profissional.lote;
       const agendaDoDia = lote && dia >= lote.de && dia < lote.ate ? lote.agenda : profissional.agenda;
       const horarios = agendaDoDia[clock.diaDaSemana(dia)] || [];
       for (const hora of horarios) {
         const inicio = clock.dataDaChave(dia, hora);
         if (inicio < limite || ocupada(ocupadas, profissional.id, inicio, duracao)) continue;
-        vagas.push(Object.freeze({ profissionalId: profissional.id, dia, hora, inicio, fim: inicio + duracao, periodo: periodoDe(hora, config) }));
+        vagas.push(Object.freeze({ profissionalId: profissional.id, dia, hora, inicio, fim: inicio + duracao, periodo: periodoDe(hora, config), ...condicao }));
       }
     }
     return vagas.sort((a, b) => a.inicio - b.inicio);
@@ -119,7 +136,7 @@
     const catalogo = contexto.catalogo || catalogoPadrao;
     const opcoes = [];
     for (const pessoa of candidatos(pedido, contexto)) {
-      const vagas = gerarVagas(pessoa, agora, config, contexto.ocupadas).filter((vaga) => vagaCompativel(vaga, pedido.preferencia));
+      const vagas = gerarVagas(pessoa, agora, config, contexto.ocupadas, pedido.regiao).filter((vaga) => vagaCompativel(vaga, pedido.preferencia));
       if (!vagas.length) continue;
       const vaga = vagas.reduce((melhor, atual) => (chaveVaga(atual, pedido, agora) < chaveVaga(melhor, pedido, agora) ? atual : melhor));
       opcoes.push({ pessoa, vaga, chave: chaveVaga(vaga, pedido, agora) });
@@ -147,7 +164,7 @@
 
   function todasAsVagas(pedido, contexto) {
     const vagas = [];
-    for (const pessoa of candidatos(pedido, contexto)) vagas.push(...gerarVagas(pessoa, contexto.agora, contexto.config, contexto.ocupadas));
+    for (const pessoa of candidatos(pedido, contexto)) vagas.push(...gerarVagas(pessoa, contexto.agora, contexto.config, contexto.ocupadas, pedido.regiao));
     return vagas.sort((a, b) => a.inicio - b.inicio);
   }
 
@@ -204,14 +221,14 @@
 
   // Vagas livres de um profissional, para "Outro horário" (até 10).
   function vagasDoProfissional(profissional, contexto, excluirInicio) {
-    return gerarVagas(profissional, contexto.agora, contexto.config, contexto.ocupadas)
+    return gerarVagas(profissional, contexto.agora, contexto.config, contexto.ocupadas, contexto.municipioId)
       .filter((vaga) => vaga.inicio !== excluirInicio)
       .slice(0, 10);
   }
 
   // Melhor vaga de um profissional para uma preferência (remarcação com o mesmo profissional).
   function vagaParaPreferencia(profissional, pedido, contexto) {
-    const vagas = gerarVagas(profissional, contexto.agora, contexto.config, contexto.ocupadas)
+    const vagas = gerarVagas(profissional, contexto.agora, contexto.config, contexto.ocupadas, pedido.regiao || contexto.municipioId)
       .filter((vaga) => vagaCompativel(vaga, pedido.preferencia));
     if (!vagas.length) return null;
     return vagas.reduce((melhor, atual) => (chaveVaga(atual, pedido, contexto.agora) < chaveVaga(melhor, pedido, contexto.agora) ? atual : melhor));
@@ -219,7 +236,7 @@
 
   // Próxima vaga do profissional depois da reservada (resposta "outro horário" simulada).
   function proximaVagaDepois(profissional, vaga, contexto) {
-    return gerarVagas(profissional, contexto.agora, contexto.config, contexto.ocupadas).find((item) => item.inicio > vaga.inicio) || null;
+    return gerarVagas(profissional, contexto.agora, contexto.config, contexto.ocupadas, contexto.municipioId).find((item) => item.inicio > vaga.inicio) || null;
   }
 
   // A vaga ainda está livre e existe na agenda atual do profissional?
@@ -228,7 +245,12 @@
     const lista = pedido ? candidatos(pedido, contexto) : contexto.profissionais;
     const pessoa = lista.find((item) => item.id === vaga.profissionalId);
     if (!pessoa || !pessoa.ativo) return false;
-    return gerarVagas(pessoa, contexto.agora, contexto.config, contexto.ocupadas).some((item) => item.inicio === vaga.inicio);
+    return gerarVagas(pessoa, contexto.agora, contexto.config, contexto.ocupadas, pedido?.regiao || contexto.municipioId).some((item) =>
+      item.inicio === vaga.inicio && item.acrescimoData === (vaga.acrescimoData ?? 0) && (!vaga.feriado || item.feriado === vaga.feriado));
+  }
+
+  function conflitoNaVaga(vaga, contexto) {
+    return ocupada(contexto.ocupadas, vaga.profissionalId, vaga.inicio, vaga.fim - vaga.inicio);
   }
 
   const HORARIOS_NOVOS = Object.freeze({ manha: Object.freeze(["09:00", "11:00"]), tarde: Object.freeze(["14:00", "16:00"]) });
@@ -238,14 +260,15 @@
     for (const [dia, horarios] of Object.entries(agendaBase)) {
       const numero = Number(dia);
       const diaOk = !ajuste.dias || ajuste.dias.includes(numero);
-      resultado[dia] = Object.freeze(diaOk ? horarios.filter((hora) => !ajuste.periodos || ajuste.periodos.includes(periodoDe(hora, config))) : []);
+      const horariosDoDia = numero === 0 && ajuste.dias?.includes(0) && !horarios.length ? [...HORARIOS_NOVOS.manha, ...HORARIOS_NOVOS.tarde] : horarios;
+      resultado[dia] = Object.freeze(diaOk ? horariosDoDia.filter((hora) => !ajuste.periodos || ajuste.periodos.includes(periodoDe(hora, config))) : []);
     }
     return Object.freeze(resultado);
   }
 
   function agendaDeCadastro(dias, periodos) {
-    const resultado = { 0: Object.freeze([]) };
-    for (let dia = 1; dia <= 6; dia += 1) {
+    const resultado = {};
+    for (let dia = 0; dia <= 6; dia += 1) {
       resultado[dia] = Object.freeze(dias.includes(dia) ? periodos.flatMap((periodo) => HORARIOS_NOVOS[periodo] || []) : []);
     }
     return Object.freeze(resultado);
@@ -262,7 +285,7 @@
       if (situacoes.has(pessoa.id) && situacoes.get(pessoa.id) !== "aprovado") return { ...pessoa, ativo: false };
       const ajuste = ajustes[pessoa.id];
       if (!ajuste) return pessoa;
-      return Object.freeze({ ...pessoa, ativo: pessoa.ativo && !ajuste.inativo, agenda: filtrarAgenda(pessoa.agenda, ajuste, config),
+      return Object.freeze({ ...pessoa, ativo: pessoa.ativo && !ajuste.inativo, agenda: filtrarAgenda(pessoa.agenda, ajuste, config), datasEspeciais: ajuste.datasEspeciais,
         lote: ajuste.lote && { ...ajuste.lote, agenda: filtrarAgenda(pessoa.agenda, ajuste.lote, config) } });
     });
     for (const conta of Object.values(contas)) {
@@ -277,7 +300,7 @@
         agenda: agendaDeCadastro(ajuste.dias || p.dias || [], ajuste.periodos || p.periodos || []),
         precoReferencia: p.valorBase, avaliacaoSimulada: null, servicosSimulados: 0, anosExperiencia: null,
         identidadeVerificada: p.identidadeVerificada === true, tempoRespostaSimulado: "poucos minutos", respostaSimulada: "aceita",
-        lote: ajuste.lote && { ...ajuste.lote, agenda: agendaDeCadastro(ajuste.lote.dias, ajuste.lote.periodos) },
+        lote: ajuste.lote && { ...ajuste.lote, agenda: agendaDeCadastro(ajuste.lote.dias, ajuste.lote.periodos) }, datasEspeciais: ajuste.datasEspeciais,
         ativo: p.situacao === "aprovado" && !ajuste.inativo, genero: /a$/.test(conta.nome.split(" ")[0]) ? "f" : "m", cor: "#4a5f8c", cadastrado: true,
       }));
     }
@@ -308,7 +331,7 @@
   const agenda = {
     periodoDe, gerarVagas, vagaCompativel, buscar, alternativas, diasComVaga, periodosComVaga,
     vagasDoProfissional, vagaParaPreferencia, proximaVagaDepois, todasAsVagas, vagaLivre, filtrarAgenda, agendaDeCadastro,
-    profissionaisEfetivos, consequenciasAgenda,
+    profissionaisEfetivos, consequenciasAgenda, DATAS_ESPECIAIS, condicaoDaData, conflitoNaVaga,
     periodoEm, descreverQuando, descreverVaga, descreverVagaMaiuscula, rotuloAlternativa,
   };
 

@@ -267,7 +267,7 @@
     if (estado.podeOcupar) operacao.appendChild(botao("Ocupar o horário escolhido", "ocupar"));
     const pagamento = dobra("pagamentos", "Simulação de pagamentos", true);
     const provedores = el("div", "painel-botoes");
-    for (const [valor, titulo] of [["automatico", "Confirmar normalmente"], ["pausado", "Pausar confirmações"], ["falhar_pagamento", "Falhar pagamento"], ["falhar_repasse", "Falhar repasse"]]) {
+    for (const [valor, titulo] of [["automatico", "Confirmar normalmente"], ["pausado", "Pausar confirmações"], ["falhar_pagamento", "Falhar pagamento"], ["falhar_repasse", "Falhar repasse"], ["falhar_estornar", "Falhar devolução"]]) {
       provedores.appendChild(botao(titulo, "provedor", { valor, pressionado: (estado.rodada?.provedor || "automatico") === valor }));
     }
     pagamento.appendChild(provedores);

@@ -50,6 +50,8 @@
       RESPOSTA_PEDIDO_MIN: 15,
       // Validade de cada proposta ou contraproposta.
       PROPOSTA_MIN: 15,
+      // Pré-reserva até a confirmação do sinal, limitada ao início do serviço.
+      PRE_RESERVA_MIN: 15,
       // Revisões permitidas depois da oferta inicial.
       MAX_REVISOES: 3,
       // Validade da cobrança de teste.
@@ -59,9 +61,9 @@
       // Duração padrão de um atendimento na agenda ([início, fim)).
       DURACAO_ATENDIMENTO_MIN: 120,
     }),
-    // Comissão de 15% no cenário de mão de obra. A política para outras rubricas segue pendente (D1).
+    // Comissão sobre a remuneração do serviço.
     PERCENTUAL_COMISSAO: 15,
-    // Plano Pro (D4), em centavos por mês civil, renovação manual.
+    // Plano Pro em centavos por ciclo mensal, com renovação manual.
     PRO_CENTAVOS: 3990,
     // Prazo de um comando que espera cadastro ou acesso.
     PENDENTE_MIN: 30,

@@ -54,7 +54,7 @@ test("campos de texto só com formato de validação; nenhum TextArea; todo OptI
     }
   }
   // V5 (D5): entra o código de recuperação, digitado só na tela de "Esqueci a senha".
-  assert.deepEqual([...digitaveis].sort(), ["adicionais", "codigo", "desconto", "descricao", "deslocamento", "email", "maoDeObra", "materiais", "nome", "referencia"]);
+  assert.deepEqual([...digitaveis].sort(), ["adicionais", "codigo", "desconto", "descricao", "deslocamento", "domingoValor", "email", "feriadoValor", "maoDeObra", "materiais", "nome", "referencia", "sabadoValor"]);
 });
 
 // V5 (D5): senha oculta, criada pela pessoa, com confirmação; nunca chega ao diálogo em claro.

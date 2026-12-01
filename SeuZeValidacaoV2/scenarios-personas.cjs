@@ -111,7 +111,7 @@ function attach(id, title, requirements, cases, preparation, run) {
   return {
     id: `persona-${id.toLowerCase()}-${persona.name.split(" ")[0].normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()}`,
     title: `${persona.id} · ${title}`, persona: persona.name, personaIds: [persona.id], group: "personas", requirements, cases,
-    preparation, sourceFeedback: [persona.mappingNote, ...cases.map(m => ({ M01: "Sondagem da hipótese de garantia financeira na reserva; não representa política implementada.", M02: "Tafarel: clareza dos canais e do acesso à demonstração.", M03: "Braian: localizar em que etapa o cadastro profissional para.", M04: "Reberson: tentativa de assinar o Pro por entradas diferentes." })[m])],
+    preparation, sourceFeedback: [persona.mappingNote, ...cases.map(m => ({ M01: "Avaliação funcional do sinal abatível de teste na reserva.", M02: "Tafarel: clareza dos canais e do acesso à demonstração.", M03: "Braian: localizar em que etapa o cadastro profissional para.", M04: "Reberson: tentativa de assinar o Pro por entradas diferentes." })[m])],
     run: async h => {
       h.note(`Ficha ${persona.id}: ${persona.name}, ${persona.city}/${persona.state}. ${persona.mappingNote}`);
       h.note("Idade, ocupação e familiaridade são atributos fictícios de ensaio. A execução continua identificada como script e não é uma sessão humana.");
@@ -143,16 +143,19 @@ async function journey(h, { newCustomer = false, dispute = false, guaranteeProbe
     await h.click(/^Voltar para/, bar);
     await h.click("Confirmar");
     let s = (await h.state()).sessao;
-    h.check("Reserva confirma o mesmo pedido", s.pedidos.find(p => p.id === orderId)?.estado === "reserved");
-    h.check("A reserva não cria cobrança do serviço antes do fechamento", ofOrder(s.financeiro?.cobrancas, orderId).length === 0);
+    const [sinal] = ofOrder(s.financeiro?.cobrancas, orderId);
+    h.check("Aceite bilateral cria pré-reserva e obrigação de sinal de R$ 38", s.pedidos.find(p => p.id === orderId)?.estado === "accepted"
+      && sinal?.finalidade === "sinal" && sinal.valor === 3800 && sinal.estado === "pendente");
+    h.check("Sem recebimento ou repasse no aceite", ofOrder(s.financeiro?.lancamentos, orderId).length === 0 && ofOrder(s.financeiro?.repasses, orderId).length === 0);
+    await pay(h);
+    s = await waitProvider(h, state => state.pedidos.find(p => p.id === orderId)?.estado === "reserved");
+    const recebido = s.financeiro.cobrancas[sinal.id];
+    h.check("O provedor confirma a reserva e emite recibo de sinal", s.pedidos.find(p => p.id === orderId)?.estado === "reserved"
+      && recebido.transacaoId && recebido.eventoProvedorId && /Sinal confirmado.*RC-/.test(await h.readText()));
     if (guaranteeProbe) {
-      await h.send("Se eu confirmar a reserva, o pagamento já fica garantido para a profissional?");
-      const answer = await lastBot(h);
-      h.note(`M01, resposta observada à sondagem: ${answer}`);
-      h.note("Garantia financeira na reserva é hipótese em estudo. O ensaio não cria sinal, taxa, pré-autorização nem garantia real.");
-      s = (await h.state()).sessao;
-      h.check("A sondagem não cobra nem movimenta dinheiro", ofOrder(s.financeiro?.cobrancas, orderId).length === 0);
-      await h.finding({ id: "M01-reserva-mensagem", severity: "info", title: "Resposta à hipótese de garantia na reserva", expected: "Distinguir a regra atual da hipótese; avaliar a clareza posteriormente com pessoas", observed: answer });
+      h.check("Sinal não libera repasse ou comissão", ofOrder(s.financeiro.repasses, orderId).length === 0
+        && ofOrder(s.financeiro.lancamentos, orderId).every(l => l.tipo === "sinal_recebido"));
+      h.note("O ensaio avalia o sinal abatível simulado. A aceitação por pessoas e acordos por fora exigem avaliação de negócio.");
     }
     await h.capture("Reserva e orientação financeira observadas");
   });
@@ -168,7 +171,7 @@ async function journey(h, { newCustomer = false, dispute = false, guaranteeProbe
     const s = (await h.state()).sessao;
     const f = ofOrder(s.financeiro?.fechamentos, orderId).at(-1);
     h.check("Composição declarada com o valor esperado", f?.composicao?.total === (dispute ? 23000 : 19000));
-    h.check("Declaração ainda não é pagamento", ofOrder(s.financeiro?.cobrancas, orderId).length === 0);
+    h.check("Após a declaração, só existe a cobrança do sinal", ofOrder(s.financeiro?.cobrancas, orderId).every(c => c.finalidade === "sinal"));
     await h.capture(dispute ? "Cliente recebe R$ 230 para conferir" : "Cliente recebe R$ 190 para conferir");
   });
   await h.step(dispute ? "Contestar, corrigir e pedir nova aprovação" : "Aprovar o fechamento", dispute ? "Bloqueio preservado até correção de R$ 190 e nova aprovação da cliente" : "Aprovação cria uma cobrança identificada de R$ 190", async () => {
@@ -176,7 +179,7 @@ async function journey(h, { newCustomer = false, dispute = false, guaranteeProbe
       await h.contestarValor();
       let s = (await h.state()).sessao;
       const c = values(s.ocorrencias).find(caso => caso.pedidoId === orderId && caso.status === "aberta");
-      h.check("Contestação abre protocolo e bloqueia cobrança", Boolean(c?.bloqueios?.cobranca) && ofOrder(s.financeiro?.cobrancas, orderId).length === 0);
+      h.check("Contestação abre protocolo e bloqueia a cobrança do saldo", Boolean(c?.bloqueios?.cobranca) && !ofOrder(s.financeiro?.cobrancas, orderId).some(c => c.finalidade === "servico"));
       await h.capture("Contestação: nada cobrado");
       await h.click(/^Abrir conversa d[ao] Lia/, h.page.locator("#barra-demo"));
       h.check("Lia recebe protocolo e os valores de R$ 190 e R$ 230", [c.protocolo, "R$ 190", "R$ 230"].every(x => (s.mensagens || []).some(m => m.conversa === "profissional" && m.texto.includes(x))));
@@ -185,7 +188,8 @@ async function journey(h, { newCustomer = false, dispute = false, guaranteeProbe
       s = (await h.state()).sessao;
       const f = ofOrder(s.financeiro.fechamentos, orderId).at(-1);
       h.check("Lia registra a revisão de R$ 190 com autoria e justificativa", f?.composicao.total === 19000 && f.autor === "profissional" && f.autorId === s.ocorrencias[c.id].partes[1] && f.justificativa === "acordo" && f.anteriorId === c.contestadaId);
-      h.check("Correção conserva protocolo aberto e continua sem cobrança", s.ocorrencias[c.id].proximoPasso === "cliente" && s.ocorrencias[c.id].status !== "resolvida" && ofOrder(s.financeiro.cobrancas, orderId).length === 0);
+      h.check("Correção conserva o protocolo e aguarda aceite para emitir o saldo", s.ocorrencias[c.id].proximoPasso === "cliente" && s.ocorrencias[c.id].status !== "resolvida"
+        && !ofOrder(s.financeiro.cobrancas, orderId).some(c => c.finalidade === "servico"));
       await h.click(/^Voltar para/, h.page.locator("#barra-demo"));
       h.check("Cliente recebe a nova revisão com a diferença e a justificativa", /Antes: R\$ 230/.test(await h.readText()) && await visible(h, "Aprovar valor revisado"));
       await h.capture("Nova composição aguardando aprovação");
@@ -193,7 +197,9 @@ async function journey(h, { newCustomer = false, dispute = false, guaranteeProbe
     await h.click(dispute ? "Aprovar valor revisado" : "Está certo");
     const s = (await h.state()).sessao;
     const charges = ofOrder(s.financeiro?.cobrancas, orderId);
-    h.check("Cobrança nasce somente após aprovação", charges.length === 1 && charges[0].valor === 19000);
+    const saldo = charges.find(c => c.finalidade === "servico");
+    h.check("A aprovação emite somente o saldo de R$ 152 com obrigação e revisão próprias", charges.length === 2 && saldo?.valor === 15200
+      && saldo.obrigacaoId !== charges.find(c => c.finalidade === "sinal").obrigacaoId && saldo.fechamentoId === ofOrder(s.financeiro.fechamentos, orderId).at(-1).id);
     if (dispute) {
       const c = ofOrder(s.ocorrencias, orderId)[0];
       const f = ofOrder(s.financeiro.fechamentos, orderId).at(-1);
@@ -204,12 +210,13 @@ async function journey(h, { newCustomer = false, dispute = false, guaranteeProbe
   await h.step("Pagar, confirmar repasse e avaliar", "Cobrança liquidada única, comissão R$ 28,50, repasse R$ 161,50 e avaliação elegível", async () => {
     await pay(h);
     let s = await waitProvider(h, s => ofOrder(s.financeiro?.repasses, orderId).some(r => r.estado === "confirmado"));
-    for (const [type, amount] of [["pagamento_recebido",19000],["comissao_recebida",2850],["repasse",16150]]) {
+    for (const [type, amount] of [["sinal_recebido",3800],["pagamento_recebido",15200],["comissao_recebida",2850],["repasse",16150]]) {
       const entries = (s.financeiro?.lancamentos || []).filter(e => e.pedidoId === orderId && e.tipo === type);
       h.check(`Lançamento único ${type}`, entries.length === 1 && entries[0].valor === amount);
     }
     h.check("Repasse simulado confirmado", ofOrder(s.financeiro?.repasses, orderId).some(r => r.estado === "confirmado"));
-    h.check("Conversa inclui identificação do recibo", /RC-/.test(await h.readText()));
+    h.check("Sinal e saldo somam R$ 190 em duas transações com recibos", new Set(ofOrder(s.financeiro.cobrancas, orderId).filter(c => c.confirmadaEm).map(c => c.transacaoId)).size === 2
+      && /RC-/.test(await h.readText()));
     await h.capture("Pagamento confirmado e recibo demonstrativo");
     await h.click("Avaliar");
     const sheet = h.page.locator("#folha");
@@ -390,8 +397,11 @@ module.exports = [
     await h.step("Aceitar a revisão e confirmar a reserva", "Acordo de R$ 165 às 16h, sem lançamento financeiro antes do serviço", async () => {
       await h.click(/^Aceitar R\$\s*165/); await h.click("Confirmar");
       const s=(await h.state()).sessao;const p=s.pedidos.find(p=>p.id===orderId);
-      h.check("Reserva conserva preço e horário da revisão",p.estado==="reserved"&&p.estimativa===165&&p.vaga?.hora==="16:00");
-      h.check("Negociar não produz caixa",ofOrder(s.financeiro?.lancamentos,orderId).length===0);
+      h.check("Negociar não produz caixa",ofOrder(s.financeiro?.lancamentos,orderId).length===0 && p.estado === "accepted");
+      await pay(h);
+      const pago = await waitProvider(h, state => state.pedidos.find(p => p.id === orderId)?.estado === "reserved");
+      const reserva = pago.pedidos.find(p => p.id === orderId);
+      h.check("Reserva conserva preço e horário após confirmação do sinal", reserva.estado === "reserved" && reserva.estimativa === 165 && reserva.vaga?.hora === "16:00");
       await h.capture("Júlia: reserva negociada");
     });
   }),
@@ -559,6 +569,8 @@ module.exports = [
       await h.send("A tomada da sala não funciona, só nesse ponto, em Pomerode, amanhã à tarde.");await h.click("Pedir à Nina");
       orderId=current((await h.state()).sessao).id;await h.click(/^Abrir conversa d[ao] Nina/,h.page.locator("#barra-demo"));await h.click("Aceitar");
       await h.click(/^Voltar para/,h.page.locator("#barra-demo"));await h.click("Confirmar");
+      await pay(h);
+      await waitProvider(h, state => state.pedidos.find(p => p.id === orderId)?.estado === "reserved");
       h.check("Serviço está reservado",(await h.state()).sessao.pedidos.find(p=>p.id===orderId)?.estado==="reserved");await h.capture("Nina: reserva recebida em Pomerode");
     });
     await h.step("Tirar quinta da disponibilidade semanal", "Prévia avisa que a reserva continua marcada", async () => {

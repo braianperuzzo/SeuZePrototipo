@@ -41,6 +41,13 @@
     return lista.filter(item => item.estado !== "desistida").at(-1) || null;
   }
 
+  function periodos(estado, profissionalId, em) {
+    const lista = doProfissional(estado, profissionalId);
+    const pagos = lista.filter((item) => ["ativa", "cancelamento_agendado"].includes(item.estado) && em < item.fim);
+    return { vigente: pagos.find((item) => item.inicio <= em) || null, futuro: pagos.find((item) => item.inicio > em) || null,
+      pendente: lista.findLast((item) => item.estado === "aguardando_pagamento") || null };
+  }
+
   // Atualiza vencimentos pelo relógio demonstrativo.
   function atualizar(estado, em) {
     const vencidas = [];
@@ -70,14 +77,14 @@
    * Renovação começa exatamente no fim do período anterior.
    */
   function aderir(estado, { profissionalId, em }) {
-    const anterior = atual(estado, profissionalId);
-    if (anterior && anterior.estado === "aguardando_pagamento") return { ok: true, assinatura: anterior, existente: true };
-    if (anterior && anterior.estado === "ativa") return { ok: false, motivo: "ativa", assinatura: anterior };
+    const { vigente, futuro, pendente } = periodos(estado, profissionalId, em);
+    if (pendente) return { ok: true, assinatura: pendente, existente: true };
+    if (futuro) return { ok: false, motivo: "futuro_pago", assinatura: futuro };
     estado.seq += 1;
-    const renovacao = Boolean(anterior && ["cancelamento_agendado", "expirada"].includes(anterior.estado) && anterior.fim && anterior.fim > em);
     const assinatura = {
       id: `A${String(estado.seq).padStart(4, "0")}`, profissionalId, plano: "pro", valor: VALOR_CENTAVOS, ciclo: (doProfissional(estado, profissionalId).at(-1)?.ciclo || 0) + 1,
-      estado: "aguardando_pagamento", criadaEm: em, inicioPrevisto: renovacao ? anterior.fim : null, inicio: null, fim: null, canceladaEm: null, cobrancaId: null,
+      estado: "aguardando_pagamento", criadaEm: em, inicioPrevisto: vigente?.fim || null, anteriorId: vigente?.id || null,
+      inicio: null, fim: null, pagaEm: null, canceladaEm: null, cobrancaId: null,
     };
     estado.lista[assinatura.id] = assinatura;
     return { ok: true, assinatura };
@@ -91,17 +98,20 @@
     const inicio = assinatura.inicioPrevisto && assinatura.inicioPrevisto > em ? assinatura.inicioPrevisto : em;
     assinatura.inicio = inicio;
     assinatura.fim = adicionarMes(inicio);
+    assinatura.pagaEm = em;
     assinatura.estado = "ativa";
     return { ok: true, assinatura };
   }
 
   // Cancelar mantém os extras até o fim do período pago e conserva tudo o que foi aplicado.
   function cancelar(estado, { profissionalId, em }) {
-    const assinatura = atual(estado, profissionalId);
-    if (!assinatura || assinatura.estado !== "ativa") return { ok: false, assinatura };
-    assinatura.estado = "cancelamento_agendado";
-    assinatura.canceladaEm = em;
-    return { ok: true, assinatura };
+    const { vigente, futuro } = periodos(estado, profissionalId, em);
+    const pagas = [vigente, futuro].filter((item) => item?.estado === "ativa");
+    for (const item of pagas) {
+      item.estado = "cancelamento_agendado";
+      item.canceladaEm = em;
+    }
+    return { ok: pagas.length > 0, assinatura: futuro || vigente };
   }
 
   // Desistir de uma adesão ainda não paga.
@@ -112,7 +122,7 @@
     return { ok: true, assinatura };
   }
 
-  const assinaturas = { VALOR_CENTAVOS, BENEFICIOS, garantir, adicionarMes, doProfissional, atual, atualizar, situacao, temBeneficio, aderir, ativar, cancelar, desistir };
+  const assinaturas = { VALOR_CENTAVOS, BENEFICIOS, garantir, adicionarMes, doProfissional, atual, periodos, atualizar, situacao, temBeneficio, aderir, ativar, cancelar, desistir };
   SeuZe.assinaturas = assinaturas;
   if (typeof module === "object" && module.exports) module.exports = assinaturas;
 })(globalThis);

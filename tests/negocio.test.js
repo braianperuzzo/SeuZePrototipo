@@ -46,6 +46,76 @@ function pick(c) {
   return { base: c.base, total: c.total, comissao: c.comissao, liquido: c.liquido };
 }
 
+test("V6-09: sinal e saldo usam a composição em centavos e preservam a precisão no limite", () => {
+  const exemplos = [
+    [{ maoDeObra: 19000 }, [19000, 19000, 2850, 16150, 3800, 15200]],
+    [{ maoDeObra: 19000, deslocamento: 2000, adicionais: 4000, desconto: 1000, materiais: 6000 },
+      [24000, 30000, 3600, 26400, 4800, 25200]],
+  ];
+  for (const [itens, esperado] of exemplos) {
+    const c = financeiro.compor(itens);
+    const sinal = financeiro.valorSinal(c);
+    assert.deepEqual([c.base, c.total, c.comissao, c.liquido, sinal, financeiro.apurarSaldo(c.total, sinal).saldo], esperado);
+  }
+  const maximo = Number.MAX_SAFE_INTEGER;
+  assert.equal(financeiro.compor({ maoDeObra: maximo }).comissao, Number((BigInt(maximo) * 15n + 50n) / 100n));
+  for (const invalido of [-1, NaN, Infinity, 1.5, maximo + 1]) assert.throws(() => financeiro.compor({ materiais: invalido }));
+  assert.throws(() => financeiro.compor({ maoDeObra: maximo, deslocamento: 1 }));
+  assert.throws(() => financeiro.compor({ maoDeObra: maximo, materiais: 1 }));
+  assert.deepEqual(financeiro.apurarSaldo(3000, 3800), { saldo: 0, excesso: 800 });
+});
+
+test("V6-09: devoluções sucessivas por rubrica preservam repasse e recuperam só a diferença econômica", () => {
+  const fin = financeiro.vazio();
+  const itens = { maoDeObra: 19000, deslocamento: 2000, adicionais: 4000, desconto: 1000, materiais: 6000 };
+  const em = NOV30;
+  const partes = { pedidoId: "P1", profissionalId: "h4", clienteId: "cliente" };
+  const vaga = { profissionalId: "h4", inicio: em + 20 * MIN, fim: em + 140 * MIN };
+  const { preReserva: h } = financeiro.preReservar(fin, { ...partes, pagadorId: "cliente", vaga, versaoPedido: 1, composicao: financeiro.compor(itens), em, venceEm: em + 15 * MIN });
+  const pagar = (finalidade, valor, fechamentoId = null) => {
+    const { cobranca: c } = financeiro.criarCobranca(fin, { finalidade, valor, objetoId: "P1", pagadorId: "cliente", recebedorId: "h4",
+      fechamentoId, em, venceEm: h.venceEm });
+    financeiro.solicitarPagamento(fin, { cobrancaId: c.id, pagadorId: "cliente", em, meio: "cartao" });
+    financeiro.eventoProvedor(fin, { id: `P-${c.id}`, tipo: "pagamento_confirmado", cobrancaId: c.id, valor, moeda: "BRL", pagadorId: "cliente",
+      obrigacaoId: c.obrigacaoId, transacaoId: `T-${c.id}`, em }, { confirmarPreReserva: () => true });
+    financeiro.eventoProvedor(fin, { id: `L-${c.id}`, tipo: "liquidado", cobrancaId: c.id, em });
+    return c;
+  };
+  pagar("sinal", 4800);
+  const { fechamento } = financeiro.declararFechamento(fin, { ...partes, itens, em });
+  financeiro.aprovarFechamento(fin, { fechamentoId: fechamento.id, clienteId: "cliente", em });
+  const saldo = pagar("servico", 25200, fechamento.id);
+  const [repasse] = Object.values(fin.repasses);
+  financeiro.eventoProvedor(fin, { id: "RP", tipo: "repasse_confirmado", repasseId: repasse.id, valor: 26400, em });
+  let anterior = fechamento;
+  function reduzir(itens, valor, rubrica) {
+    financeiro.contestarFechamento(fin, { fechamentoId: anterior.id, clienteId: "cliente", em, motivo: "diferente" });
+    const { fechamento: revisao } = financeiro.revisarFechamento(fin, { fechamentoId: anterior.id, profissionalId: "h4", itens, justificativa: "erro", em });
+    financeiro.aprovarFechamento(fin, { fechamentoId: revisao.id, clienteId: "cliente", em });
+    const comando = { pedidoId: "P1", fechamentoId: revisao.id, autor: "cliente", em };
+    const [estorno] = financeiro.devolverExcesso(fin, comando);
+    assert.deepEqual(estorno.alocacao, { [rubrica]: valor });
+    assert.equal(estorno.cobrancaId, saldo.id);
+    assert.equal(estorno.valor, valor);
+    assert.equal(financeiro.saldoDoPedido(fin, "P1", revisao.composicao.total).excesso, valor);
+    assert.deepEqual(financeiro.devolverExcesso(fin, comando), []);
+    financeiro.eventoProvedor(fin, { id: `PE-${estorno.id}`, tipo: "estorno_confirmado", estornoId: estorno.id, valor, transacaoId: estorno.transacaoId, em });
+    assert.equal(financeiro.saldoDoPedido(fin, "P1", revisao.composicao.total).excesso, 0);
+    anterior = revisao;
+  }
+  reduzir({ ...itens, materiais: 4000 }, 2000, "materiais");
+  assert.equal(financeiro.resumo(fin).reversao_comissao, undefined);
+  reduzir({ ...itens, materiais: 4000, adicionais: 0 }, 4000, "adicionais");
+  const totais = financeiro.resumo(fin);
+  assert.equal(totais.estorno_pagamento, -6000);
+  assert.equal(totais.reversao_comissao, -600);
+  assert.equal(totais.reversao_comissao_recebida, -600);
+  assert.equal(totais.reversao_obrigacao, -5400);
+  assert.equal(repasse.valor, 26400);
+  assert.equal(repasse.estado, "confirmado");
+  assert.equal(fin.lancamentos.findLast((l) => l.tipo === "recuperacao_pendente").valor, 5400);
+});
+
 test("A01: aprovação, cobrança, pagamento, liquidação e repasse com os mesmos IDs; 28,50 + 161,50 = 190", () => {
   const fin = financeiro.vazio();
   const { cobranca } = servicoAprovado(fin);
@@ -83,6 +153,7 @@ test("A05: falha, expiração e nova tentativa com outro ID; confirmação inesp
   assert.equal(cobranca.estado, "falhou");
   const segunda = financeiro.criarCobranca(fin, { ...comando, em: NOV30 + 2 * MIN, venceEm: NOV30 + 17 * MIN }).cobranca;
   assert.notEqual(segunda.id, cobranca.id);
+  assert.equal(segunda.obrigacaoId, cobranca.obrigacaoId);
   assert.equal(segunda.tentativa, 2);
   assert.deepEqual(financeiro.expirarCobrancas(fin, NOV30 + 20 * MIN).map((item) => item.id), [segunda.id]);
   assert.equal(segunda.estado, "expirada");

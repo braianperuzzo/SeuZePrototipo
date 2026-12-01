@@ -270,13 +270,37 @@
       if (erro) return { ok: false, erro, campo };
       itens[campo] = Math.round(Number(resposta[campo].trim().replace(",", ".")) * 100);
     }
-    if (!model.valorValido(itens.maoDeObra / 100)) return { ok: false, erro: "Entre R$ 50 e R$ 2.000", campo: "maoDeObra" };
+    if (itens.maoDeObra > 200000) return { ok: false, erro: "Informe até R$ 2.000", campo: "maoDeObra" };
     if (itens.desconto > itens.maoDeObra + itens.deslocamento + itens.adicionais) return { ok: false, erro: "Desconto maior que o serviço", campo: "desconto" };
     return { ok: true, composicao: financeiro.compor(itens) };
   }
 
   function credencialPronta(credencial) {
     return Boolean(credencial && Number.isInteger(credencial.iteracoes) && typeof credencial.sal === "string" && typeof credencial.verificador === "string");
+  }
+
+  function validarAgenda(resposta) {
+    if (!dentro(resposta.dias, ["0", "1", "2", "3", "4", "5", "6"]) || !resposta.dias.length
+        || !dentro(resposta.periodos, ["manha", "tarde"]) || !resposta.periodos.length) {
+      return { ok: false, erro: "Escolha dias e períodos", campo: "dias" };
+    }
+    const datasEspeciais = {};
+    for (const classe of ["sabado", "domingo", "feriado"]) {
+      const modo = resposta[classe];
+      if (modo == null || modo === "") continue;
+      if (!["normal", "indisponivel", "acrescimo"].includes(modo)) return { ok: false, erro: "Escolha uma opção da agenda", campo: classe };
+      let valor = 0;
+      if (modo === "acrescimo") {
+        const texto = resposta[`${classe}Valor`];
+        if (typeof texto === "string" && MOEDA.test(texto)) {
+          const [reais, centavos = ""] = texto.replace(",", ".").split(".");
+          valor = Number(reais) * 100 + Number(centavos.padEnd(2, "0"));
+        }
+        if (!Number.isSafeInteger(valor) || valor <= 0) return { ok: false, erro: "Informe um acréscimo positivo", campo: `${classe}Valor` };
+      }
+      datasEspeciais[classe] = { modo, valor };
+    }
+    return { ok: true, dias: resposta.dias.map(Number), periodos: resposta.periodos, datasEspeciais };
   }
 
   // Cadastro: credencial já derivada (ou conta de convidado, sem Web Crypto), nunca texto de senha.
@@ -346,7 +370,7 @@
       case "conta_profissional":
         if (resposta.acao === "senha" && (semTextoDeSenha(resposta) || typeof resposta.verificadorAtual !== "string" || !credencialPronta(resposta.credencial))) return falha("Confira as senhas", "senha");
         if (resposta.acao !== "senha" && semTextoDeSenha(resposta)) return falha("Tente de novo", "senha");
-        if (resposta.acao === "agenda" && (!dentro(resposta.dias, ["1", "2", "3", "4", "5", "6"]) || !resposta.dias.length || !dentro(resposta.periodos, ["manha", "tarde"]) || !resposta.periodos.length)) return falha("Escolha dias e períodos", "dias");
+        if (resposta.acao === "agenda") return validarAgenda(resposta);
         if (resposta.acao === "perfil" && (!dentro(resposta.regioes, regioes) || !resposta.regioes.length || !Number.isInteger(resposta.valorBase) || resposta.valorBase < 80 || resposta.valorBase > 400)) return falha("Dados inválidos", "regioes");
         if (resposta.acao === "excluir" && resposta.entendi !== true) return falha("Marque para continuar", "entendi");
         return ["texto", "agenda", "perfil", "senha", "encerrar", "excluir"].includes(resposta.acao) ? { ok: true } : falha("Ação inválida", null);
@@ -357,7 +381,7 @@
 
   const flows = {
     LIMITES, SENHA_MAX, COMPONENTES, erroDoCampo, errosDaDefinicao, errosDeTodas, dadosCompletos, preencher, componentesVisiveis, opcoesDe, linhasDe,
-    valorInicial, telaPorId, validarTela, montarResposta, validarResposta, caminho, semTextoDeSenha, rascunhoProfissional, comporRevisao,
+    valorInicial, telaPorId, validarTela, montarResposta, validarResposta, validarAgenda, caminho, semTextoDeSenha, rascunhoProfissional, comporRevisao,
   };
   SeuZe.flows = flows;
   if (typeof module === "object" && module.exports) module.exports = flows;
