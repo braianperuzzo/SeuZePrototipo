@@ -199,3 +199,5 @@ Seletores, fluxos e estados foram confrontados com o repositório `braianperuzzo
 - [Registro de eventos](https://github.com/braianperuzzo/SeuZePrototipo/blob/cbb59deae90bee144e530270eaa9f1b21b4a7894/public/js/negocio/eventos.js).
 
 O resultado da publicação atual será o observado e registrado quando esta versão for executada no seu Windows.
+
+O schema CSV 2 acrescenta versão, agente, relógio, referências pseudonimizadas e perdas. A matriz expectativas-eventos.json define os fatos mínimos dos 40 roteiros. O kit reconcilia o arquivo baixado com o estado do simulador ao encerrar cada caso e registra diferenças no campo eventos do JSON. O cenário do kit é identificado pelo caso do relatório, e scenarioId no CSV identifica o cenário preparado no aplicativo.

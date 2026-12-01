@@ -97,12 +97,28 @@ test("V6-09: devoluções sucessivas por rubrica preservam repasse e recuperam s
     assert.deepEqual(estorno.alocacao, { [rubrica]: valor });
     assert.equal(estorno.cobrancaId, saldo.id);
     assert.equal(estorno.valor, valor);
+    assert.equal(financeiro.indicadores(fin).pagoLiquido, revisao.composicao.total + valor);
     assert.equal(financeiro.saldoDoPedido(fin, "P1", revisao.composicao.total).excesso, valor);
     assert.deepEqual(financeiro.devolverExcesso(fin, comando), []);
     financeiro.eventoProvedor(fin, { id: `PE-${estorno.id}`, tipo: "estorno_confirmado", estornoId: estorno.id, valor, transacaoId: estorno.transacaoId, em });
     assert.equal(financeiro.saldoDoPedido(fin, "P1", revisao.composicao.total).excesso, 0);
     anterior = revisao;
   }
+  const inicial = financeiro.indicadores(fin);
+  assert.equal(inicial.gmvAprovado, 30000);
+  assert.equal(inicial.pagoLiquido, 30000);
+  assert.equal(inicial.taxaEfetiva, 0.12);
+  const copia = structuredClone(fin);
+  assert.equal(repasse.cobrancasIds.length, 2);
+  assert.equal(repasse.cobrancaId, null);
+  reduzir({ ...itens, adicionais: 0 }, 4000, "adicionais");
+  assert.equal(anterior.composicao.base, 20000);
+  assert.equal(anterior.composicao.total, 26000);
+  assert.equal(anterior.composicao.comissao, 3000);
+  assert.equal(anterior.composicao.liquido, 23000);
+  assert.equal(fin.lancamentos.findLast((l) => l.tipo === "recuperacao_pendente").valor, 3400);
+  Object.assign(fin, copia);
+  anterior = fin.fechamentos[fechamento.id];
   reduzir({ ...itens, materiais: 4000 }, 2000, "materiais");
   assert.equal(financeiro.resumo(fin).reversao_comissao, undefined);
   reduzir({ ...itens, materiais: 4000, adicionais: 0 }, 4000, "adicionais");
@@ -409,17 +425,19 @@ test("A10: uma nota por atendimento elegível; cancelado não avalia; média e c
 });
 
 test("R37: funil por pedidos distintos com denominadores explícitos; seed e coordenador fora", () => {
-  const sessao = {};
-  for (let i = 1; i <= 10; i += 1) eventos.registrar(sessao, { tipo: "pedido_criado", pedidoId: `P${i}` });
-  for (let i = 1; i <= 7; i += 1) eventos.registrar(sessao, { tipo: "oferta_exibida", pedidoId: `P${i}` });
-  eventos.registrar(sessao, { tipo: "oferta_exibida", pedidoId: "P1" });
-  for (let i = 8; i <= 10; i += 1) eventos.registrar(sessao, { tipo: "sem_oferta", pedidoId: `P${i}` });
-  for (let i = 1; i <= 4; i += 1) eventos.registrar(sessao, { tipo: "reserva", pedidoId: `P${i}` });
-  for (let i = 1; i <= 3; i += 1) eventos.registrar(sessao, { tipo: "valor_aprovado", pedidoId: `P${i}` });
+  const sessao = { rodada: { runId: "R1", participante: "humano" } };
+  for (let i = 1; i <= 10; i += 1) eventos.registrar(sessao, { origem: "participante", tipo: "pedido_criado", pedidoId: `P${i}` });
+  for (let i = 1; i <= 7; i += 1) eventos.registrar(sessao, { origem: "participante", tipo: "oferta_exibida", pedidoId: `P${i}` });
+  eventos.registrar(sessao, { origem: "participante", tipo: "oferta_exibida", pedidoId: "P1" });
+  for (let i = 8; i <= 10; i += 1) eventos.registrar(sessao, { origem: "participante", tipo: "sem_oferta", pedidoId: `P${i}` });
+  for (let i = 1; i <= 4; i += 1) eventos.registrar(sessao, { origem: "participante", tipo: "reserva", pedidoId: `P${i}` });
+  for (let i = 1; i <= 3; i += 1) {
+    for (const tipo of ["realizacao_confirmada", "valor_aprovado"]) eventos.registrar(sessao, { origem: "participante", tipo, pedidoId: `P${i}` });
+  }
   eventos.registrar(sessao, { tipo: "pedido_criado", pedidoId: "S1", origem: "seed" });
   eventos.registrar(sessao, { tipo: "reserva", pedidoId: "S1", origem: "coordenador" });
-  eventos.registrar(sessao, { tipo: "pedido_criado", pedidoId: "IA1", participante: "ia" });
-  eventos.registrar(sessao, { tipo: "pedido_criado", pedidoId: "T1", participante: "script" });
+  eventos.registrar(sessao, { origem: "participante", tipo: "pedido_criado", pedidoId: "IA1", participante: "ia" });
+  eventos.registrar(sessao, { origem: "participante", tipo: "pedido_criado", pedidoId: "T1", participante: "script" });
   const funil = eventos.funil(sessao);
   assert.equal(funil.iniciados, 10);
   assert.equal(funil.semOferta, 3);
@@ -436,7 +454,8 @@ test("A11: CSV por lista positiva, pseudônimos, fórmulas neutralizadas e sem d
   const [cabecalho, linha] = csv.replace(/^﻿/, "").trim().split("\r\n");
   assert.equal(cabecalho, eventos.COLUNAS.join(","));
   assert.doesNotMatch(csv, /P1,/, "pedido pseudônimo");
-  assert.match(linha, /'=cmd/, "fórmula neutralizada");
+  assert.doesNotMatch(linha, /cmd/, "persona pseudonimizada");
+  assert.match(eventos.celula("=cmd"), /^'=cmd/, "fórmula neutralizada");
   for (const proibido of ["email", "senha", "latitude", "longitude", "mensagem", "texto"]) assert.ok(!cabecalho.includes(proibido));
 });
 

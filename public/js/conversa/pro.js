@@ -50,11 +50,11 @@
     const contaDe = (proId) => contasDemo.contaIdDe(contasDemo.perfilDoProfissional(proId));
     const estado = (ctx) => assinaturas.garantir(ctx.s);
 
-    function registrar(ctx, tipo, valor, assinatura, cobranca) {
-      eventos.registrar(ctx.s, { tipo, papel: "profissional", origem: ["pro_ativacao", "pro_renovacao"].includes(tipo) ? "provedor" : tipo === "pro_expiracao" ? "automacao" : "participante",
+    function registrar(ctx, tipo, valor, assinatura, cobranca, extra = {}) {
+      eventos.registrar(ctx.s, { tipo, papel: "profissional", origem: ["pro_ativacao", "pro_renovacao", "liquidacao", "pagamento_falhou", "estorno"].includes(tipo) ? "provedor" : ["pro_expiracao", "cobranca_criada"].includes(tipo) ? "automacao" : "participante",
         emReal: ctx.agoraReal, emDemo: ctx.agora, valor: Number.isSafeInteger(valor) ? valor : null, cicloId: assinatura?.id,
         obrigacaoId: cobranca?.obrigacaoId, cobrancaId: cobranca?.id, transacaoId: cobranca?.transacaoId, finalidade: "assinatura",
-        para: assinatura?.estado, inicioVigencia: assinatura?.inicio, fimVigencia: assinatura?.fim });
+        para: assinatura?.estado, inicioVigencia: assinatura?.inicio, fimVigencia: assinatura?.fim, profissionalId: assinatura?.profissionalId, ...extra });
     }
 
     function dia(instante) {
@@ -118,6 +118,8 @@
         proBotoes(ctx, proId, resumo(ctx, proId), [acao, { titulo: "Desistir da adesão", comando: { tipo: "pro_plano_acao", acao: "cancelar" } }], null);
         return;
       }
+      eventos.registrar(ctx.s, { tipo: "pro_oferta", papel: "profissional", profissionalId: proId, origem: "participante",
+        emReal: ctx.agoraReal, emDemo: ctx.agora, chave: proId + ":" + financeiro.competencia(ctx.agora) });
       const inicio = situacao === "expirada" ? resumo(ctx, proId) + " " : "";
       const beneficios = assinaturas.BENEFICIOS.map(item => item.titulo.toLowerCase()).join(", ");
       proBotoes(ctx, proId, `${inicio}O Plano Pro custa ${formatar(assinaturas.VALOR_CENTAVOS)} por mês, com renovação manual. Inclui ${beneficios}.\nNo gratuito você mantém pedidos, negociação, agenda, ganhos e suporte. O Pro não muda a ordem em que você aparece nem a comissão.\nQuer gerar a cobrança de teste?`, [
@@ -155,7 +157,7 @@
     }
 
     // Depois do evento do provedor: ativa a assinatura paga (idempotente).
-    function aposEvento(ctx, resultado) {
+    function aposEvento(ctx, resultado, provedorId) {
       for (const efeito of (resultado && resultado.efeitos) || []) {
         const cobranca = efeito.cobranca;
         if (!cobranca || cobranca.finalidade !== "assinatura") continue;
@@ -163,18 +165,25 @@
         if (!assinatura) continue;
         if (efeito.tipo === "pagamento_confirmado") {
           ctx.provedor.push({ tipo: "liquidar", cobrancaId: cobranca.id });
-          const renovacao = assinatura.ciclo > 1;
+          const anteriores = assinaturas.doProfissional(estado(ctx), assinatura.profissionalId).filter((a) => a.id !== assinatura.id && a.pagaEm != null);
+          const renovacao = anteriores.length > 0;
+          const anterior = anteriores.at(-1);
           const ativacao = assinaturas.ativar(estado(ctx), { assinaturaId: assinatura.id, em: ctx.agora });
           if (!ativacao.ok || ativacao.repetido) continue;
-          registrar(ctx, renovacao ? "pro_renovacao" : "pro_ativacao", cobranca.valor, assinatura, cobranca);
+          const mensalidade = ctx.s.financeiro.lancamentos.find((l) => l.tipo === "mensalidade_recebida" && l.cobrancaId === cobranca.id);
+          registrar(ctx, renovacao ? "pro_renovacao" : "pro_ativacao", cobranca.valor, assinatura, cobranca, {
+            provedorId, lancamentoId: mensalidade?.id, motivo: !anterior ? "primeira" : assinatura.inicio > ctx.agora ? "antecipada"
+              : anterior.fim < ctx.agora ? "reativacao" : "renovacao" });
           const vigencia = assinatura.inicio > ctx.agora ? "Próximo período pago" : "Plano Pro ativo";
           proMsg(ctx, assinatura.profissionalId, `Pagamento de teste confirmado ✅ ${vigencia} de ${dia(assinatura.inicio)} até ${dia(assinatura.fim)}. Recibo RC-${cobranca.transacaoId || cobranca.id} · SEM VALOR FINANCEIRO.`);
         } else if (efeito.tipo === "pagamento_falhou") {
-          registrar(ctx, "pagamento_falhou", cobranca.valor, assinatura, cobranca);
+          registrar(ctx, "pagamento_falhou", cobranca.valor, assinatura, cobranca, { provedorId });
           apresentar(ctx, assinatura.profissionalId);
         } else if (efeito.tipo === "liquidado") {
-          registrar(ctx, "liquidacao", cobranca.valor, assinatura, cobranca);
-        } else if (efeito.tipo === "devolucao_confirmada") {
+          registrar(ctx, "liquidacao", cobranca.valor, assinatura, cobranca, { provedorId });
+        } else if (["devolucao_confirmada", "estornado", "estorno_pos_repasse"].includes(efeito.tipo)) {
+          const l = ctx.s.financeiro.lancamentos.findLast((l) => l.tipo === "estorno_pagamento" && l.cobrancaId === cobranca.id);
+          registrar(ctx, "estorno", efeito.estorno.valor, assinatura, cobranca, { provedorId, estornoId: efeito.estorno.id, lancamentoId: l?.id, reverteId: l?.reverteId });
           proMsg(ctx, assinatura.profissionalId, `Devolução de teste de ${formatar(efeito.estorno.valor)} confirmada para a tentativa ${cobranca.id}.`);
         }
       }
@@ -216,13 +225,13 @@
       const anterior = financeiro.competencia(new Date(agora.getFullYear(), agora.getMonth() - 1, 15).getTime());
       const contar = (competencia) => {
         const pedidos = pedidosDoProfissional(ctx, proId).filter((item) => item.criadoEm && financeiro.competencia(item.criadoEm) === competencia);
-        const concluidos = pedidosDoProfissional(ctx, proId).filter((item) => item.estado === "completed" && repositorio.concluidoEm(item) != null && financeiro.competencia(repositorio.concluidoEm(item)) === competencia);
+        const concluidos = pedidos.filter((item) => item.estado === "completed" && repositorio.concluidoEm(item) != null);
         const extrato = financeiro.extrato(financeiro.garantir(ctx.s), { profissionalId: proId, base: "conclusao", mes: competencia });
         return { recebidos: pedidos.length, aceitos: pedidos.filter((item) => item.eventos.some((evento) => evento.tipo === "accepted")).length, concluidos: concluidos.length, liquido: extrato.liquido };
       };
       const a = contar(mes);
       const b = contar(anterior);
-      proMsg(ctx, proId, `Seu mês (${mes}): ${a.recebidos} pedidos recebidos, ${a.aceitos} aceitos e ${a.concluidos} concluídos. Líquido aprovado: ${formatar(a.liquido)}.\nMês anterior: ${b.recebidos} recebidos, ${b.concluidos} concluídos, ${formatar(b.liquido)}. Os serviços de antes do pagamento pelo Seu Zé não entram no líquido.`, { longa: true });
+      proMsg(ctx, proId, `Seu mês (${mes}): ${a.recebidos} pedidos recebidos, dos quais ${a.aceitos} aceitos e ${a.concluidos} concluídos até agora. Líquido aprovado: ${formatar(a.liquido)}.\nMês anterior: ${b.recebidos} recebidos, ${b.concluidos} concluídos, ${formatar(b.liquido)}. Os serviços de antes do pagamento pelo Seu Zé não entram no líquido.`, { longa: true });
     }
 
     function lote(ctx, proId) {

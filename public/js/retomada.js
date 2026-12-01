@@ -150,7 +150,7 @@
       };
     }
     const profissionalId = conta.profissional.id;
-    const ganhos = repositorio.ganhosDoMes(sessao.pedidos, profissionalId, agora, config);
+    const ganhos = repositorio.ganhosDoMes(sessao.pedidos, profissionalId, agora, config, sessao.financeiro);
     const ajuste = sessao.agenda.ajustes[profissionalId] || null;
     const pessoa = lista.find((item) => item.id === profissionalId);
     const diasAtuais = ajuste && ajuste.dias ? ajuste.dias
@@ -168,7 +168,7 @@
           [classe, regra.modo], [`${classe}Valor`, regra.valor ? String(regra.valor / 100).replace(".", ",") : ""],
         ])) },
       ganhos: {
-        linhas: ganhos.itens.map(({ pedido, em, valores }) => `${clock.rotuloDia(clock.chaveDia(em), agora)} · ${titulo(catalogo, pedido)}: ${model.formatarMoeda(valores.valorFinal, true)}, comissão ${model.formatarMoeda(valores.comissao, true)}, líquido estimado ${model.formatarMoeda(valores.liquido, true)}`),
+        linhas: ganhos.itens.map(({ pedido, em, valores, repassado }) => `${clock.rotuloDia(clock.chaveDia(em), agora)} · ${titulo(catalogo, pedido)}: ${model.formatarMoeda(valores.valorFinal, true)}, comissão ${model.formatarMoeda(valores.comissao, true)}, líquido estimado ${model.formatarMoeda(valores.liquido, true)} · ${repassado == null ? "sem registro de repasse" : "repasse confirmado " + financeiro.formatar(repassado)}`),
         total: `Total do mês: ${model.formatarMoeda(ganhos.total, true)}. Comissão: ${model.formatarMoeda(ganhos.comissao, true)}. Líquido estimado: ${model.formatarMoeda(ganhos.liquido, true)}.`,
       },
       perfil: {

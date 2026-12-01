@@ -22,10 +22,21 @@ const CURITIBA = "4106902";
 const RIO_DOS_CEDROS = "4214706";
 const PRINCIPAIS = [CAXIAS, TIMBO, CURITIBA];
 
+test("Capacidade conta uma vez o mesmo horário oferecido em duas cidades", () => {
+  const agora = em("2026-12-05T07:00");
+  const profissional = { ...lista[0], ativo: true, regioes: [TIMBO, CAXIAS], agenda: { 6: ["12:00"] } };
+  const ctx = contexto(agora, { profissionais: [profissional] });
+  const local = agenda.capacidade(ctx, { municipioId: TIMBO });
+  assert.ok(local.vagasUnicas > 0);
+  assert.deepEqual(agenda.capacidade(ctx), local);
+  assert.equal(local.ativosComVaga, 1);
+  assert.equal(agenda.capacidade(ctx, { municipioId: CURITIBA }).vagasUnicas, 0);
+});
+
 test("V6-09: M08 usa a cidade da vaga e dá precedência ao feriado fictício sem contornar bloqueios", () => {
   const sabado = "2026-12-05";
   const regras = { sabado: { modo: "acrescimo", valor: 2000 }, domingo: { modo: "indisponivel" }, feriado: { modo: "acrescimo", valor: 3000 } };
-  assert.deepEqual(agenda.condicaoDaData(sabado, TIMBO, regras), { disponivel: true, classeData: "feriado", feriado: "ficticio", acrescimoData: 3000 });
+  assert.deepEqual(agenda.condicaoDaData(sabado, TIMBO, regras), { disponivel: true, classeData: "feriado", sabado: true, domingo: false, feriado: "ficticio", acrescimoData: 3000 });
   assert.equal(agenda.condicaoDaData(sabado, CAXIAS, regras).acrescimoData, 2000);
   assert.equal(agenda.condicaoDaData(sabado, CAXIAS, regras).feriado, "desconhecido");
   assert.equal(agenda.condicaoDaData("2026-12-06", TIMBO, regras).disponivel, false);

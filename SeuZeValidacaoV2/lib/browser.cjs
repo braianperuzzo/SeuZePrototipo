@@ -1,5 +1,6 @@
 "use strict";
 
+const evidencia = require("./eventos.cjs");
 const demo = require("./demo.cjs");
 
 const fs = require("node:fs/promises");
@@ -389,7 +390,7 @@ function createHarness({ page, result, outputDir, artifactDir }) {
       step.artifacts = result.artifacts.slice(artifactStart).map((artifact) => artifact.path);
     }
   };
-  h.exportEvents = async () => {
+  h.exportEvents = async (cenario) => {
     // Alguns diagnósticos terminam no formulário ainda não enviado. Registrar
     // sua tela antes de fechá-lo pela UI para acessar os controles Demo.
     const flow = page.locator("#flow");
@@ -410,7 +411,14 @@ function createHarness({ page, result, outputDir, artifactDir }) {
     ]);
     await download.saveAs(path.join(absolute, "eventos.csv"));
     add("csv", "Eventos exportados pelo protótipo", "eventos.csv");
+    const dominio = await page.evaluate(evidencia.observarDominio);
+    const linhas = evidencia.lerCsv(await fs.readFile(path.join(absolute, "eventos.csv"), "utf8"));
+    const auditoria = evidencia.auditar(cenario, linhas, dominio);
+    result.eventos = auditoria;
     await h.closePanel();
+    const falhas = [...auditoria.ausentes, ...auditoria.duplicados, ...auditoria.invalidos, ...auditoria.divergencias];
+    h.check("Contrato dos eventos e conciliação com o domínio", !falhas.length,
+      falhas.join(", ") || (auditoria.vazioLegitimo ? "Ausência prevista pela matriz" : linhas.length + " eventos conferidos"));
   };
   return h;
 }

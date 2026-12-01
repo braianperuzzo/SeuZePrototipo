@@ -27,7 +27,10 @@ const scenarios = [
 ];
 if (people.length !== 21 || new Set(people.map(p => p.id)).size !== 21) throw new Error("Catálogo de personas inconsistente.");
 if (scenarios.length !== 40 || new Set(scenarios.map(s => s.id)).size !== 40) throw new Error("Catálogo de cenários inconsistente.");
+const matriz = require("./expectativas-eventos.json");
+if (Object.keys(matriz).length !== scenarios.length) throw new Error("Matriz de eventos incompleta");
 for (const scenario of scenarios) {
+  if (!Array.isArray(matriz[scenario.id])) throw new Error("Sem expectativa de eventos: " + scenario.id);
   if (typeof scenario.run !== "function") throw new Error(`Roteiro sem função: ${scenario.id}`);
   for (const id of scenario.personaIds || []) if (!people.some(p => p.id === id)) throw new Error(`Persona inexistente: ${id}`);
 }

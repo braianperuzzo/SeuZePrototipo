@@ -253,7 +253,7 @@
       seletorCampo("Modo", "modo", [["individual", "Individual"], ["moderado", "Moderado"]], estado.modo, (id) => executar("modo", id)),
       el("p", "painel-nota", estado.modo === "individual" ? "A outra parte responde automaticamente." : "Você controla os dois lados da conversa."),
       seletorCampo("Ambiente", "ambiente", [["", "Sem recorte definido"], ["RS", "RS · Braian"], ["SC", "SC · Tafarel"], ["PR", "PR · Victor"]], rodada.ambiente || "", (id) => executar("ambiente", id)),
-      seletorCampo("Quem participa", "participante", [["humano", "Pessoa"], ["ia", "Agente"], ["script", "Roteiro"]], rodada.participante || "humano", (id) => executar("participante", id))
+      seletorCampo("Quem participa", "participante", [["desconhecido", "Não informado"], ["humano", "Pessoa"], ["ia", "Agente"], ["script", "Roteiro"]], rodada.participante || "desconhecido", (id) => executar("participante", id))
     );
     caixa.querySelector("#demo-ambiente option").disabled = true;
     return caixa;

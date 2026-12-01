@@ -122,7 +122,66 @@
     return { ok: true, assinatura };
   }
 
-  const assinaturas = { VALOR_CENTAVOS, BENEFICIOS, garantir, adicionarMes, doProfissional, atual, periodos, atualizar, situacao, temBeneficio, aderir, ativar, cancelar, desistir };
+  function chaveCoorte(rodada, em) {
+    const d = new Date(em);
+    return rodada && `${rodada.runId}:${rodada.participante}:${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+  }
+
+  function observarCoorte(estado, chave, em, ativos, fatos) {
+    estado.coortes ||= {};
+    const c = estado.coortes[chave] ||= { desde: em, ate: em, elegiveis: [], expostos: [], primeirosObservados: [] };
+    const incluir = (lista, id) => { if (id && !lista.includes(id)) lista.push(id); };
+    const jaPagaram = new Set(Object.values(estado.lista).filter((a) => a.pagaEm != null && a.pagaEm <= em).map((a) => a.profissionalId));
+    for (const id of ativos) if (!jaPagaram.has(id)) incluir(c.elegiveis, id);
+    for (const e of fatos) {
+      if (e.tipo === "pro_oferta") {
+        incluir(c.expostos, e.profissionalId);
+        if (!jaPagaram.has(e.profissionalId)) incluir(c.elegiveis, e.profissionalId);
+      }
+      if (e.tipo === "pro_ativacao" && e.motivo === "primeira") {
+        incluir(c.elegiveis, e.profissionalId);
+        incluir(c.primeirosObservados, e.profissionalId);
+      }
+    }
+    c.ate = em;
+  }
+
+  function indicadores(estado, em, { elegiveis, expostos, primeirosObservados } = {}) {
+    const data = new Date(em);
+    const inicio = new Date(data.getFullYear(), data.getMonth(), 1).getTime();
+    const ciclos = Object.values(estado.lista).filter((a) => a.pagaEm != null && a.pagaEm <= em).sort((a,b) => a.pagaEm - b.pagaEm || a.ciclo - b.ciclo);
+    const anteriores = new Map(), primeiros = new Set(), ativos = new Set();
+    let futuros = 0, antecipadas = 0, reativacoes = 0, renovacoes = 0, mensalidades = 0;
+    for (const ciclo of ciclos) {
+      const anterior = anteriores.get(ciclo.profissionalId);
+      if (ciclo.pagaEm >= inicio) {
+        mensalidades += ciclo.valor;
+        if (!anterior) primeiros.add(ciclo.profissionalId);
+        else if (anterior.fim < ciclo.pagaEm) reativacoes++;
+        else if (ciclo.inicio > ciclo.pagaEm) antecipadas++;
+        else renovacoes++;
+      }
+      anteriores.set(ciclo.profissionalId, ciclo);
+      if (ciclo.inicio > em) futuros++;
+      else if (ciclo.fim > em) ativos.add(ciclo.profissionalId);
+    }
+    function conversao(universo) {
+      if (!universo) return { numerador: null, denominador: null, valor: null };
+      const assinantesAnteriores = new Set(ciclos.filter((a) => a.pagaEm < inicio).map((a) => a.profissionalId));
+      const base = new Set([...universo].filter((id) => !assinantesAnteriores.has(id)));
+      const n = [...primeiros].filter((id) => base.has(id) && (!primeirosObservados || primeirosObservados.includes(id))).length;
+      return { numerador: n, denominador: base.size, valor: base.size ? n / base.size : null };
+    }
+    return { ativos: ativos.size, futuros, primeiros: primeiros.size, renovacoes, antecipadas, reativacoes, mensalidades,
+      mrrIndicativo: ativos.size * VALOR_CENTAVOS, conversao: conversao(elegiveis),
+      conversaoExpostos: conversao(elegiveis && expostos ? [...new Set(elegiveis)].filter((id) => expostos.includes(id)) : null),
+      cancelamentosSolicitados: new Set(ciclos.filter((a) => a.canceladaEm >= inicio && a.canceladaEm <= em).map((a) => a.profissionalId)).size,
+      cancelamentosEfetivos: [...anteriores.values()].filter((a) => a.canceladaEm != null && a.fim >= inicio && a.fim <= em).length,
+      ciclosCanceladosAoTermo: ciclos.filter((a) => a.canceladaEm != null && a.fim >= inicio && a.fim <= em).length,
+      ciclosExpirados: ciclos.filter((a) => a.canceladaEm == null && a.fim >= inicio && a.fim <= em).length };
+  }
+
+  const assinaturas = { chaveCoorte, observarCoorte, indicadores, VALOR_CENTAVOS, BENEFICIOS, garantir, adicionarMes, doProfissional, atual, periodos, atualizar, situacao, temBeneficio, aderir, ativar, cancelar, desistir };
   SeuZe.assinaturas = assinaturas;
   if (typeof module === "object" && module.exports) module.exports = assinaturas;
 })(globalThis);

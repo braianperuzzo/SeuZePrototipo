@@ -103,10 +103,10 @@
 
     const contaDoPro = (pedido) => contasDemo.contaIdDe(contasDemo.perfilDoProfissional(pedido.profissionalId));
 
-    function registrar(ctx, pedido, origem, papel, valor) {
+    function registrar(ctx, pedido, origem, papel, proposta) {
       eventos.registrar(ctx.s, {
         tipo: "proposta_enviada", pedidoId: pedido.id, papel, origem, categoria: pedido.categoria, municipioId: pedido.regiao,
-        emReal: ctx.agoraReal, emDemo: ctx.agora, valor,
+        emReal: ctx.agoraReal, emDemo: ctx.agora, valor: proposta.maoDeObra, revisaoId: proposta.id, chave: proposta.id,
       });
     }
 
@@ -171,7 +171,7 @@
         return true;
       }
       const proposta = resultado.proposta;
-      registrar(ctx, pedido, origem, "cliente", proposta.maoDeObra);
+      registrar(ctx, pedido, origem, "cliente", proposta);
       const horario = novaJanela ? `, ${agenda.descreverVaga(vaga, ctx.agora)}` : "";
       ze(ctx, `Mandei sua proposta para ${oNome(item)}: mão de obra de ${reais(proposta.maoDeObra)}${resumoTermos(proposta.termos)}${horario}.${resumoComposicao(proposta)} Vale por ${ctx.config.PRAZOS.PROPOSTA_MIN} minutos. Te aviso quando ${kit.ela(item)} responder.`);
       ofertaAoProfissional(ctx, pedido, proposta);
@@ -191,7 +191,7 @@
     function combinar(ctx, pedido, proposta, origem = "participante") {
       const valor = proposta.maoDeObra / 100;
       const novo = model.criarPedido(pedido.id, { ...pedido, acordoId: proposta.id, estimativa: valor, valorAcordado: valor, vaga: proposta.vaga || pedido.vaga, versao: pedido.versao + 1, atualizadoEm: ctx.agora });
-      eventos.registrar(ctx.s, { tipo: "proposta_respondida", pedidoId: pedido.id, origem, para: "aceita", emReal: ctx.agoraReal, emDemo: ctx.agora, valor: proposta.maoDeObra });
+      eventos.registrar(ctx.s, { tipo: "proposta_respondida", pedidoId: pedido.id, origem, revisaoId: proposta.id, para: "aceita", emReal: ctx.agoraReal, emDemo: ctx.agora, valor: proposta.maoDeObra });
       return salvar(ctx, novo);
     }
 
@@ -248,6 +248,8 @@
         }
         return;
       }
+      eventos.registrar(ctx.s, { tipo: "proposta_respondida", pedidoId: pedido.id, revisaoId: proposta.id, para: "recusada",
+        papel: "profissional", origem: origem, emReal: ctx.agoraReal, emDemo: ctx.agora });
       proMsg(ctx, item.id, "Tudo bem, avisei que a proposta não foi aceita.");
       naConversaDe(ctx, pedido, () => {
         ctx.s.atualId = pedido.id;
@@ -287,7 +289,7 @@
           limite(ctx, pedido, vigente, "profissional");
           return;
         }
-        registrar(ctx, pedido, origem, "profissional", proposta.maoDeObra);
+        registrar(ctx, pedido, origem, "profissional", proposta);
         proMsg(ctx, item.id, "Enviei o ajuste. Aguarde a resposta do cliente antes de executar o trabalho adicional.");
         naConversaDe(ctx, pedido, () => ofertaAoCliente(ctx, pedido, proposta));
         return;
@@ -321,7 +323,7 @@
         return;
       }
       const proposta = resultado.proposta;
-      registrar(ctx, pedido, origem, "profissional", proposta.maoDeObra);
+      registrar(ctx, pedido, origem, "profissional", proposta);
       proMsg(ctx, item.id, `Mandei ${reais(proposta.maoDeObra)} para ${nomeClienteDoPedido(ctx, pedido)}. Vale por ${ctx.config.PRAZOS.PROPOSTA_MIN} minutos.`);
       naConversaDe(ctx, pedido, () => {
         ctx.s.atualId = pedido.id;
@@ -366,7 +368,7 @@
         const resposta = propostas.responder(ctx.s, { propostaId: proposta.id, contaId: pedido.clienteId, aceitar: comando.aceitar === true, em: ctx.agora });
         if (!resposta.ok) return;
         if (comando.aceitar) combinar(ctx, pedido, proposta);
-        else eventos.registrar(ctx.s, { tipo: "proposta_respondida", pedidoId: pedido.id, papel: "cliente", para: "recusada", emReal: ctx.agoraReal, emDemo: ctx.agora });
+        else eventos.registrar(ctx.s, { tipo: "proposta_respondida", pedidoId: pedido.id, revisaoId: proposta.id, origem: "participante", papel: "cliente", para: "recusada", emReal: ctx.agoraReal, emDemo: ctx.agora });
         ze(ctx, comando.aceitar ? `Você aceitou o ajuste do pedido ${pedido.id}. Avisei o prestador.` : `Você recusou o ajuste. O acordo do pedido ${pedido.id} continua como estava.`);
         proMsg(ctx, pedido.profissionalId, comando.aceitar ? `O cliente aceitou o ajuste do pedido ${pedido.id}.` : `O cliente recusou o ajuste do pedido ${pedido.id}. Siga apenas o acordo anterior.`);
         return;
@@ -390,6 +392,8 @@
         else mensagemAceite(ctx, combinado);
         return;
       }
+      eventos.registrar(ctx.s, { tipo: "proposta_respondida", pedidoId: pedido.id, revisaoId: proposta.id, para: "recusada",
+        papel: "cliente", origem: "participante", emReal: ctx.agoraReal, emDemo: ctx.agora });
       proMsg(ctx, item.id, `${capitalizar(nomeClienteDoPedido(ctx, pedido))} não aceitou ${reais(proposta.maoDeObra)}.`);
       zeBotoes(ctx, `Tudo bem. A estimativa continua ${reais(Math.round(pedido.estimativa * 100))}. Quer seguir assim ou ver outras opções?`, [
         { titulo: "Seguir assim", comando: { tipo: "seguir_estimativa" } },

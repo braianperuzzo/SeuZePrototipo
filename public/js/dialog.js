@@ -39,6 +39,7 @@
   const eventosV5 = dep("eventos", "./negocio/eventos.js");
   const ocorrenciasV5 = dep("ocorrencias", "./negocio/ocorrencias.js");
   const propostasV5 = dep("propostas", "./negocio/propostas.js");
+  const assinaturasV5 = dep("assinaturas", "./negocio/assinaturas.js");
   const financeiroV5 = dep("financeiro", "./negocio/financeiro.js");
 
   const LIMITES = Object.freeze({ BOTOES: 3, TITULO_BOTAO: 20, ROTULO_LISTA: 20, LINHAS: 10, TITULO_LINHA: 24, DESCRICAO_LINHA: 72 });
@@ -422,11 +423,11 @@
    * Instrumentação (V5): transições do pedido viram eventos de negócio, com
    * a origem certa (participante, automação do modo individual ou cenário).
    */
-  const EVENTO_DO_ESTADO = Object.freeze({ pending: "pedido_enviado", accepted: "aceite", declined: "recusa", countered: "proposta_enviada", reserved: "reserva", cancelled: "cancelamento" });
+  const EVENTO_DO_ESTADO = Object.freeze({ selected: "profissional_selecionado", pending: "pedido_enviado", accepted: "aceite", declined: "recusa", reserved: "reserva", cancelled: "cancelamento" });
   function registrarEvento(ctx, tipo, pedido, extra = {}) {
     return eventosV5.registrar(ctx.s, {
       ...extra,
-      tipo, pedidoId: pedido ? pedido.id : null, papel: extra.papel || null, origem: extra.origem || (ctx.simulado ? "automacao" : (ctx.origemEventos || "participante")),
+      vaga: pedido?.vaga, classeData: extra.classeData || pedido?.vaga?.classeData, tipo, pedidoId: pedido ? pedido.id : null, papel: extra.papel || null, origem: extra.origem || (ctx.simulado ? "automacao" : (ctx.origemEventos || "participante")),
       categoria: pedido ? pedido.categoria : null, municipioId: pedido ? pedido.regiao : null, de: extra.de || null, para: extra.para || null,
       metodo: extra.metodo || null, emReal: ctx.agoraReal, emDemo: ctx.agora, valor: Number.isInteger(extra.valor) ? extra.valor : null,
     });
@@ -442,7 +443,7 @@
     }
     const voltouAReserva = anterior?.reservaAnterior && pedido.estado === "reserved" && pedido.vaga.inicio === anterior.reservaAnterior.vaga.inicio;
     if (anterior && anterior.estado !== pedido.estado && EVENTO_DO_ESTADO[pedido.estado] && !voltouAReserva) {
-      registrarEvento(ctx, EVENTO_DO_ESTADO[pedido.estado], pedido, { origem: por === "provedor" ? "provedor" : null,
+      registrarEvento(ctx, anterior.reservaAnterior && pedido.estado === "reserved" ? "remarcacao" : EVENTO_DO_ESTADO[pedido.estado], pedido, { origem: por === "provedor" ? "provedor" : null,
         papel: por === "profissional" ? "profissional" : por === "cliente" ? "cliente" : null, de: anterior.estado, para: pedido.estado });
     }
     if (anterior && anterior.estado !== pedido.estado) final = model.comEvento(pedido, pedido.estado, ctx.agora, por);
@@ -1289,6 +1290,9 @@
       opcoes = { ...opcoes, prefixo: `${opcoes.prefixo || ""}${ajuste}` };
     }
     const estado = fluxo(ctx, pedido);
+    if (!opcoes.retomada && pedido.categoria && pedido.regiao) {
+      registrarEvento(ctx, "pedido_qualificado", pedido, { papel: "cliente", chave: pedido.id });
+    }
     if (opcoes.ordem) estado.ordem = opcoes.ordem;
     let resultado = agenda.buscar(pedido, contextoAgenda(ctx, { ordem: estado.ordem, excluir: [...estado.excluir], preferir: opcoes.preferir || estado.preferir || null }));
     // Alternativas ditas pela pessoa ("sábado de manhã ou depois das 17h"): tenta a próxima quando a primeira não tem vaga.
@@ -1312,7 +1316,7 @@
     const prefixo = opcoes.prefixo || "";
     if (!resultado.length) {
       estado.etapa = "sem_opcoes";
-      if (!opcoes.retomada) registrarEvento(ctx, "sem_oferta", pedido, { papel: "cliente" });
+      if (!opcoes.retomada) registrarEvento(ctx, "sem_oferta", pedido, { papel: "cliente", motivo: ctx.lista.some((p) => p.ativo && p.categoria === pedido.categoria && p.regioes.includes(pedido.regiao)) ? "sem_vaga_compativel" : "sem_cobertura" });
       const quando = quandoTexto(ctx, pedido);
       const alternativas = agenda.alternativas(pedido, contextoAgenda(ctx, { excluir: [...estado.excluir] }));
       const inicio = `${prefixo}${opcoes.intro ? `${opcoes.intro} ` : ""}Não encontrei ninguém livre ${quando}${pedido.regiao ? ` ${lugarDe(ctx, pedido)}` : ""}.`;
@@ -1519,6 +1523,7 @@
     const aceito = model.aceitar(pedido);
     if (aceito === pedido) return;
     const salvo = salvar(ctx, aceito, "profissional");
+    if (proposta) registrarEvento(ctx, "proposta_respondida", salvo, { papel: "profissional", revisaoId: proposta.id, para: "aceita", valor: proposta.maoDeObra });
     const item = pessoa(ctx, salvo.profissionalId);
     proMsg(ctx, item.id, `Combinado, avisei ${oCliente(ctx, salvo)}. O serviço fica garantido quando chegar a confirmação.`);
     naConversaDe(ctx, salvo, () => {
@@ -1620,6 +1625,7 @@
     const proposto = model.proporHorario(pedido, vaga);
     if (proposto === pedido) return;
     const salvo = salvar(ctx, proposto, "profissional");
+    registrarEvento(ctx, "proposta_enviada", salvo, { papel: "profissional", revisaoId: oferta.proposta.id, valor: oferta.proposta.maoDeObra });
     const item = pessoa(ctx, pedido.profissionalId);
     proMsg(ctx, item.id, `Enviei a proposta ${aoCliente(ctx, salvo)}. Te aviso quando ${eleCliente(ctx, salvo)} responder.`);
     naConversaDe(ctx, salvo, () => {
@@ -1691,6 +1697,7 @@
         ze(ctx, "A mudança de horário e valor precisa de uma revisão. Sua reserva anterior continua confirmada.");
         return;
       }
+      registrarEvento(ctx, "proposta_respondida", reservado, { papel: "cliente", revisaoId: proposta.id, para: "aceita", valor: proposta.maoDeObra });
       reservado = model.criarPedido(reservado.id, { ...reservado, acordoId: proposta.id });
     }
     confirmarReserva(ctx, salvar(ctx, reservado, "cliente"));
@@ -1709,6 +1716,7 @@
     const proposta = propostasV5.vigente(ctx.s, pedido.id);
     if (proposta) {
       if (proposta.finalidade !== "horario" || !propostasV5.responder(ctx.s, { propostaId: proposta.id, contaId: pedido.clienteId, aceitar: true, em: ctx.agora }).ok) return;
+      registrarEvento(ctx, "proposta_respondida", pedido, { papel: "cliente", revisaoId: proposta.id, para: "aceita", valor: proposta.maoDeObra });
       pedido = model.criarPedido(pedido.id, { ...pedido, acordoId: proposta.id });
     }
     const reservado = model.aceitarProposta(pedido);
@@ -2079,7 +2087,7 @@
         motivo: "falta_profissional", acaoEsperada: "contato", em: ctx.agora,
       });
       if (!aberta.existente) {
-        registrarEvento(ctx, "ocorrencia_aberta", pedido, { papel: "cliente" });
+        registrarEvento(ctx, "ocorrencia_aberta", pedido, { papel: "cliente", protocolo: aberta.ocorrencia.protocolo, motivo: "falta_profissional" });
         proMsg(ctx, item.id, `O cliente informou que a visita não aconteceu. A equipe vai verificar o protocolo ${aberta.ocorrencia.protocolo}.`);
       }
       ze(ctx, `Registrei a falta no protocolo ${aberta.ocorrencia.protocolo}. A equipe da ZeTech vai conferir e te responder por aqui.`);
@@ -3690,11 +3698,13 @@
         if (!cobranca || cobranca.objetoId !== pedido.id || cobranca.pagadorId !== contaIdCliente(ctx)) return;
         const r = financeiroV5.solicitarEstorno(fin, { cobrancaId: cobranca.id, solicitanteId: pedido.clienteId, motivo: "pedido_cliente", em: ctx.agora });
         if (!r.ok) return;
+        if (!r.existente) registrarEvento(ctx, "devolucao_pedida", pedido, { papel: "cliente", estornoId: r.estorno.id,
+          cobrancaId: cobranca.id, transacaoId: cobranca.transacaoId, obrigacaoId: cobranca.obrigacaoId, valor: r.estorno.valor, para: "em_analise" });
         const caso = ocorrenciasV5.abrir(ctx.s, { pedidoId: pedido.id, autorId: pedido.clienteId, autorPapel: "cliente",
           partes: [contasDemo.contaIdDe(contasDemo.perfilDoProfissional(pedido.profissionalId))], motivo: "devolucao", bloqueios: { repasse: true }, em: ctx.agora });
         financeiroV5.bloquearRepasse(fin, pedido.id, true, "devolucao");
         ze(ctx, `Pedido de devolução em análise. Protocolo ${caso.ocorrencia.protocolo}.`);
-        if (!caso.existente) registrarEvento(ctx, "ocorrencia_aberta", pedido, { papel: "cliente" });
+        if (!caso.existente) registrarEvento(ctx, "ocorrencia_aberta", pedido, { papel: "cliente", protocolo: caso.ocorrencia.protocolo, motivo: "devolucao" });
         return;
       }
       case "reabrir_caso": {
@@ -3794,7 +3804,7 @@
         const fechado = ctx.s.financeiro ? financeiroV5.fechamentoVigente(ctx.s.financeiro, pedido.id) : null;
         const elegivel = pedido.estado === "completed" && (!fechado || fechado.estado === "aprovado");
         const registro = avaliacoesV5.registrar(ctx.s, { pedidoId: pedido.id, profissionalId: pedido.profissionalId, clienteId: pedido.clienteId, nota: comando.nota, elegivel, em: ctx.agora });
-        if (registro.ok) eventosV5.registrar(ctx.s, { tipo: "avaliacao", pedidoId: pedido.id, papel: "cliente", categoria: pedido.categoria, municipioId: pedido.regiao, emReal: ctx.agoraReal, emDemo: ctx.agora });
+        if (registro.ok) registrarEvento(ctx, "avaliacao", pedido, { papel: "cliente", chave: pedido.id, nota: comando.nota });
         fluxo(ctx, pedido).avaliando = false;
         ze(ctx, "Obrigado! 🙏 Quando precisar de outro serviço, é só mandar mensagem.");
         proMsg(ctx, pedido.profissionalId, `O cliente avaliou o atendimento: ${comando.nota} ${NOMES_NOTA[comando.nota]}.`);
@@ -4256,7 +4266,7 @@
         const { ocorrencia } = ocorrenciasV5.abrir(ctx.s, { pedidoId: pedido.id, autorId: contaPro(ctx).id, autorPapel: "profissional",
           partes: [pedido.clienteId], motivo: "contestacao_avaliacao", em: ctx.agora });
         proMsg(ctx, proId, `A equipe vai conferir a avaliação. Protocolo ${ocorrencia.protocolo}. A nota continua visível durante a análise.`);
-        registrarEvento(ctx, "ocorrencia_aberta", pedido, { papel: "profissional" });
+        registrarEvento(ctx, "ocorrencia_aberta", pedido, { papel: "profissional", protocolo: ocorrencia.protocolo, motivo: ocorrencia.motivo });
         return;
       }
       case "pro_repasses": {
@@ -4382,7 +4392,7 @@
   }
 
   function responderGanhos(ctx) {
-    const resumo = repositorio.ganhosDoMes(ctx.s.pedidos, ctx.s.proAtivo, ctx.agora, ctx.config);
+    const resumo = repositorio.ganhosDoMes(ctx.s.pedidos, ctx.s.proAtivo, ctx.agora, ctx.config, ctx.s.financeiro);
     const quantos = resumo.itens.length;
     if (!quantos) {
       proMsg(ctx, ctx.s.proAtivo, "Neste mês você ainda não tem serviço concluído pelo Seu Zé.");
@@ -4950,6 +4960,7 @@
         }, ctx.agoraReal, { config: ctx.config, abaId: ctx.abaId });
         if (!cadastro.ok) return erroFlow(cadastro.erro, cadastro.campo);
         ctx.s.contas = cadastro.contas;
+        registrarEvento(ctx, "cadastro_cliente", null, { contaId, papel: "cliente", para: "ativa" });
         guardarDigitados(ctx, contaId, resposta);
         delete ctx.s.flowTokens[aberto.proposito];
         const regiao = regiaoDe(ctx, resposta.regiao);
@@ -4978,6 +4989,7 @@
         }
         delete ctx.s.flowTokens[aberto.proposito];
         if (alvo) trocarPerfil(ctx, alvo.perfilDemo);
+        registrarEvento(ctx, "acesso", null, { papel: conversa, contaId: contaAcessoId, para: "autenticado" });
         respostaDeFlow(ctx, conversa, resposta.acao === "recuperar" ? "Senha trocada ✓" : "Acesso confirmado ✓", "");
         if (alvo) {
           responderSituacaoCadastro(ctx);
@@ -5008,6 +5020,7 @@
           ? erroEmailCadastroProfissional(ctx, resposta.email)
           : erroFlow(cadastro.erro, cadastro.campo);
         ctx.s.contas = cadastro.contas;
+        registrarEvento(ctx, "cadastro_profissional", null, { contaId, papel: "profissional", para: "em_analise" });
         guardarDigitados(ctx, contaId, resposta);
         delete ctx.s.flowTokens[aberto.proposito];
         delete ctx.s.aparelho.pendentes[contaId];
@@ -5091,6 +5104,7 @@
         if (!exigir(ctx, "editar_agenda", { tipo: "pro_agenda" }, null)) return { ok: true, fechar: true };
         const ajuste = motorFlows.validarAgenda(resposta);
         if (!ajuste.ok) return ajuste;
+        const anterior = ctx.s.agenda.ajustes[conta.profissional.id];
         respostaDeFlow(ctx, "profissional", "Agenda enviada ✓", `${resposta.dias.length} dias · ${resposta.periodos.map((id) => ctx.config.PERIODOS[id].nome).join(" e ")}`);
         if (pessoa(ctx, conta.profissional.id)) {
           aplicarAgenda(ctx, ajuste);
@@ -5101,7 +5115,16 @@
           ctx.s.agenda.ajustes[conta.profissional.id] = { ...ajuste };
           proMsg(ctx, ctx.s.proAtivo, "Atualizei a disponibilidade do seu cadastro.");
         }
-        registrarEvento(ctx, "agenda_datas_especiais", null, { papel: "profissional" });
+        const especiais = ajuste.datasEspeciais || {};
+        for (const classe of ["sabado", "domingo", "feriado"]) {
+          const antes = anterior?.datasEspeciais?.[classe], depois = especiais[classe];
+          if (antes?.modo === depois?.modo && antes?.valor === depois?.valor) continue;
+          registrarEvento(ctx, "agenda_datas_especiais", null, { papel: "profissional", profissionalId: conta.profissional.id,
+            classeData: classe, de: antes?.modo, para: depois?.modo || "removida", valor: depois?.modo === "acrescimo" ? depois.valor : null });
+        }
+        if (!anterior || String(anterior.dias) !== String(ajuste.dias) || String(anterior.periodos) !== String(ajuste.periodos)) {
+          registrarEvento(ctx, "disponibilidade_alterada", null, { papel: "profissional", profissionalId: conta.profissional.id });
+        }
         return { ok: true, fechar: true, aplicado: true };
       }
       case "perfil":
@@ -5109,7 +5132,10 @@
         if (conta.profissional && !conta.profissional.catalogo) {
           ctx.s.contas = contas.atualizar(ctx.s.contas, contaId, { profissional: { ...conta.profissional, regioes: resposta.regioes, valorBase: Number(resposta.valorBase) } });
           const reenviar = ["pendencia", "rejeitado"].includes(conta.profissional.situacao);
-          if (reenviar) ctx.s.contas = contas.mudarSituacao(ctx.s.contas, contaId, "em_analise", { autor: "profissional", em: ctx.agora });
+          if (reenviar) {
+            ctx.s.contas = contas.mudarSituacao(ctx.s.contas, contaId, "em_analise", { autor: "profissional", em: ctx.agora });
+            registrarEvento(ctx, "cadastro_profissional", null, { papel: "profissional", contaId, de: conta.profissional.situacao, para: "em_analise" });
+          }
           atualizarLista(ctx);
           proMsg(ctx, ctx.s.proAtivo, reenviar ? "Dados atualizados. Seu cadastro voltou para a análise da equipe da ZeTech." : "Pronto, atualizei suas regiões e seu valor base.");
         } else {
@@ -5383,7 +5409,6 @@
       const pedido = atual(ctx);
       if (pedido && !pedido.origemPedido) salvar(ctx, model.criarPedido(pedido.id, { ...pedido, origemPedido: "audio", audios: (pedido.audios || 0) + 1 }));
     }
-    eventosV5.registrar(ctx.s, { tipo: "pedido_qualificado", pedidoId: atual(ctx) ? atual(ctx).id : null, papel: conversa, metodo: "audio", emReal: ctx.agoraReal, emDemo: ctx.agora });
   }
 
   function imagem(ctx, entrada) {
@@ -5657,6 +5682,7 @@
         ctx.s.contas = contas.aprovarProfissional(ctx.s.contas, contaId, { autor: "operador", em: ctx.agora });
         if (antes && antes !== ctx.s.contas[contaId]) {
           const conta = ctx.s.contas[contaId];
+          registrarEvento(ctx, "habilitacao", null, { origem: "coordenador", papel: "operador", contaId, de: antes.profissional.situacao, para: conta.profissional.situacao });
           if (!ctx.s.agenda.ajustes[conta.profissional.id]) {
             ctx.s.agenda.ajustes[conta.profissional.id] = { ...ctx.s.agenda.ajustes[conta.profissional.id], dias: [...conta.profissional.dias], periodos: [...conta.profissional.periodos], inativo: false };
           }
@@ -5779,10 +5805,10 @@
         return;
       // V5: dados da rodada de avaliação (ambiente, tipo de participante, cenário).
       case "rodada": {
-        const rodada = { runId: "R0001", scenarioId: "livre", participante: "humano", ...(ctx.s.rodada || {}) };
+        const rodada = { runId: "R0001", scenarioId: "livre", participante: "desconhecido", ...(ctx.s.rodada || {}) };
         if (["automatico", "pausado", "falhar_pagamento", "falhar_repasse", "falhar_estornar"].includes(entrada.provedor)) rodada.provedor = entrada.provedor;
         if (["RS", "SC", "PR"].includes(entrada.ambiente)) rodada.ambiente = entrada.ambiente;
-        if (["humano", "ia", "script"].includes(entrada.participante)) rodada.participante = entrada.participante;
+        if (eventosV5.PARTICIPANTES.includes(entrada.participante)) rodada.participante = entrada.participante;
         if (typeof entrada.runId === "string" && /^[A-Z0-9-]{3,24}$/.test(entrada.runId)) rodada.runId = entrada.runId;
         if (typeof entrada.scenarioId === "string" && /^[a-z0-9_]{1,40}$/.test(entrada.scenarioId)) rodada.scenarioId = entrada.scenarioId;
         rodada.modo = aparelho.modo || "moderado";
@@ -5935,12 +5961,7 @@
     const ultimoEvento = Number(ctx.s.eventos?.at(-1)?.id.slice(1)) || 0;
     pag().expirarSinais(ctx);
     if (ctx.s.financeiro && entrada.tipo === "prazos") {
-      for (const c of financeiroV5.expirarCobrancas(ctx.s.financeiro, ctx.agora)) {
-        const assinatura = c.finalidade === "assinatura";
-        registrarEvento(ctx, "cobranca_expirada", assinatura ? null : pedidoPorId(ctx, c.objetoId), { origem: "automacao", valor: c.valor,
-          cobrancaId: c.id, obrigacaoId: c.obrigacaoId, cicloId: assinatura ? c.objetoId : null,
-          finalidade: c.finalidade === "servico" ? "saldo" : c.finalidade, para: c.estado, motivo: "prazo" });
-      }
+      financeiroV5.expirarCobrancas(ctx.s.financeiro, ctx.agora);
     }
     if (entrada.tipo === "prazos" || (entrada.tipo === "demo" && entrada.acao === "avancar_servico")) pag().lembretes(ctx);
     if (Object.values(ctx.s.assinaturas?.lista || {}).some((a) => ["ativa", "cancelamento_agendado"].includes(a.estado) && a.fim <= ctx.agora)) {
@@ -5949,7 +5970,7 @@
     for (const proposta of propostasV5.expirar(ctx.s, ctx.agora)) {
       const pedido = pedidoPorId(ctx, proposta.pedidoId);
       if (!pedido) continue;
-      registrarEvento(ctx, "proposta_respondida", pedido, { origem: "automacao", para: "expirada" });
+      registrarEvento(ctx, "proposta_respondida", pedido, { origem: "automacao", revisaoId: proposta.id, para: "expirada" });
       if (pedido.reservaAnterior) manterReservaAnterior(ctx, pedido, "sistema");
       else {
         if (proposta.finalidade === "horario" && pedido.estado === "countered") {
@@ -6036,7 +6057,7 @@
         break;
       // V5: evento do provedor simulado (pagamento, liquidação, repasse). Idempotente pelo id.
       case "provedor":
-        if (entrada.evento && entrada.evento.id) planoPro().aposEvento(ctx, pag().eventoProvedor(ctx, { ...entrada.evento, em: ctx.agora }));
+        if (entrada.evento && entrada.evento.id) planoPro().aposEvento(ctx, pag().eventoProvedor(ctx, { ...entrada.evento, em: ctx.agora }), entrada.evento.id);
         break;
       case "flow_concluir":
         ctx.fluxo = concluirFlow(ctx, entrada);
@@ -6061,18 +6082,45 @@
       default:
         break;
     }
+    for (const c of Object.values(ctx.s.financeiro?.cobrancas || {})) {
+      const antes = sessao?.financeiro?.cobrancas?.[c.id];
+      if (!antes || c.estado === antes.estado || !["expirada", "cancelada"].includes(c.estado)) continue;
+      const assinatura = c.finalidade === "assinatura";
+      registrarEvento(ctx, c.estado === "expirada" ? "cobranca_expirada" : "cobranca_cancelada", assinatura ? null : pedidoPorId(ctx, c.objetoId),
+        { origem: "automacao", valor: c.valor, cobrancaId: c.id, obrigacaoId: c.obrigacaoId, cicloId: assinatura ? c.objetoId : null,
+          finalidade: c.finalidade === "servico" ? "saldo" : c.finalidade, de: antes.estado, para: c.estado, motivo: c.estado === "expirada" ? "prazo" : null });
+    }
     const metodo = { acao: "toque", texto: "texto", audio: "audio", flow_concluir: "toque", pagamento: "toque", operacao: "toque" }[entrada.tipo];
     for (const evento of ctx.s.eventos || []) {
       if (Number(evento.id.slice(1)) <= ultimoEvento) continue;
+      evento.documento = contexto?.documento || null;
+      evento.relogio = contexto?.relogio || null;
+      if (ctx.origemEventos === "seed") evento.origem = "seed";
+      else if (evento.origem === "participante" && ["demo", "prazos", "sistema"].includes(entrada.tipo)) {
+        evento.origem = entrada.tipo === "demo" && entrada.acao !== "simular_resposta" ? "coordenador" : "automacao";
+      }
       evento.monotonoMs = contexto?.monotonoMs ?? null;
       if (!evento.metodo && metodo) evento.metodo = metodo;
       if (evento.origem === "participante") {
         const papel = evento.papel || entrada.conversa || ctx.s.aparelho.perspectiva;
+        evento.papel = papel;
         evento.persona = papel === "profissional" ? ctx.s.aparelho.perfilProfissional : ctx.s.aparelho.perfilCliente;
       }
       if (["oferta_exibida", "reserva"].includes(evento.tipo) && evento.monotonoMs != null) {
         const inicio = ctx.s.eventos.find((e) => e.tipo === "pedido_criado" && e.pedidoId === evento.pedidoId && e.monotonoMs != null);
-        if (inicio && inicio.origem !== "seed") evento.duracaoMs = Math.max(0, evento.monotonoMs - inicio.monotonoMs);
+        if (inicio && inicio.runId === evento.runId && inicio.documento && inicio.documento === evento.documento && inicio.origem !== "seed") evento.duracaoMs = Math.max(0, evento.monotonoMs - inicio.monotonoMs);
+      }
+    }
+    const rodada = ctx.s.rodada;
+    if (!ctx.origemEventos && rodada && ["humano", "ia", "script"].includes(rodada.participante)) {
+      const chave = assinaturasV5.chaveCoorte(rodada, ctx.agora);
+      const novos = (ctx.s.eventos || []).filter((e) => Number(e.id.slice(1)) > ultimoEvento && e.origem !== "seed");
+      if (!ctx.s.assinaturas?.coortes?.[chave] || novos.some((e) =>
+        ["habilitacao", "disponibilidade_alterada", "agenda_datas_especiais", "pedido_enviado", "cancelamento", "pro_oferta", "pro_ativacao"].includes(e.tipo))) {
+        const oferta = agenda.capacidade(contextoAgenda(ctx));
+        const ativos = Object.keys(oferta.porProfissional);
+        for (const e of novos) if (e.tipo === "pedido_enviado" && e.profissionalId) ativos.push(e.profissionalId);
+        assinaturasV5.observarCoorte(assinaturasV5.garantir(ctx.s), chave, ctx.agora, ativos, novos);
       }
     }
     return fechar(ctx);

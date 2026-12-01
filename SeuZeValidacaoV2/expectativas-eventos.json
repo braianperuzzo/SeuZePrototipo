@@ -1,0 +1,162 @@
+{
+  "cadastro-descoberta-sem-cidade": [],
+  "cadastro-descoberta-com-cidade": [],
+  "cadastro-descoberta-individual": [],
+  "cadastro-profissional-completo": [
+    "cadastro_profissional",
+    "habilitacao"
+  ],
+  "pro-perspectiva-cliente": [],
+  "pro-sem-cadastro-profissional": [],
+  "pro-profissional-habilitado": [
+    "pro_oferta",
+    "pro_ativacao",
+    "liquidacao"
+  ],
+  "jornada-bruno-lia": [
+    "pedido_criado",
+    "reserva",
+    "sinal_confirmado",
+    "valor_aprovado",
+    "repasse",
+    "avaliacao"
+  ],
+  "contestacao-valor-operacao": [
+    "valor_contestado",
+    "mediacao_proposta",
+    "mediacao_aceita_prestador",
+    "valor_aprovado"
+  ],
+  "persona-c01-bruno": [
+    "pedido_criado",
+    "reserva",
+    "valor_aprovado",
+    "repasse",
+    "avaliacao"
+  ],
+  "persona-c02-mariana": [
+    "pedido_criado",
+    "sinal_confirmado",
+    "pagamento_confirmado",
+    "repasse"
+  ],
+  "persona-c03-helena": [
+    "pedido_criado",
+    "oferta_exibida"
+  ],
+  "persona-c04-otavio": [
+    "pedido_criado",
+    "sem_oferta",
+    "pedido_enviado"
+  ],
+  "persona-c05-neusa": [
+    "cancelamento",
+    "oferta_exibida"
+  ],
+  "persona-c06-diego": [
+    "pedido_criado",
+    "oferta_exibida"
+  ],
+  "persona-c07-renata": [
+    "pedido_criado",
+    "oferta_exibida"
+  ],
+  "persona-c08-julia": [
+    "proposta_enviada",
+    "proposta_respondida",
+    "reserva"
+  ],
+  "persona-c09-eduardo": [
+    "pedido_criado",
+    "oferta_exibida"
+  ],
+  "persona-c10-luciana": [
+    "sem_oferta",
+    "oferta_exibida"
+  ],
+  "persona-x01-daniela": [
+    "pedido_criado",
+    "oferta_exibida"
+  ],
+  "persona-x02-paulo": [
+    "pedido_criado"
+  ],
+  "persona-p01-carlos": [
+    "cadastro_profissional"
+  ],
+  "persona-p02-lia": [
+    "pro_ativacao",
+    "pro_cancelamento"
+  ],
+  "persona-p03-joana": [
+    "pro_oferta"
+  ],
+  "persona-p04-ana": [
+    "pro_oferta"
+  ],
+  "persona-p05-nina": [
+    "reserva",
+    "disponibilidade_alterada"
+  ],
+  "persona-p06-rita": [
+    "pedido_enviado",
+    "recusa"
+  ],
+  "persona-o01-camila": [
+    "valor_contestado",
+    "valor_revisado",
+    "sinal_confirmado",
+    "pagamento_confirmado",
+    "repasse"
+  ],
+  "persona-o02-felipe": [
+    "cadastro_profissional",
+    "habilitacao"
+  ],
+  "persona-o03-aline": [
+    "repasse_falhou",
+    "repasse_reenviado",
+    "repasse"
+  ],
+  "reg-cliente-validacao-retomada": [
+    "cadastro_cliente",
+    "pedido_enviado"
+  ],
+  "reg-acesso-bloqueio-recuperacao": [
+    "acesso",
+    "pedido_enviado"
+  ],
+  "reg-negociacao-revisao-recusa": [
+    "proposta_enviada",
+    "proposta_respondida",
+    "reserva"
+  ],
+  "reg-agenda-reserva-cancelamento": [
+    "cancelamento"
+  ],
+  "reg-vaga-ocupada-durante-cadastro": [
+    "cadastro_cliente",
+    "oferta_exibida"
+  ],
+  "reg-proposta-expirada": [
+    "proposta_respondida"
+  ],
+  "reg-pagamento-duas-abas": [
+    "pagamento_confirmado",
+    "liquidacao",
+    "repasse"
+  ],
+  "reg-provedor-falha-estorno": [
+    "pagamento_falhou",
+    "estorno",
+    "repasse"
+  ],
+  "reg-suporte-reabertura": [
+    "ocorrencia_reaberta",
+    "valor_contestado"
+  ],
+  "reg-teclado-foco-formulario": [
+    "cadastro_cliente",
+    "pedido_enviado"
+  ]
+}

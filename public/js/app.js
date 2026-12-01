@@ -13,7 +13,7 @@
   // V5: IndexedDB transacional; lê a rodada ativa (e migra a V4) antes de montar a conversa.
   const armazenamento = await SeuZe.armazenamento.criarArmazenamento();
   const carregado = await armazenamento.carregar();
-  const store = SeuZe.store.criarStore({ relogio, config, armazenamento, carregado, perfilProfissionalInicial: "prestador" });
+  const store = SeuZe.store.criarStore({ relogio, config, armazenamento, carregado, relogioControlado: root.SEUZE_RELOGIO_KIT === true, perfilProfissionalInicial: "prestador" });
   // Saídas do Seu Zé esperando a gravação terminar (cada resposta só aparece depois de guardada).
   let aguardandoGravacao = 0;
 
@@ -470,8 +470,10 @@
     }, 2500);
   }
 
-  function exportarEventos() {
-    const sessao = store.sessao();
+  async function exportarEventos() {
+    const rodada = store.sessao().rodada?.runId;
+    const sessao = await store.dadosConfirmados();
+    if (!sessao || sessao.rodada?.runId !== rodada) return ui.folhas.aviso("A gravação da rodada não foi confirmada. Tente exportar novamente.");
     const csv = SeuZe.eventos.exportarCsv(sessao, { build: String(root.SEUZE_VERSAO || "local").startsWith("$") ? "local" : root.SEUZE_VERSAO });
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
     const link = document.createElement("a");
@@ -481,7 +483,7 @@
     link.click();
     link.remove();
     root.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    ui.folhas.aviso("Eventos exportados, sem mensagens nem dados pessoais.");
+    ui.folhas.aviso(sessao.eventosPerdidos ? `Coleta parcial. ${sessao.eventosPerdidos} eventos indisponíveis.` : "Eventos exportados, sem mensagens nem dados pessoais.");
   }
 
   // ---------- Áudio (V5, D6) ----------
@@ -1292,6 +1294,6 @@
     filasVazias: () => aguardandoGravacao === 0 && [...filas.values()].every((fila) => !fila.itens.length),
     estadoDemo: () => store.estadoDemo(),
     // V5: promessa da última gravação (os testes esperam antes de recarregar).
-    gravado: () => store.gravado().then(() => true),
+    gravado: () => store.gravado().then((resultado) => resultado?.ok === true),
   };
 })(globalThis);

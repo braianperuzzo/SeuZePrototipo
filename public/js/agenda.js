@@ -23,7 +23,7 @@
     const feriado = feriadoDemo && preferencias?.feriado;
     const regra = feriado || semanal;
     return { disponivel: semanal?.modo !== "indisponivel" && feriado?.modo !== "indisponivel",
-      classeData: feriado ? "feriado" : classeSemanal,
+      classeData: feriadoDemo ? "feriado" : classeSemanal, sabado: semana === 6, domingo: semana === 0,
       feriado: feriadoDemo ? "ficticio" : "desconhecido", acrescimoData: regra?.modo === "acrescimo" ? regra.valor : 0 };
   }
 
@@ -60,6 +60,23 @@
       }
     }
     return vagas.sort((a, b) => a.inicio - b.inicio);
+  }
+
+  // Uma vaga disponível em duas cidades ocupa o mesmo horário do profissional.
+  function capacidade(contexto, { municipioId = null, categoria = null } = {}) {
+    const porProfissional = {};
+    for (const p of contexto.profissionais) {
+      if (!p.ativo || (categoria && p.categoria !== categoria)) continue;
+      const cidades = municipioId ? p.regioes.filter((id) => id === municipioId) : p.regioes;
+      const horarios = new Set();
+      for (const cidade of cidades) {
+        for (const vaga of gerarVagas(p, contexto.agora, contexto.config, contexto.ocupadas, cidade)) horarios.add(vaga.inicio);
+      }
+      if (horarios.size) porProfissional[p.id] = horarios.size;
+    }
+    const vagas = Object.values(porProfissional);
+    return { em: contexto.agora, dias: contexto.config.DIAS_AGENDA, porProfissional, ativosComVaga: vagas.length,
+      vagasUnicas: vagas.reduce((total, n) => total + n, 0) };
   }
 
   function vagaCompativel(vaga, preferencia) {
@@ -329,7 +346,7 @@
   }
 
   const agenda = {
-    periodoDe, gerarVagas, vagaCompativel, buscar, alternativas, diasComVaga, periodosComVaga,
+    periodoDe, gerarVagas, capacidade, vagaCompativel, buscar, alternativas, diasComVaga, periodosComVaga,
     vagasDoProfissional, vagaParaPreferencia, proximaVagaDepois, todasAsVagas, vagaLivre, filtrarAgenda, agendaDeCadastro,
     profissionaisEfetivos, consequenciasAgenda, DATAS_ESPECIAIS, condicaoDaData, conflitoNaVaga,
     periodoEm, descreverQuando, descreverVaga, descreverVagaMaiuscula, rotuloAlternativa,
