@@ -4,7 +4,7 @@
  * Controles de demonstração, fora da interface do WhatsApp (seção 6 da v4).
  *
  * - Faixa de identificação: "Cliente · Bruno" ou "Profissional · Joana", o
- *   atalho ⇄ para a outra parte do atendimento atual e o botão "Demo ▾".
+ *   atalho ⇄ para a outra parte do atendimento atual e o botão "Menu de Demonstração ▾".
  * - Painel: folha inferior no celular; folha lateral à direita da moldura no
  *   desktop, sem cobrir o WhatsApp. Fecha por Fechar, Esc ou clique fora.
  *

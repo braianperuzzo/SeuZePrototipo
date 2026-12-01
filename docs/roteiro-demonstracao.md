@@ -6,7 +6,7 @@ Tudo é fictício: profissionais, valores, avaliações, contas e PINs. Use o re
 
 ## Roteiro principal (30 a 40 segundos)
 
-Preparação: painel **Demo ▾**, cenário **Demonstração principal**. A Mariana entra com sessão ativa e a mensagem de referência já está no campo. Feche o painel.
+Preparação: painel **Menu de Demonstração ▾**, cenário **Demonstração principal**. A Mariana entra com sessão ativa e a mensagem de referência já está no campo. Feche o painel.
 
 | Tempo | Toque | O que mostrar | Fala sugerida |
 | --- | --- | --- | --- |

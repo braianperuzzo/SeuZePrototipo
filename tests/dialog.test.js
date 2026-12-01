@@ -181,7 +181,7 @@ test("boas-vindas e direcionamento distinguem os canais sem trocar a perspectiva
 
   const cliente = new Conversa();
   cliente.texto("quero trabalhar como profissional");
-  assert.match(cliente.textos().join(" "), /Para prestar serviços, abra Demo ▾ e selecione Profissional/);
+  assert.match(cliente.textos().join(" "), /Para prestar serviços, abra Menu de Demonstração ▾ e selecione Profissional/);
   assert.equal(cliente.sessao.aparelho.perspectiva, "cliente");
 
   const profissional = new Conversa();

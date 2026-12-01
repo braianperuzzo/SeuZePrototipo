@@ -259,7 +259,7 @@ async function completa(nome, { preparar, profissional }) {
   await tocar("Aceitar");
   await atalho();
   await tocar("Confirmar");
-  await tocar("Demo ▾", pagina, "demo");
+  await tocar("Menu de Demonstração ▾", pagina, "demo");
   await tocar("Avançar para depois do serviço", pagina.locator("#demo-painel"), "demo");
   if (await pagina.locator("#demo-painel").isVisible()) await tocar("Fechar controles de demonstração", pagina.locator("#demo-painel"), "demo");
   await atalho();
