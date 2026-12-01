@@ -1047,12 +1047,12 @@ test("identifica corretamente os canais, as imagens e o perfil no celular e no d
 
       await controleDemo(pagina, "Profissional");
       await avatar.evaluate((imagem) => imagem.decode());
-      assert.equal(await cabecalho.innerText(), "Seu Zé | Profissional");
+      assert.equal(await cabecalho.innerText(), "Seu Zé | Prestadores");
       assert.match(await avatar.getAttribute("src"), /seu-ze-profissional-192\.jpg$/);
 
       await pagina.locator('[data-acao="perfil"]').click();
       const perfil = pagina.locator("#perfil");
-      await perfil.getByRole("heading", { name: "Seu Zé | Profissional" }).waitFor();
+      await perfil.getByRole("heading", { name: "Seu Zé | Prestadores" }).waitFor();
       const avatarPerfil = perfil.locator(".avatar-perfil");
       await avatarPerfil.evaluate((imagem) => imagem.decode());
       assert.match(await avatarPerfil.getAttribute("src"), /seu-ze-profissional-512\.jpg$/);
