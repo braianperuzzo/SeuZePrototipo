@@ -171,7 +171,7 @@
         editavel: !conta.profissional.catalogo,
         // V5: recorte das cidades que atende (a tela mostra as cinco cidades dele).
         recorte: (() => { const primeira = (conta.profissional.catalogo && pessoa ? pessoa.regioes : conta.profissional.regioes)[0]; return primeira && catalogo.regioes[primeira] ? catalogo.regioes[primeira].recorte : null; })(),
-        verificado: conta.profissional.identidadeVerificada === true,
+        verificado: conta.profissional.catalogo && conta.profissional.identidadeVerificada === true,
       },
     };
   }

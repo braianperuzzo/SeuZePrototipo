@@ -59,7 +59,9 @@
     if (item.situacao === "suspenso") botoes.push(botao("Reativar", { acao: "reativar", contaId: item.contaId }));
     return cartao([
       item.nome, `Situação: ${SITUACOES[item.situacao] || item.situacao}`, `Áreas: ${item.areas.join(", ") || "nenhuma"}`,
+      item.especialidades.length ? `Especialidades: ${item.especialidades.join(", ")}` : null,
       `Cidades: ${item.cidades.join(", ") || "nenhuma"}`, item.valorBase ? `Valor de referência: R$ ${item.valorBase}` : null,
+      `Disponibilidade: ${item.dias.join(", ")} · ${item.periodos.join(", ")}`,
     ], botoes);
   }
 

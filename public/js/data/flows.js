@@ -203,9 +203,10 @@
     id: "cadastro_profissional", titulo: "Cadastro", exigeSessao: false,
     telas: [
       {
-        id: "dados", titulo: "Seus dados",
+        id: "dados", titulo: "Seus dados", validarEmailCadastro: true,
         componentes: [
-          { tipo: "TextBody", texto: "WhatsApp: {{whatsapp}}" },
+          { tipo: "TextBody", texto: "WhatsApp: {{whatsapp}}", visivelSe: "whatsapp" },
+          { tipo: "TextBody", texto: "Use dados inventados. Nome, e-mail e senha são obrigatórios." },
           { tipo: "TextInput", entrada: "text", formato: "nome", nome: "nome", rotulo: "Nome", obrigatorio: true, inicial: "nome", ajuda: "Como os clientes vão te chamar" },
           { tipo: "TextInput", entrada: "email", formato: "email", nome: "email", rotulo: "E-mail", obrigatorio: true, ajuda: "Para entrar de novo" },
           { tipo: "TextInput", entrada: "senha", nova: true, nome: "senha", rotulo: "Senha", obrigatorio: true, ajuda: AJUDA_SENHA_NOVA },
@@ -217,6 +218,7 @@
       {
         id: "servicos", titulo: "O que você faz",
         componentes: [
+          { tipo: "TextBody", texto: "Marque pelo menos uma área. As especialidades são opcionais." },
           { tipo: "CheckboxGroup", nome: "areas", inicial: "areas", rotulo: "Áreas", obrigatorio: true, opcoes: areas },
           { tipo: "ChipsSelector", nome: "especialidades", rotulo: "Especialidades", fonte: "especialidadesDasAreas" },
         ],
@@ -225,8 +227,10 @@
       {
         id: "onde", titulo: "Onde e quando",
         componentes: [
+          { tipo: "TextBody", texto: "Escolha uma região e marque as cidades. Se mudar de região, selecione as cidades de novo." },
           { tipo: "Dropdown", nome: "recorte", inicial: "recorte", rotulo: "Região", obrigatorio: true, opcoes: recortes },
           { tipo: "CheckboxGroup", nome: "regioes", inicial: "regioes", rotulo: "Cidades que atende", obrigatorio: true, fonte: "cidadesDoRecorte", vazio: "Escolha a região acima." },
+          { tipo: "TextBody", texto: "Marque os dias e períodos em que costuma atender. Você pode ajustar sua agenda depois." },
           { tipo: "CheckboxGroup", nome: "dias", inicial: "dias", rotulo: "Dias", obrigatorio: true, opcoes: DIAS },
           { tipo: "CheckboxGroup", nome: "periodos", inicial: "periodos", rotulo: "Períodos", obrigatorio: true, opcoes: PERIODOS },
         ],
@@ -235,13 +239,13 @@
       {
         id: "valor", titulo: "Valor e termos",
         componentes: [
-          { tipo: "TextInput", entrada: "number", nome: "valorBase", rotulo: "Valor base (R$)", obrigatorio: true, minimo: 80, maximo: 400, ajuda: "Mão de obra, de 80 a 400. Aparece aos clientes como estimativa" },
+          { tipo: "TextInput", entrada: "number", nome: "valorBase", rotulo: "Valor base (R$)", obrigatorio: true, minimo: 80, maximo: 400, ajuda: "Informe de 80 a 400. O cliente vê uma estimativa da mão de obra." },
           { tipo: "TextBody", texto: "Comissão de 15% em atendimentos só com mão de obra aprovada. A política para materiais e outros valores está em estudo." },
-          { tipo: "TextBody", texto: "Depois do envio, a equipe da ZeTech confere seu cadastro antes de liberar pedidos. Ao criar a conta, você recebe um código de recuperação." },
+          { tipo: "TextBody", texto: "A equipe da ZeTech analisa os dados antes de habilitar pedidos. Guarde o código de recuperação que aparece após o envio." },
           { tipo: "OptIn", nome: "termos", rotulo: "Aceito a comissão de 15% e os termos", obrigatorio: true },
           { tipo: "EmbeddedLink", rotulo: "Ler termos", destino: "termos" },
         ],
-        rodape: { rotulo: "Enviar cadastro", acao: { tipo: "complete", campos: ["nome", "email", "senha", "confirmacao", "manterConectado", "areas", "especialidades", "regioes", "dias", "periodos", "valorBase", "termos"] } },
+        rodape: { rotulo: "Enviar cadastro", acao: { tipo: "complete", campos: ["nome", "email", "senha", "confirmacao", "manterConectado", "areas", "especialidades", "recorte", "regioes", "dias", "periodos", "valorBase", "termos"] } },
       },
       TERMOS,
     ],

@@ -47,7 +47,10 @@
         .map((conta) => ({
           contaId: conta.id, nome: conta.nome, situacao: conta.profissional.situacao,
           areas: conta.profissional.areas.map((id) => ctx.catalogo.categorias[id] ? ctx.catalogo.categorias[id].nome : id),
+          especialidades: conta.profissional.especialidades.map((id) => ctx.catalogo.especialidades[id] || id),
           cidades: conta.profissional.regioes.map((id) => (ctx.catalogo.regioes[id] ? ctx.catalogo.regioes[id].nome : id)),
+          dias: conta.profissional.dias.map((dia) => ["", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"][dia]).filter(Boolean),
+          periodos: conta.profissional.periodos.map((id) => ctx.config.PERIODOS[id]?.nome).filter(Boolean),
           valorBase: conta.profissional.valorBase,
         }));
       const casos = Object.values(ctx.s.ocorrencias || {}).sort((a, b) => b.abertaEm - a.abertaEm).map((caso) => {

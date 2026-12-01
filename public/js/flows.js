@@ -101,6 +101,27 @@
     return String(chave).split(".").reduce((valor, parte) => (valor === null || valor === undefined ? undefined : valor[parte]), dados);
   }
 
+  function especialidadesDasAreas(areas) {
+    return [...new Set(catalogo.problemas.filter((item) => areas.includes(item.categoria) && item.especialidade)
+      .map((item) => item.especialidade))];
+  }
+
+  function rascunhoProfissional(valores) {
+    if (!valores) return {};
+    const lista = (campo, permitidos) => Array.isArray(valores[campo])
+      ? [...new Set(valores[campo].filter((item) => permitidos.includes(item)))] : undefined;
+    const areas = lista("areas", catalogo.ordemCategorias);
+    const recorte = Object.hasOwn(catalogo.recortes, valores.recorte) ? valores.recorte : undefined;
+    return {
+      ...(areas && { areas }),
+      ...(Array.isArray(valores.especialidades) && { especialidades: lista("especialidades", especialidadesDasAreas(areas || [])) }),
+      ...(recorte && { recorte, regioes: lista("regioes", catalogo.regioesDoRecorte(recorte)) || [] }),
+      ...(Array.isArray(valores.dias) && { dias: lista("dias", ["1", "2", "3", "4", "5", "6"]) }),
+      ...(Array.isArray(valores.periodos) && { periodos: lista("periodos", ["manha", "tarde"]) }),
+      ...(typeof valores.valorBase === "string" && /^\d{0,3}$/.test(valores.valorBase) && { valorBase: valores.valorBase }),
+    };
+  }
+
   // Dados da tela: os iniciais da mensagem, os da conta e campos derivados.
   function dadosCompletos(dadosIniciais = {}, dadosConta = {}, valores = {}, extra = {}) {
     const dados = { ...dadosIniciais, ...dadosConta, ...extra };
@@ -114,12 +135,10 @@
     }
     if (dados.historico) dados.historicoLinhas = dados.historico.map((item) => `${item.titulo} · ${item.descricao}`);
     if (dados.pedidos) dados.pedidosLinhas = dados.pedidos.map((item) => `${item.titulo} · ${item.descricao}`);
-    const areas = Array.isArray(valores.areas) ? valores.areas : [];
-    const chaves = new Set();
-    for (const problema of catalogo.problemas) if (areas.includes(problema.categoria) && problema.especialidade) chaves.add(problema.especialidade);
-    dados.especialidadesDasAreas = [...chaves].slice(0, 10).map((id) => ({ id, titulo: catalogo.especialidades[id] }));
+    const areas = Array.isArray(valores.areas) ? valores.areas : dados.areas || [];
+    dados.especialidadesDasAreas = especialidadesDasAreas(areas).map((id) => ({ id, titulo: catalogo.especialidades[id] }));
     // V5: cidades do recorte escolhido (cinco por recorte), para a cobertura do profissional.
-    const recorte = valores.recorte || (dados.perfil && dados.perfil.recorte) || null;
+    const recorte = valores.recorte ?? dados.recorte ?? dados.perfil?.recorte;
     dados.cidadesDoRecorte = recorte && catalogo.recortes[recorte]
       ? catalogo.regioesDoRecorte(recorte).map((id) => ({ id, titulo: catalogo.regioes[id].nome }))
       : [];
@@ -275,8 +294,10 @@
         const segredo = falhaDoSegredo(resposta);
         if (segredo) return segredo;
         if (!dentro(resposta.areas, catalogo.ordemCategorias) || !resposta.areas.length) return falha("Escolha pelo menos um", "areas");
-        if (resposta.especialidades && !dentro(resposta.especialidades, Object.keys(catalogo.especialidades))) return falha("Especialidade inválida", "especialidades");
+        if (resposta.especialidades && !dentro(resposta.especialidades, especialidadesDasAreas(resposta.areas))) return falha("Confira as especialidades", "especialidades");
         if (!dentro(resposta.regioes, regioes) || !resposta.regioes.length) return falha("Escolha pelo menos um", "regioes");
+        if (resposta.recorte !== undefined && (!Object.hasOwn(catalogo.recortes, resposta.recorte)
+            || !dentro(resposta.regioes, catalogo.regioesDoRecorte(resposta.recorte)))) return falha("Confira as cidades da região", "regioes");
         if (!dentro(resposta.dias, ["1", "2", "3", "4", "5", "6"]) || !resposta.dias.length) return falha("Escolha pelo menos um", "dias");
         if (!dentro(resposta.periodos, ["manha", "tarde"]) || !resposta.periodos.length) return falha("Escolha pelo menos um", "periodos");
         if (!Number.isInteger(resposta.valorBase) || resposta.valorBase < 80 || resposta.valorBase > 400) return falha("Entre 80 e 400", "valorBase");
@@ -309,7 +330,7 @@
 
   const flows = {
     LIMITES, SENHA_MAX, COMPONENTES, erroDoCampo, errosDaDefinicao, errosDeTodas, dadosCompletos, preencher, componentesVisiveis, opcoesDe, linhasDe,
-    valorInicial, telaPorId, validarTela, montarResposta, validarResposta, caminho, semTextoDeSenha,
+    valorInicial, telaPorId, validarTela, montarResposta, validarResposta, caminho, semTextoDeSenha, rascunhoProfissional,
   };
   SeuZe.flows = flows;
   if (typeof module === "object" && module.exports) module.exports = flows;

@@ -32,6 +32,7 @@
 
   function marcarAlterado() {
     atual.alterado = true;
+    atual.aoRascunho?.(atual.valores);
   }
 
   function prepararValores(tela, dados) {
@@ -63,8 +64,10 @@
   function grupo(componente, opcoes, multiplo, classe = "") {
     const caixa = el("fieldset", `flow-grupo ${classe}`.trim());
     const legenda = el("legend", "flow-legenda", componente.rotulo);
+    caixa.id = idCampo(componente.nome);
+    descrito(caixa, componente.nome, null);
     caixa.appendChild(legenda);
-    if (!opcoes.length) caixa.appendChild(el("p", "flow-vazio", "Marque antes uma área na tela anterior."));
+    if (!opcoes.length) caixa.appendChild(el("p", "flow-vazio", componente.vazio || "Marque uma área para ver as especialidades."));
     for (const opcao of opcoes) {
       const id = `${idCampo(componente.nome)}-${String(opcao.id || "nenhum").replace(/\W/g, "_")}`;
       const linha = el("label", multiplo ? "flow-opcao flow-check" : "flow-opcao flow-radio");
@@ -77,16 +80,22 @@
       const valor = atual.valores[componente.nome];
       entrada.checked = multiplo ? (valor || []).includes(opcao.id) : valor === opcao.id;
       entrada.addEventListener("change", () => {
-        marcarAlterado();
         if (multiplo) {
           const lista = new Set(atual.valores[componente.nome] || []);
           if (entrada.checked) lista.add(opcao.id);
           else lista.delete(opcao.id);
           atual.valores[componente.nome] = [...lista];
-          if (componente.nome === "areas") renderizar(false);
+          if (componente.nome === "areas") {
+            const permitidas = dadosDaTela().especialidadesDasAreas.map((item) => item.id);
+            atual.valores.especialidades = (atual.valores.especialidades || []).filter((item) => permitidas.includes(item));
+            renderizar(false);
+            document.getElementById(id)?.focus({ preventScroll: true });
+          }
         } else {
           atual.valores[componente.nome] = opcao.id;
         }
+        definirErro(componente.nome, "");
+        marcarAlterado();
       });
       linha.appendChild(entrada);
       linha.appendChild(el("span", "flow-opcao-texto", opcao.titulo));
@@ -201,6 +210,16 @@
         }
         descrito(entrada, componente.nome, componente.ajuda);
         caixa.appendChild(caixaErro(componente.nome));
+        if (componente.nome === "email" && atual.sugerirAcesso) {
+          const entrar = el("button", "flow-link", "Já tenho conta");
+          entrar.type = "button";
+          entrar.addEventListener("click", () => {
+            const enviar = atual.aoTexto;
+            fechar(false);
+            enviar?.("Já tenho conta");
+          });
+          caixa.appendChild(entrar);
+        }
         return caixa;
       }
       case "Dropdown": {
@@ -218,13 +237,16 @@
         seletor.value = atual.valores[componente.nome] || "";
         seletor.addEventListener("change", () => {
           atual.valores[componente.nome] = seletor.value;
-          marcarAlterado();
           // V5: a região escolhida muda a lista de cidades da mesma tela.
           if (componente.nome === "recorte") {
+            atual.valores.regioes = [];
+            delete atual.erros.regioes;
+            delete atual.erros.recorte;
             renderizar(false);
             const mesmo = document.getElementById(idCampo(componente.nome));
             if (mesmo) mesmo.focus();
           }
+          marcarAlterado();
         });
         const rotulo = el("label", "flow-rotulo flow-rotulo-fixo", componente.rotulo);
         rotulo.htmlFor = seletor.id;
@@ -354,6 +376,7 @@
   }
 
   function acionarRodape(tela) {
+    if (atual.enviando) return;
     const dados = dadosDaTela();
     const acao = tela.rodape.acao;
     if (acao.tipo === "navigate" && acao.tela === "__voltar__") {
@@ -365,7 +388,8 @@
       renderizar(false);
       anunciar(`Confira: ${Object.values(atual.erros)[0]}`);
       // Foco no primeiro campo inválido, na ordem da tela.
-      const primeiro = dialogo().querySelector("[aria-invalid='true']");
+      const invalido = dialogo().querySelector("[aria-invalid='true']");
+      const primeiro = invalido?.matches("fieldset") ? invalido.querySelector("input") || invalido : invalido;
       if (primeiro) {
         primeiro.focus();
         primeiro.scrollIntoView({ block: "center" });
@@ -373,6 +397,13 @@
       return;
     }
     if (acao.tipo === "navigate") {
+      if (tela.validarEmailCadastro) {
+        const validacao = atual.aoDados("email_cadastro", { email: atual.valores.email });
+        if (!validacao?.ok) {
+          depoisDeConcluir(validacao);
+          return;
+        }
+      }
       irPara(acao.tela);
       return;
     }
@@ -391,6 +422,8 @@
     // V5: a conclusão pode esperar (senha virando verificador); o botão fica ocupado até lá.
     if (concluido && typeof concluido.then === "function") {
       const esta = atual;
+      esta.enviando = true;
+      dialogo().querySelector(".flow-barra button").disabled = true;
       const botao = dialogo().querySelector(".flow-botao-principal");
       if (botao) {
         botao.disabled = true;
@@ -412,11 +445,24 @@
   function depoisDeConcluir(resultadoBruto) {
     const resultado = resultadoBruto || { ok: false, erro: "Tente de novo" };
     if (!resultado.ok) {
+      atual.enviando = false;
+      atual.sugerirAcesso = resultado.sugerirAcesso === true;
       if (resultado.bloqueadoAte) atual.extra = { ...atual.extra, bloqueadaAte: resultado.bloqueadoAte };
       if (resultado.campo && !resultado.bloqueadoAte) atual.erros = { [resultado.campo]: resultado.erro };
       // Senha errada: limpa os campos de senha, nunca os outros.
       for (const campo of ["pin", "senha", "confirmacao", "novaSenha", "novaConfirmacao", "codigo"]) if (resultado.campo === campo || ["senha", "codigo"].includes(resultado.campo)) delete atual.valores[campo];
+      // A revalidação do cadastro pode apontar para um campo de uma tela anterior.
+      if (atual.aoRascunho && resultado.campo) {
+        const indice = atual.pilha.findIndex((telaId) => motor.telaPorId(atual.definicao, telaId).componentes.some((comp) => comp.nome === resultado.campo));
+        if (indice !== -1) {
+          atual.telaId = atual.pilha[indice];
+          atual.pilha = atual.pilha.slice(0, indice);
+        }
+      }
+      atual.erroGeral = resultado.campo ? "" : resultado.erro;
       renderizar(false);
+      const invalido = resultado.campo && document.getElementById(idCampo(resultado.campo));
+      if (invalido) (invalido.querySelector("input") || invalido).focus();
       anunciar(resultado.erro || "Confira os campos.");
       return;
     }
@@ -447,6 +493,13 @@
       }
     });
     lista.appendChild(ajuda);
+    if (atual.aoRascunho) {
+      const sair = el("button", null, "Sair do cadastro");
+      sair.type = "button";
+      sair.setAttribute("role", "menuitem");
+      sair.addEventListener("click", pedirFechar);
+      lista.appendChild(sair);
+    }
     return lista;
   }
 
@@ -494,6 +547,7 @@
     caixa.appendChild(barra);
 
     const corpo = el("div", "flow-corpo");
+    if (atual.erroGeral) corpo.appendChild(el("p", "flow-erro", atual.erroGeral));
     for (const componente of motor.componentesVisiveis(tela, dados)) corpo.appendChild(componenteDom(componente, dados));
     caixa.appendChild(corpo);
 
@@ -531,7 +585,7 @@
   }
 
   function pedirFechar() {
-    if (!atual) return;
+    if (!atual || atual.enviando) return;
     if (!atual.alterado) {
       fechar(true);
       return;
@@ -541,7 +595,9 @@
     const h2 = el("h2", "dialogo-titulo", "Sair sem enviar?");
     h2.id = "flow-sair-titulo";
     conteudo.appendChild(h2);
-    conteudo.appendChild(el("p", "dialogo-texto", "O que você preencheu nesta tela não será enviado."));
+    conteudo.appendChild(el("p", "dialogo-texto", atual.aoRascunho
+      ? "Você pode retomar nesta aba. Ao voltar, digite a senha e confirme os termos de novo."
+      : "O que você preencheu nesta tela não será enviado."));
     const botoes = el("div", "dialogo-botoes");
     const continuar = el("button", "botao-texto", "Continuar");
     continuar.type = "button";
@@ -583,7 +639,8 @@
     atual = {
       id: contador, definicao: opcoes.definicao, dadosIniciais: opcoes.flow.dadosIniciais || {}, dadosConta, extra: {}, tocados: new Set(),
       telaId: opcoes.flow.telaInicial || opcoes.definicao.telas[0].id, pilha: opcoes.flow.telaInicial && !opcoes.flow.semVolta ? [opcoes.definicao.telas[0].id] : [],
-      valores: {}, erros: {}, alterado: false, origem: opcoes.origem,
+      valores: { ...opcoes.valores }, erros: {}, alterado: false, origem: opcoes.origem,
+      aoRascunho: opcoes.aoRascunho,
       aoDados: opcoes.aoDados, aoConcluir: opcoes.aoConcluir, aoFechar: opcoes.aoFechar, aoTexto: opcoes.aoTexto,
     };
     const janela = dialogo();
@@ -628,7 +685,7 @@
     });
     janela.addEventListener("cancel", (evento) => {
       evento.preventDefault();
-      if (atual) voltar();
+      if (atual && !atual.enviando) voltar();
     });
     janela.addEventListener("click", (evento) => {
       if (evento.target === janela) evento.stopPropagation();

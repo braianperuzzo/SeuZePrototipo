@@ -815,7 +815,7 @@
     pedidosNovos: /\b((tenho|tem|chegou|chegaram|ha|algum|alguma|novo|nova|novos) (algum |alguma |um |uns |novo |nova )?(pedido|pedidos|servico|servicos|trabalho|chamado|cliente)s?|pedidos? (novo|novos|pra mim|para mim|pendente\w*))\b/,
     ganhos: /\b(meus ganhos|quanto (eu )?ganhei|ganhos|quanto recebi|meu faturamento)\b/,
     agenda: /\b(minha agenda|meus horarios|agenda)\b/,
-    cadastroProfissional: /\b(quero (trabalhar|ser profissional|atender)|trabalhar com voces|(?:oferecer|prestar|divulgar) (?:os |meus |os meus )?servicos|(?:cadastrar|cadastro) como (?:prestador|profissional)|sou (eletricista|encanador\w*|montador\w*|marceneiro|profissional)(?!.*\b(?:preciso|procuro|contratar)\b))\b/,
+    cadastroProfissional: /\b(quero (trabalhar|ser profissional|atender|receber pedidos)|trabalhar (?:com voces|pel[oa] seu ze)|(?:ser|virar) (?:um[a]? )?(?:prestador[a]?(?: de servicos)?|profissional parceir[oa])|(?:oferecer|prestar|divulgar) (?:os |meus |os meus )?servicos|(?:cadastrar|cadastro) como (?:prestador|profissional)|sou (eletricista|encanador\w*|montador\w*|marceneir[oa]|profissional)(?!.*\b(?:preciso|procuro|contratar)\b))\b/,
   };
 
   function ehPergunta(original, texto) {

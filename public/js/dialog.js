@@ -674,7 +674,7 @@
     const proposito = `${flowId}:${perfil}`;
     const token = novoToken(ctx, "f");
     ctx.s.flowTokens[proposito] = token;
-    ctx.s.flowsAbertos[token] = { flowId, perfil, conversa, proposito, criadoEm: ctx.agora, pedidoId: vinculo ? vinculo.pedidoId : null, versao: vinculo ? vinculo.versao : null };
+    ctx.s.flowsAbertos[token] = { flowId, perfil, conversa, proposito, criadoEm: ctx.agora, pedidoId: vinculo ? vinculo.pedidoId : null, versao: vinculo ? vinculo.versao : null, acessoPorEmail: extra.acessoPorEmail === true };
     return emitir(ctx, {
       conversa,
       profissionalId: conversa === "profissional" ? ctx.s.proAtivo : null,
@@ -699,9 +699,11 @@
   }
 
   function abrirCadastroProfissional(ctx, sugestao = {}) {
-    abrirFlow(ctx, "profissional", "cadastro_profissional", "Que bom! São 4 telas rápidas: seus dados, o que você faz, onde e quando, e valor.", "Fazer cadastro", {
-      whatsapp: contasDemo.whatsappFicticio(ctx.s.proMontado), nome: contasDemo.perfis[ctx.s.proMontado].nomePerfil, ...sugestao,
-    });
+    const dadosDemo = ctx.s.proMontado === "prestador" ? {} : {
+      whatsapp: contasDemo.whatsappFicticio(ctx.s.proMontado), nome: contasDemo.perfis[ctx.s.proMontado].nomePerfil,
+    };
+    abrirFlow(ctx, "profissional", "cadastro_profissional",
+      "Que bom! São 4 telas rápidas: seus dados, o que você faz, onde e quando, e valor.", "Fazer cadastro", { ...dadosDemo, ...sugestao });
   }
 
   function abrirAcesso(ctx, conversa, texto, motivo) {
@@ -1159,7 +1161,7 @@
   }
 
   function verificado(item) {
-    return item.identidadeVerificada !== false;
+    return !item.cadastrado && item.identidadeVerificada !== false;
   }
 
   function especialidadeRelevante(ctx, item, pedido) {
@@ -2549,7 +2551,7 @@
     const comOpcoes = pedido && ["draft", "declined"].includes(pedido.estado) && fluxo(ctx, pedido).opcoes.length > 0;
     switch (saida.assunto) {
       case "confianca":
-        ze(ctx, `${prefixo}Eu indico até 3 profissionais pela área do serviço, pela sua região, pelo horário livre e pelas avaliações de outros clientes. Antes de liberar pedidos para alguém, a equipe confere a identidade da pessoa.`);
+        ze(ctx, `${prefixo}Eu indico até 3 profissionais pela área do serviço, pela sua região, pelo horário livre e pelas avaliações de outros clientes. A equipe da ZeTech analisa o cadastro antes de habilitar pedidos.`);
         break;
       case "tempo":
         ze(ctx, `${prefixo}Peço que o profissional responda em até 15 minutos. O horário só fica garantido depois que ele aceitar e você confirmar.`);
@@ -3960,6 +3962,12 @@
       case "pro_quero_cadastro":
         iniciarCadastroProfissional(ctx);
         return;
+      case "pro_acesso":
+        acessarCadastroProfissional(ctx);
+        return;
+      case "pro_situacao_cadastro":
+        responderSituacaoCadastro(ctx);
+        return;
       case "pro_agenda":
         if (!exigirPro(ctx, "editar_agenda", comando)) return;
         abrirFlow(ctx, "profissional", "conta_profissional", "Sua agenda: marque os dias e períodos em que você atende.", "Abrir agenda", {}, null, { telaInicial: "agenda" });
@@ -4056,9 +4064,7 @@
   // Guarda das operações de conta do profissional; sem conta, explica e oferece o cadastro.
   function exigirPro(ctx, operacao, comando) {
     if (!contaPro(ctx)) {
-      proBotoes(ctx, ctx.s.proAtivo, "Você ainda não tem cadastro. Com ele você recebe pedidos compatíveis com seus serviços e regiões.", [
-        { titulo: "Quero me cadastrar", comando: { tipo: "pro_quero_cadastro" } },
-      ], null);
+      saudacaoProfissional(ctx);
       return false;
     }
     return exigir(ctx, operacao, comando, null);
@@ -4078,16 +4084,37 @@
   }
 
   function iniciarCadastroProfissional(ctx, sugestao = {}) {
+    if (contaPro(ctx)) responderSituacaoCadastro(ctx);
+    else abrirCadastroProfissional(ctx, sugestao);
+  }
+
+  function acessarCadastroProfissional(ctx) {
     const conta = contaPro(ctx);
-    if (conta && conta.profissional && conta.profissional.situacao === "em_analise") {
-      proMsg(ctx, ctx.s.proAtivo, "Seu cadastro está em análise. Assim que a equipe da ZeTech conferir, você começa a receber pedidos. Para testar, abra Operação nos controles e habilite o cadastro.");
-      return;
-    }
     if (conta) {
-      proMsg(ctx, ctx.s.proAtivo, "Você já tem cadastro aprovado. Quando chegar um pedido compatível, eu aviso aqui.");
+      if (exigirPro(ctx, "abrir_conta_pro", { tipo: "pro_situacao_cadastro" })) responderSituacaoCadastro(ctx);
       return;
     }
-    abrirCadastroProfissional(ctx, sugestao);
+    abrirFlow(ctx, "profissional", "acesso", "Use o e-mail e a senha do seu cadastro para entrar.", "Entrar",
+      { acessoPorEmail: true }, null, { acessoPorEmail: true });
+  }
+
+  const SITUACAO_CADASTRO_PRO = Object.freeze({
+    em_analise: "Seu cadastro está em análise pela equipe da ZeTech. Você começa a receber pedidos compatíveis depois da aprovação.",
+    aprovado: "Seu cadastro está aprovado. Você já pode receber pedidos compatíveis com seus serviços, cidades e horários.",
+    pendencia: "Seu cadastro precisa de um ajuste. Confira suas cidades e o valor de referência em Minha conta e salve para enviar à análise.",
+    rejeitado: "Seu cadastro não foi aprovado. Se quiser enviar de novo, revise suas cidades e o valor de referência em Minha conta e salve.",
+    suspenso: "Seu cadastro está suspenso para revisão da equipe da ZeTech. Você pode acompanhar seus atendimentos em andamento.",
+    inativo: "Seu cadastro está inativo. Confira sua situação com a equipe da ZeTech antes de voltar a receber pedidos.",
+  });
+
+  function responderSituacaoCadastro(ctx) {
+    const conta = contaPro(ctx);
+    if (!conta) return saudacaoProfissional(ctx);
+    if (!contas.sessaoAtiva(conta, ctx.agoraReal, ctx.config, ctx.abaId)) return acessarCadastroProfissional(ctx);
+    const mensagem = SITUACAO_CADASTRO_PRO[conta.profissional.situacao];
+    proBotoes(ctx, ctx.s.proAtivo, mensagem, [
+      { titulo: "Minha conta", comando: { tipo: "pro_conta" } },
+    ], null);
   }
 
   function responderGanhos(ctx) {
@@ -4125,14 +4152,15 @@
     const conta = contaPro(ctx);
     const proId = ctx.s.proAtivo;
     if (!conta) {
-      proBotoes(ctx, proId, `${SAUDACAO_PROFISSIONAL} Quer começar seu cadastro?`, [
+      proBotoes(ctx, proId, `${SAUDACAO_PROFISSIONAL} Para receber pedidos, faça seu cadastro.`, [
         { titulo: "Quero me cadastrar", comando: { tipo: "pro_quero_cadastro" } },
+        { titulo: "Já tenho conta", comando: { tipo: "pro_acesso" } },
       ], null);
       return;
     }
     const primeiro = nomeDaConta(ctx, conta.id).split(" ")[0];
-    if (conta.profissional && conta.profissional.situacao === "em_analise") {
-      proMsg(ctx, proId, `Oi, ${primeiro}! Seu cadastro está em análise. Assim que for aprovado, você começa a receber pedidos.`);
+    if (conta.profissional.situacao !== "aprovado" || !conta.profissional.catalogo) {
+      responderSituacaoCadastro(ctx);
       return;
     }
     const aguardando = ctx.s.pedidos.filter((item) => item.profissionalId === proId && item.estado === "pending").length;
@@ -4188,6 +4216,14 @@
       proBotoes(ctx, proId, "Aqui você acompanha seu trabalho como profissional. Quer contratar alguém para sua casa?", [
         { titulo: "Abrir Cliente", comando: { tipo: "abrir_canal", canal: "cliente" } },
       ], null);
+      return;
+    }
+    if (/\b(?:ja tenho (?:uma )?conta|ja (?:me cadastrei|sou cadastrad[oa])|(?:entrar|acessar) (?:na )?(?:minha |a )?conta|fazer login|esqueci (?:a |minha )?senha)\b|^(?:entrar|login)$/.test(normal)) {
+      acessarCadastroProfissional(ctx);
+      return;
+    }
+    if (/\b(?:(?:situacao|status|andamento)\b.*\bcadastro|como (?:anda|esta|ficou) (?:o |meu )?cadastro|meu cadastro$|cadastro (?:foi |esta )?aprova\w*)\b/.test(normal)) {
+      responderSituacaoCadastro(ctx);
       return;
     }
     if (analise.tipos.includes("cadastro_profissional") || /\b(me cadastrar|fazer (o |meu )?cadastro)\b/.test(normal) || (!conta && /\btrabalho com\b/.test(normal) && analise.campos.regiao)) {
@@ -4520,6 +4556,10 @@
     return { ok: false, erro: texto.slice(0, 30), campo };
   }
 
+  function erroEmailCadastroProfissional(ctx, email) {
+    return { ...erroFlow("Este e-mail já está em uso", "email"), sugerirAcesso: Boolean(contas.profissionalPorEmail(ctx.s.contas, email)) };
+  }
+
   // C9: o botão do Flow concluído fica marcado como usado, como uma resposta já dada.
   function concluirFlow(ctx, entrada) {
     const resultado = concluirFlowInterno(ctx, entrada);
@@ -4582,10 +4622,12 @@
         return { ok: true, fechar: true, aplicado: true };
       }
       case "acesso": {
+        const alvo = aberto.acessoPorEmail ? contas.profissionalPorEmail(ctx.s.contas, resposta.email) : null;
+        const contaAcessoId = aberto.acessoPorEmail ? alvo?.id : contaId;
         const opcoesAcesso = { config: ctx.config, abaId: ctx.abaId };
         const resultado = resposta.acao === "recuperar"
-          ? contas.recuperar(ctx.s.contas, contaId, { email: resposta.email, verificadorCodigo: resposta.verificadorCodigo, credencial: resposta.credencial, recuperacaoNova: resposta.recuperacao }, ctx.agoraReal, opcoesAcesso)
-          : contas.conferirSenha(ctx.s.contas, contaId, { email: resposta.email, verificador: resposta.verificador, manterConectado: resposta.manterConectado === true }, ctx.agoraReal, opcoesAcesso);
+          ? contas.recuperar(ctx.s.contas, contaAcessoId, { email: resposta.email, verificadorCodigo: resposta.verificadorCodigo, credencial: resposta.credencial, recuperacaoNova: resposta.recuperacao }, ctx.agoraReal, opcoesAcesso)
+          : contas.conferirSenha(ctx.s.contas, contaAcessoId, { email: resposta.email, verificador: resposta.verificador, manterConectado: resposta.manterConectado === true }, ctx.agoraReal, opcoesAcesso);
         ctx.s.contas = resultado.contas;
         if (!resultado.ok) {
           const campo = resposta.acao === "recuperar" ? "codigo" : "senha";
@@ -4595,14 +4637,20 @@
           return erroFlow(resposta.acao === "recuperar" ? "E-mail ou código incorretos" : "E-mail ou senha incorretos", campo);
         }
         delete ctx.s.flowTokens[aberto.proposito];
+        if (alvo) trocarPerfil(ctx, alvo.perfilDemo);
         respostaDeFlow(ctx, conversa, resposta.acao === "recuperar" ? "Senha trocada ✓" : "Acesso confirmado ✓", "");
-        executarPendente(ctx, conversa, contaId, {
+        if (alvo) {
+          responderSituacaoCadastro(ctx);
+          retomarConversa(ctx, "profissional", true);
+          return { ok: true, fechar: true, aplicado: true };
+        }
+        executarPendente(ctx, conversa, contaAcessoId, {
           semPendente: () => {
             if (conversa === "cliente") {
               ze(ctx, "Pronto, acesso confirmado.");
               retomarConversa(ctx, "cliente", true);
             } else {
-              proMsg(ctx, ctx.s.proAtivo, "Pronto, acesso confirmado.");
+              responderSituacaoCadastro(ctx);
               retomarConversa(ctx, "profissional", true);
             }
           },
@@ -4616,14 +4664,16 @@
           areas: resposta.areas, especialidades: resposta.especialidades, regioes: resposta.regioes,
           dias: resposta.dias.map(Number), periodos: resposta.periodos, valorBase: Number(resposta.valorBase),
         }, ctx.agoraReal, { config: ctx.config, abaId: ctx.abaId });
-        if (!cadastro.ok) return erroFlow(cadastro.erro, cadastro.campo);
+        if (!cadastro.ok) return cadastro.motivo === "email_em_uso"
+          ? erroEmailCadastroProfissional(ctx, resposta.email)
+          : erroFlow(cadastro.erro, cadastro.campo);
         ctx.s.contas = cadastro.contas;
         guardarDigitados(ctx, contaId, resposta);
         delete ctx.s.flowTokens[aberto.proposito];
         delete ctx.s.aparelho.pendentes[contaId];
         const area = resposta.areas.map((id) => ctx.catalogo.categorias[id].nome).join(", ");
         respostaDeFlow(ctx, "profissional", "Cadastro enviado ✓", `${resposta.nome} · ${area}`);
-        proMsg(ctx, ctx.s.proAtivo, `Cadastro recebido, ${resposta.nome.split(" ")[0]}. A equipe da ZeTech vai revisar o cadastro e te avisar por aqui. Não envie documentos.`);
+        proMsg(ctx, ctx.s.proAtivo, `Cadastro recebido, ${resposta.nome.split(" ")[0]}. A equipe da ZeTech vai revisar seus dados antes de liberar pedidos. Para acompanhar, pergunte como está seu cadastro.`);
         return { ok: true, fechar: true, aplicado: true };
       }
       case "conta_cliente":
@@ -4683,14 +4733,23 @@
       case "agenda":
         if (!exigir(ctx, "editar_agenda", { tipo: "pro_agenda" }, null)) return { ok: true, fechar: true };
         respostaDeFlow(ctx, "profissional", "Agenda enviada ✓", `${resposta.dias.length} dias · ${resposta.periodos.map((id) => ctx.config.PERIODOS[id].nome).join(" e ")}`);
-        aplicarAgenda(ctx, { dias: resposta.dias.map(Number), periodos: resposta.periodos });
+        if (pessoa(ctx, conta.profissional.id)) {
+          aplicarAgenda(ctx, { dias: resposta.dias.map(Number), periodos: resposta.periodos });
+        } else {
+          ctx.s.contas = contas.atualizar(ctx.s.contas, contaId, {
+            profissional: { ...conta.profissional, dias: resposta.dias.map(Number), periodos: resposta.periodos },
+          });
+          proMsg(ctx, ctx.s.proAtivo, "Atualizei a disponibilidade do seu cadastro.");
+        }
         return { ok: true, fechar: true, aplicado: true };
       case "perfil":
         if (!exigir(ctx, "editar_perfil", { tipo: "pro_conta" }, null)) return { ok: true, fechar: true };
         if (conta.profissional && !conta.profissional.catalogo) {
           ctx.s.contas = contas.atualizar(ctx.s.contas, contaId, { profissional: { ...conta.profissional, regioes: resposta.regioes, valorBase: Number(resposta.valorBase) } });
+          const reenviar = ["pendencia", "rejeitado"].includes(conta.profissional.situacao);
+          if (reenviar) ctx.s.contas = contas.mudarSituacao(ctx.s.contas, contaId, "em_analise", { autor: "profissional", em: ctx.agora });
           atualizarLista(ctx);
-          proMsg(ctx, ctx.s.proAtivo, "Pronto, atualizei suas regiões e seu valor base.");
+          proMsg(ctx, ctx.s.proAtivo, reenviar ? "Dados atualizados. Seu cadastro voltou para a análise da equipe da ZeTech." : "Pronto, atualizei suas regiões e seu valor base.");
         } else {
           proMsg(ctx, ctx.s.proAtivo, "O perfil dos profissionais de exemplo é fixo. Sua agenda você pode mudar.");
         }
@@ -4773,10 +4832,20 @@
   function dadosFlow(ctx, entrada) {
     const aberto = ctx.s.flowsAbertos[entrada.flowToken];
     if (!aberto) return { ok: false };
+    if (entrada.acao === "email_cadastro" && aberto.flowId === "cadastro_profissional") {
+      if (aberto.perfil !== ctx.s.proMontado || ctx.s.flowTokens[aberto.proposito] !== entrada.flowToken) {
+        return { ok: false, erro: "Reabra o cadastro pela conversa para continuar." };
+      }
+      if (contas.emailEmUso(ctx.s.contas, entrada.dados?.email)) {
+        return erroEmailCadastroProfissional(ctx, entrada.dados.email);
+      }
+      return { ok: true };
+    }
     const conta = ctx.s.contas[contasDemo.contaIdDe(aberto.perfil)];
     if (!conta || !contas.sessaoAtiva(conta, ctx.agoraReal, ctx.config, ctx.abaId)) return { ok: false, erro: "Sessão encerrada" };
     if (entrada.acao === "previa_agenda") {
       const item = pessoa(ctx, conta.profissional.id);
+      if (!item) return { ok: true, linhas: ["Esses horários vão ficar no seu cadastro para quando ele for habilitado."] };
       const { bloqueios, afetados } = agenda.consequenciasAgenda(ctx.s.pedidos, ctx.base.find((p) => p.id === item.id) || item, { dias: entrada.dados.dias.map(Number), periodos: entrada.dados.periodos }, contextoAgenda(ctx));
       const linhas = [];
       for (const pedido of bloqueios) linhas.push(`Você tem serviço com ${nomeClienteDoPedido(ctx, pedido)} ${agenda.descreverVaga(pedido.vaga, ctx.agora)}. Esse horário continua marcado; para tirá-lo, remarque ou cancele o serviço antes.`);
@@ -5293,6 +5362,10 @@
         // V5: terceira perspectiva, a da Operação ZeTech.
         if (["cliente", "profissional", "operacao"].includes(entrada.perspectiva)) aparelho.perspectiva = entrada.perspectiva;
         return;
+      case "canal_prestadores":
+        if (contasDemo.perfis[aparelho.perfilProfissional]?.catalogo) trocarPerfil(ctx, "prestador");
+        else aparelho.perspectiva = "profissional";
+        return;
       case "tema":
         if (["claro", "escuro", "auto"].includes(entrada.tema)) aparelho.tema = entrada.tema;
         return;
@@ -5549,7 +5622,12 @@
         ctx.fluxo = dadosFlow(ctx, entrada);
         break;
       case "retomar":
-        retomarConversa(ctx, entrada.conversa || "cliente");
+        if (entrada.conversa === "profissional" && (ctx.s.proMontado === "prestador" || (contaPro(ctx) && !contaPro(ctx).profissional.catalogo))) {
+          saudacaoProfissional(ctx);
+          if (contaPro(ctx) && contas.sessaoAtiva(contaPro(ctx), ctx.agoraReal, ctx.config, ctx.abaId)) retomarConversa(ctx, "profissional");
+        } else {
+          retomarConversa(ctx, entrada.conversa || "cliente");
+        }
         break;
       case "sistema":
         sistema(ctx, entrada);
@@ -5601,7 +5679,10 @@
       const conta = ctx.s.contas[contasDemo.contaIdDe(perfil.id)];
       if (perfil.tipo === "cliente" && conta) perfil.descricao = conta.dadosDigitados || !contasDemo.perfis[perfil.id].conta ? "Cliente com conta" : contasDemo.perfis[perfil.id].descricao;
       if (perfil.tipo === "profissional" && conta && conta.profissional && !conta.profissional.catalogo) {
-        perfil.descricao = conta.profissional.situacao === "aprovado" ? "Profissional aprovado" : "Cadastro em análise";
+        perfil.descricao = {
+          em_analise: "Cadastro em análise", aprovado: "Prestador aprovado", pendencia: "Cadastro com pendência",
+          rejeitado: "Cadastro não aprovado", suspenso: "Cadastro suspenso", inativo: "Cadastro inativo",
+        }[conta.profissional.situacao];
       }
       perfil.nomeAtual = nomeDaConta(ctx, contasDemo.contaIdDe(perfil.id)) || perfil.nome;
       perfil.categoria = contasDemo.perfis[perfil.id].categoria || null;

@@ -95,6 +95,7 @@
     if (nome) nome.textContent = canal.nome;
     document.getElementById("inicio-canal").textContent = canalAtual === "cliente"
       ? "Que serviço você precisa em casa?" : "Quer oferecer serviços ou acompanhar seus pedidos?";
+    document.querySelector(".inicio-prestadores").hidden = canalAtual !== "cliente";
     if (contato) contato.setAttribute("aria-label", `Dados de ${canal.nome}`);
     if (conversa) conversa.setAttribute("aria-label", `Conversa com ${canal.nome}`);
     if (titulo) titulo.textContent = `Conversa com ${canal.nome}`;
@@ -115,7 +116,7 @@
     if (alvo.textContent !== texto) alvo.textContent = texto;
   }
 
-  function mostrarLista(resumo, aoAbrir) {
+  function mostrarLista(resumo, aoAbrir, aoTrocar) {
     const conversa = document.getElementById("tela-conversa");
     const lista = document.getElementById("tela-lista");
     const caixa = document.getElementById("lista-conversas");
@@ -135,7 +136,17 @@
       conversa.hidden = false;
       aoAbrir();
     });
-    caixa.replaceChildren(botao);
+    const outroCanal = canalAtual === "cliente" ? "profissional" : "cliente";
+    const outro = el("button", "item-conversa");
+    outro.type = "button";
+    const origem = personagemDisponivel ? (outroCanal === "profissional" ? AVATAR.profissional : AVATAR.personagem) : AVATAR.monograma;
+    const foto = imagemAvatar("avatar-lista", 48);
+    // O avatar deste item pertence ao outro canal e não acompanha o cabeçalho.
+    foto.classList.remove("avatar-ze");
+    foto.src = origem.pequeno;
+    outro.append(foto, el("span", "item-conversa-nome", CANAIS[outroCanal].nome));
+    outro.addEventListener("click", () => aoTrocar(outroCanal));
+    caixa.replaceChildren(botao, outro);
     conversa.hidden = true;
     lista.hidden = false;
     botao.focus({ preventScroll: true });
