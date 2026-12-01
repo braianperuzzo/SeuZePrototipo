@@ -297,10 +297,25 @@ test("A08: senha derivada com sal próprio; comparação fora da tela; código d
   assert.equal(acesso.iguais(await acesso.verificadorPara("Teste1234", credencial), credencial.verificador), true);
   assert.equal(acesso.iguais(await acesso.verificadorPara("Teste1235", credencial), credencial.verificador), false);
   assert.match(acesso.codigoRecuperacao(), /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{2}$/);
-  assert.equal(acesso.erroSenha("curta1"), "Use 8 caracteres ou mais");
-  assert.equal(acesso.erroSenha("semnumeros"), "Use letras e números");
-  assert.equal(acesso.erroSenha("Teste1234"), "");
+  assert.equal(acesso.erroSenha("Teste1234"), "Use 15 caracteres ou mais");
   assert.equal(acesso.ITERACOES[acesso.VERSAO], 600000);
+});
+
+test("A08: política local de senha aceita frases-senha e bloqueia valores comuns, previsíveis e pessoais", () => {
+  const maximo = Array.from({ length: acesso.SENHA_MAX }, (_, indice) => String.fromCodePoint(0x4e00 + indice)).join("");
+  const acimaDoMaximo = `${maximo}一`;
+  assert.equal(acesso.SENHA_MIN, 15);
+  assert.equal(acesso.erroSenha("curta1"), "Use 15 caracteres ou mais");
+  assert.equal(acesso.erroSenha("passwordpassword"), "Escolha uma senha menos comum");
+  assert.equal(acesso.erroSenha("123456789012345"), "Evite sequências previsíveis");
+  assert.equal(acesso.erroSenha(" ".repeat(15)), "Evite sequências previsíveis");
+  assert.equal(acesso.erroSenha("!".repeat(15)), "Evite sequências previsíveis");
+  assert.equal(acesso.erroSenha("Bruno gosta de estrelas!", { nome: "Bruno Lima" }), "Não use dados da sua conta");
+  assert.equal(acesso.erroSenha("frasecompridacomletras"), "");
+  assert.equal(acesso.erroSenha("café com pão de queijo!"), "");
+  assert.equal(acesso.erroSenha(maximo), "");
+  assert.equal(acesso.erroSenha(acimaDoMaximo), "Use até 128 caracteres");
+  assert.equal(acesso.erroSenha("banana verde no quintal!", { email: "ana@exemplo.test" }), "");
 });
 
 test("CEP local distingue formato, ausência na amostra e cidade fora do recorte", () => {

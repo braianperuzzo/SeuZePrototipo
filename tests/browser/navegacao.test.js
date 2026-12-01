@@ -260,7 +260,8 @@ async function rodapeFlow(pagina, rotulo) {
  * V5 (D5): senha criada no próprio teste automatizado, só para o servidor
  * local dos testes. Não é credencial de avaliação nem vale fora daqui.
  */
-const SENHA_TESTE = "teste2026x";
+const SENHA_TESTE = "Vento leve sobre a serra! 2026";
+const SENHA_RECUPERADA = "Fogueira azul na praia! 2027";
 
 async function preencherAcessoNovo(pagina, email = "bruno.teste@exemplo.test") {
   const f = flow(pagina);
@@ -454,6 +455,78 @@ test("senha errada cinco vezes bloqueia; o painel desbloqueia; a senha certa ent
     await digitar(pagina, "quero a Joana");
     await entrarComSenha(pagina);
     assert.equal(await estadoDoPedido(pagina, "h2"), "pending");
+  }, { busca: QUARTA });
+});
+
+test("política de senha no cadastro, visualização, alteração e acesso com a senha nova", async () => {
+  await abrir(async (pagina) => {
+    await digitar(pagina, REFERENCIA);
+    await verTexto(pagina, "Achei 3 encanadores");
+    await tocar(pagina, "Pedir à Lia");
+    await abrirFlow(pagina, "Fazer cadastro");
+    const f = flow(pagina);
+    const senha = f.getByLabel("Senha", { exact: true });
+    assert.equal(await senha.getAttribute("type"), "password");
+    assert.equal(await senha.getAttribute("autocomplete"), "new-password");
+    assert.equal(await senha.getAttribute("maxlength"), "256");
+    assert.equal(await senha.getAttribute("readonly"), null);
+
+    await senha.fill("curta1");
+    await senha.blur();
+    await verTextoEm(f, "Use 15 caracteres ou mais");
+    await senha.fill("passwordpassword");
+    await senha.blur();
+    await verTextoEm(f, "Escolha uma senha menos comum");
+    await senha.fill("123456789012345");
+    await senha.blur();
+    await verTextoEm(f, "Evite sequências previsíveis");
+    await senha.fill(" ".repeat(15));
+    await senha.blur();
+    await verTextoEm(f, "Evite sequências previsíveis");
+    await senha.fill("Bruno gosta de estrelas!");
+    await senha.blur();
+    await verTextoEm(f, "Não use dados da sua conta");
+    await senha.fill("a".repeat(129));
+    await senha.blur();
+    await verTextoEm(f, "Use até 128 caracteres");
+    const astral = Array.from({ length: 128 }, (_, indice) => String.fromCodePoint(0x1f300 + indice)).join("");
+    await senha.fill(astral);
+    assert.equal(await senha.inputValue(), astral);
+
+    await senha.fill(SENHA_TESTE);
+    await f.getByRole("button", { name: "Mostrar senha", exact: true }).click();
+    assert.equal(await senha.getAttribute("type"), "text");
+    await f.getByRole("button", { name: "Ocultar senha", exact: true }).click();
+    assert.equal(await senha.getAttribute("type"), "password");
+    assert.equal(await senha.getAttribute("autocomplete"), "new-password");
+    await f.getByLabel("E-mail", { exact: true }).fill("bruno.teste@exemplo.test");
+    await f.getByLabel("Confirme a senha", { exact: true }).fill(SENHA_TESTE);
+    await f.getByLabel("Li e aceito os termos e a privacidade").check();
+    await rodapeFlow(pagina, "Criar conta e enviar pedido");
+    await fecharCodigo(pagina);
+
+    await digitar(pagina, "minha conta");
+    await abrirFlow(pagina, "Abrir minha conta");
+    await f.getByRole("button", { name: "Alterar senha", exact: true }).click();
+    const atual = f.getByLabel("Senha atual", { exact: true });
+    const nova = f.getByLabel("Nova senha", { exact: true });
+    assert.equal(await atual.getAttribute("autocomplete"), "current-password");
+    assert.equal(await nova.getAttribute("autocomplete"), "new-password");
+    await atual.fill(SENHA_TESTE);
+    await nova.fill(SENHA_RECUPERADA);
+    await f.getByLabel("Confirme a senha", { exact: true }).fill(SENHA_RECUPERADA);
+    await rodapeFlow(pagina, "Salvar nova senha");
+    await verTexto(pagina, "Senha alterada ✓");
+
+    const persistido = await guardado(pagina);
+    assert.ok(!persistido.includes(SENHA_TESTE));
+    assert.ok(!persistido.includes(SENHA_RECUPERADA));
+    await controleDemo(pagina, "Expirar sessão agora");
+    await digitar(pagina, "minha conta");
+    await abrirFlow(pagina, "Entrar");
+    await f.getByLabel("Senha", { exact: true }).fill(SENHA_RECUPERADA);
+    await rodapeFlow(pagina, "Entrar");
+    await verTexto(pagina, "Acesso confirmado ✓");
   }, { busca: QUARTA });
 });
 
@@ -1239,8 +1312,8 @@ for (const navegador of ["chromium", "firefox", "webkit"]) {
       await abrirFlow(pagina, "Entrar");
       await flow(pagina).getByText("Esqueci a senha", { exact: true }).click();
       await flow(pagina).getByLabel("Código", { exact: true }).fill(codigo);
-      await flow(pagina).getByLabel("Nova senha", { exact: true }).fill("novaSenha2026");
-      await flow(pagina).getByLabel("Confirme a senha", { exact: true }).fill("novaSenha2026");
+      await flow(pagina).getByLabel("Nova senha", { exact: true }).fill(SENHA_RECUPERADA);
+      await flow(pagina).getByLabel("Confirme a senha", { exact: true }).fill(SENHA_RECUPERADA);
       await rodapeFlow(pagina, "Trocar senha e entrar");
       assert.notEqual(await fecharCodigo(pagina), codigo);
       await verTexto(pagina, "Senha trocada ✓");

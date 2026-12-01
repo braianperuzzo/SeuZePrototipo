@@ -8,7 +8,7 @@
  */
 
 const REFERENCIA = "Oi, preciso de um encanador para consertar uma torneira que está pingando. Moro no Centro de Caxias do Sul e queria amanhã à tarde.";
-const SENHA_FICTICIA = "teste2026x";
+const SENHA_FICTICIA = "Vento leve sobre a serra! 2026";
 const CONTA_BRUNO = "conta-0001";
 const CONTA_CARLOS = "conta-0003";
 const LIA = "h4";
@@ -344,7 +344,7 @@ module.exports = [
       await h.check("O cliente novo é identificado como Bruno Lima",
         await f.getByLabel("Nome", { exact: true }).inputValue() === "Bruno Lima");
       await fillAccess(h, "bruno.roteiro@exemplo.test");
-      await f.getByLabel("Li e aceito os termos e a privacidade do teste").check();
+      await f.getByLabel("Li e aceito os termos e a privacidade").check();
       await h.finishFlow("Criar conta e enviar pedido");
       await h.closeRecovery();
       const pedido = await checkBrunoOrder(h, "pending", "O cadastro cria o pedido de Bruno para Lia");
