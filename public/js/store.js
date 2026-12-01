@@ -95,7 +95,12 @@
     const motor = opcoes.motor || dialog;
     let carregado = opcoes.carregado || { dados: null, descartado: false, migrado: false };
     if (carregado.dados && carregado.dados.aparelho.relogio && relogio && relogio.restaurar) relogio.restaurar(carregado.dados.aparelho.relogio);
-    let sessao = sessaoDeDados(carregado.dados);
+    function sessaoInicial(dados) {
+      const inicial = sessaoDeDados(dados);
+      if (!dados && opcoes.perfilProfissionalInicial) inicial.aparelho.perfilProfissional = opcoes.perfilProfissionalInicial;
+      return inicial;
+    }
+    let sessao = sessaoInicial(carregado.dados);
     const tinhaDados = Boolean(carregado.dados);
     // A primeira rodada usa a chave de armazenamento compartilhada entre abas.
     // Seu identificador de avaliação distingue instalações e novos participantes.
@@ -273,7 +278,7 @@
         if (armazenamento) await armazenamento.apagar();
         carregado = { dados: null, descartado: false, migrado: false };
         if (relogio) relogio.reiniciar();
-        sessao = dialog.criarSessao();
+        sessao = sessaoInicial(null);
         sessao.aparelho.tema = tema;
         sessao.rodada = eventos.novaRodada("livre", agoraReal());
         if (armazenamento?.usarRodada) await armazenamento.usarRodada(sessao.rodada.runId);
@@ -288,7 +293,7 @@
         if (armazenamento) await armazenamento.apagarTudo();
         carregado = { dados: null, descartado: false, migrado: false };
         if (relogio) relogio.reiniciar();
-        sessao = dialog.criarSessao();
+        sessao = sessaoInicial(null);
         ordem = 0;
       },
       estadoOperacao() {

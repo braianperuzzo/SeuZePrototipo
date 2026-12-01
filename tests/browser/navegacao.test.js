@@ -8,7 +8,7 @@
 const assert = require("node:assert/strict");
 const { readFile } = require("node:fs/promises");
 const { createServer } = require("node:http");
-const { extname, resolve, sep } = require("node:path");
+const { extname, join, resolve, sep } = require("node:path");
 const { after, before, test } = require("node:test");
 const { pathToFileURL } = require("node:url");
 const demo = require("../../SeuZeValidacaoV2/lib/demo.cjs");
@@ -31,7 +31,8 @@ let urlHttp;
 before(async () => {
   for (const nome of ["chromium", "firefox", "webkit"]) {
     try {
-      navegadores[nome] = await playwright[nome].launch({ timeout: 15000 });
+      const executablePath = nome === "chromium" ? process.env.SEUZE_CHROMIUM_EXECUTAVEL : undefined;
+      navegadores[nome] = await playwright[nome].launch({ timeout: 15000, executablePath });
     } catch (erro) {
       falhasDeMotor[nome] = erro.message;
     }
@@ -643,6 +644,130 @@ test("profissional se cadastra, é aprovado e recebe pedido", async () => {
     assert.doesNotMatch(await guardado(pagina), new RegExp(SENHA_TESTE), "a senha nunca é guardada");
   }, { busca: QUARTA });
 });
+
+for (const largura of [375, 1280]) {
+  test(`V6-04 cadastro livre em ${largura}px, retomada e aprovação`, async () => {
+    await abrir(async (pagina) => {
+      const f = flow(pagina);
+      const nome = "Rafael Exemplo";
+      const email = "rafael.cadastrado@exemplo.test";
+      async function conferirVisual(etapa) {
+        assert.equal(await pagina.evaluate(() => document.documentElement.scrollWidth), largura);
+        const capturas = process.env.SEUZE_CAPTURAS_CADASTRO;
+        if (capturas) await pagina.screenshot({ path: join(capturas, `cadastro-${largura}-${etapa}.png`) });
+      }
+      if (largura === 375) {
+        await tocar(pagina, "Quero oferecer serviços");
+      } else {
+        await controleDemo(pagina, /^Mariana Alves/);
+        await tocar(pagina, "Voltar para as conversas");
+        await tocar(pagina, "Seu Zé | Prestadores");
+      }
+      await verTexto(pagina, /Para receber pedidos, faça seu cadastro/);
+      assert.equal(await botao(pagina, "Já tenho conta").isVisible(), true);
+      await conferirVisual("entrada");
+      await tocar(pagina, "Quero me cadastrar");
+      await abrirFlow(pagina, "Fazer cadastro");
+      assert.equal(await f.getByLabel("Nome", { exact: true }).inputValue(), "");
+      await rodapeFlow(pagina, "Continuar");
+      await verTextoEm(f, "Digite seu nome");
+      await f.getByLabel("Nome", { exact: true }).fill(nome);
+      await preencherAcessoNovo(pagina, "email-invalido");
+      await rodapeFlow(pagina, "Continuar");
+      await verTextoEm(f, "E-mail inválido");
+      if (largura === 1280) {
+        const cadastrado = await pagina.evaluate(() => window.SeuZe.app.sessao().contas["conta-0002"].email);
+        await preencherAcessoNovo(pagina, cadastrado);
+        await rodapeFlow(pagina, "Continuar");
+        await verTextoEm(f, "Este e-mail já está em uso");
+        assert.equal(await f.getByLabel("Nome", { exact: true }).inputValue(), nome);
+      }
+      await preencherAcessoNovo(pagina, email);
+      await conferirVisual("dados");
+      await rodapeFlow(pagina, "Continuar");
+      await f.getByLabel("Eletricidade").check();
+      await f.getByLabel("tomadas").check();
+      await f.getByLabel("Eletricidade").uncheck();
+      await f.getByLabel("Eletricidade").check();
+      assert.equal(await f.getByLabel("tomadas").isChecked(), false);
+      await f.getByLabel("tomadas").check();
+      await rodapeFlow(pagina, "Continuar");
+      const regiao = f.getByLabel("Região", { exact: true });
+      await regiao.selectOption("RS");
+      await f.getByLabel("Caxias do Sul", { exact: true }).check();
+      await regiao.selectOption("SC");
+      await regiao.selectOption("RS");
+      assert.equal(await f.getByLabel("Caxias do Sul", { exact: true }).isChecked(), false);
+      await f.getByLabel("Caxias do Sul", { exact: true }).check();
+      await f.getByLabel("Sexta").check();
+      await f.getByLabel("Manhã (8h às 12h)").check();
+      await conferirVisual("cidades");
+      await tocar(pagina, "Mais opções");
+      await f.getByRole("menuitem", { name: "Sair do cadastro" }).click();
+      await pagina.locator("#flow-sair").getByRole("button", { name: "Sair", exact: true }).click();
+      await abrirFlow(pagina, "Fazer cadastro");
+      assert.equal(await f.getByLabel("Nome", { exact: true }).inputValue(), nome);
+      assert.equal(await f.getByLabel("Senha", { exact: true }).inputValue(), "");
+      await pagina.evaluate(() => window.SeuZe.app.gravado());
+      const rascunho = await pagina.evaluate(() => Object.entries(sessionStorage).find(([chave]) => chave.startsWith("seuze.cadastro."))[1]);
+      for (const valor of [nome, email, SENHA_TESTE, "confirmacao", "termos"]) assert.ok(!rascunho.includes(valor));
+      await pagina.reload();
+      await pagina.waitForFunction(() => window.SeuZe?.app);
+      await esperarRespostas(pagina);
+      await digitar(pagina, "Como funciona para trabalhar pelo Seu Zé?");
+      await abrirFlow(pagina, "Fazer cadastro");
+      assert.equal(await f.getByLabel("E-mail", { exact: true }).inputValue(), "");
+      await f.getByLabel("Nome", { exact: true }).fill(nome);
+      await preencherAcessoNovo(pagina, email);
+      await rodapeFlow(pagina, "Continuar");
+      assert.equal(await f.getByLabel("tomadas").isChecked(), true);
+      await rodapeFlow(pagina, "Continuar");
+      assert.equal(await f.getByLabel("Caxias do Sul", { exact: true }).isChecked(), true);
+      assert.equal(await f.getByLabel("Sexta").isChecked(), true);
+      await rodapeFlow(pagina, "Continuar");
+      await f.getByLabel("Valor base (R$)").fill("150");
+      await f.getByLabel(/Aceito a comissão de 15%/).check();
+      await rodapeFlow(pagina, "Enviar cadastro");
+      await fecharCodigo(pagina);
+      await verTexto(pagina, /Cadastro recebido, Rafael/);
+      await conferirVisual("enviado");
+      await digitar(pagina, "Como está meu cadastro?");
+      await verTexto(pagina, /Seu cadastro está em análise pela equipe/);
+      await tocar(pagina, "Minha conta");
+      await abrirFlow(pagina, "Abrir minha conta");
+      await f.getByRole("button", { name: "Encerrar sessão", exact: true }).click();
+      await rodapeFlow(pagina, "Encerrar sessão");
+      await digitar(pagina, "Como está meu cadastro?");
+      await abrirFlow(pagina, "Entrar");
+      await f.getByLabel("Senha", { exact: true }).fill(SENHA_TESTE);
+      await rodapeFlow(pagina, "Entrar");
+      await verTexto(pagina, "Acesso confirmado");
+      await digitar(pagina, "Minha agenda");
+      await abrirFlow(pagina, "Abrir agenda");
+      await f.getByLabel("Sábado").check();
+      await rodapeFlow(pagina, "Revisar");
+      await verTextoEm(f, /horários vão ficar no seu cadastro/);
+      await rodapeFlow(pagina, "Salvar agenda");
+      await controleDemo(pagina, "Operação ZeTech");
+      const ficha = pagina.locator(".operacao-cartao").filter({ hasText: nome });
+      await verTextoEm(ficha, "Disponibilidade: Sexta, Sábado · Manhã");
+      await conferirVisual("operacao");
+      await ficha.getByRole("button", { name: "Habilitar", exact: true }).click();
+      await controleDemo(pagina, "Profissional");
+      await esperarRespostas(pagina);
+      await verTexto(pagina, /seu cadastro e ele foi aprovado/);
+      await pagina.evaluate(() => window.SeuZe.app.gravado());
+      await pagina.reload();
+      await pagina.waitForFunction(() => window.SeuZe?.app);
+      await esperarRespostas(pagina);
+      await verTexto(pagina, /Seu cadastro está aprovado/);
+      await conferirVisual("aprovado");
+      await digitar(pagina, "Quero me cadastrar");
+      assert.equal(await botao(pagina, "Fazer cadastro").count(), 0);
+      assert.equal(await pagina.evaluate(() => window.SeuZe.app.sessao().contas["conta-0007"].profissional.identidadeVerificada), false);
+    }, { busca: QUARTA, largura, altura: 812 });
+  });
+}
 
 test("aceite do profissional com sessão expirada abre o acesso e aplica ao concluir", async () => {
   await abrir(async (pagina) => {

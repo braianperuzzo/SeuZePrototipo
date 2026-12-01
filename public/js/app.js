@@ -13,7 +13,7 @@
   // V5: IndexedDB transacional; lê a rodada ativa (e migra a V4) antes de montar a conversa.
   const armazenamento = await SeuZe.armazenamento.criarArmazenamento();
   const carregado = await armazenamento.carregar();
-  const store = SeuZe.store.criarStore({ relogio, config, armazenamento, carregado });
+  const store = SeuZe.store.criarStore({ relogio, config, armazenamento, carregado, perfilProfissionalInicial: "prestador" });
   // Saídas do Seu Zé esperando a gravação terminar (cada resposta só aparece depois de guardada).
   let aguardandoGravacao = 0;
 
@@ -93,23 +93,53 @@
 
   // ---------- Flows ----------
 
+  const cadastrosEmAndamento = new Map();
+
+  function rascunhoProfissional() {
+    const sessao = store.sessao();
+    const chave = `seuze.cadastro.${sessao.rodada.runId}.${sessao.aparelho.perfilProfissional}`;
+    return {
+      ler() {
+        if (cadastrosEmAndamento.has(chave)) return cadastrosEmAndamento.get(chave);
+        try { return SeuZe.flows.rascunhoProfissional(JSON.parse(root.sessionStorage.getItem(chave))); }
+        catch { return {}; }
+      },
+      salvar(valores) {
+        const escolhas = SeuZe.flows.rascunhoProfissional(valores);
+        // Nome e e-mail sobrevivem ao fechamento do formulário somente em memória.
+        const { nome, email } = valores;
+        cadastrosEmAndamento.set(chave, { ...escolhas, nome, email });
+        try { root.sessionStorage.setItem(chave, JSON.stringify(escolhas)); } catch {}
+      },
+      limpar() {
+        cadastrosEmAndamento.delete(chave);
+        try { root.sessionStorage.removeItem(chave); } catch {}
+      },
+    };
+  }
+
   function abrirFlow(mensagemId, origem) {
     const mensagem = store.mensagem(mensagemId);
     if (!mensagem || !mensagem.flow) return;
     const definicao = SeuZe.definicoesFlows.porId(mensagem.flow.id);
     const token = mensagem.flow.token;
+    const rascunho = definicao.id === "cadastro_profissional" ? rascunhoProfissional() : null;
     ui.flow.abrir({
       flow: mensagem.flow,
       definicao,
       origem,
+      valores: rascunho?.ler(),
+      aoRascunho: rascunho?.salvar,
       aoDados: (acao, dados) => store.entrada({ tipo: "flow_dados", flowToken: token, acao, dados }).fluxo,
       aoConcluir: (resposta) => {
         // Senhas (D5): a interface troca a senha pelo verificador antes de o diálogo ver qualquer coisa.
         if (!SeuZe.segredos.CAMPOS_EM_CLARO.some((campo) => resposta[campo] !== undefined)) return concluirFlow(token, resposta, null);
-        const conta = contaDoPerfilAtivo();
+        const conta = mensagem.flow.dadosIniciais.acessoPorEmail
+          ? SeuZe.contas.profissionalPorEmail(store.sessao().contas, resposta.email)
+          : contaDoPerfilAtivo();
         return SeuZe.segredos.preparar(mensagem.flow.id, resposta, conta).then((preparado) => {
           if (!preparado.ok) return preparado;
-          return concluirFlow(token, preparado.resposta, preparado);
+          return concluirFlow(token, preparado.resposta, preparado, rascunho);
         });
       },
       aoFechar: () => processar(store.entrada({ tipo: "flow_fechar", flowToken: token })),
@@ -123,8 +153,19 @@
     return sessao.contas[contasDemo.contaIdDe(perfil)] || null;
   }
 
-  function concluirFlow(token, resposta, preparado) {
+  function concluirFlow(token, resposta, preparado, rascunho = null) {
     const resultado = store.entrada({ tipo: "flow_concluir", flowToken: token, resposta });
+    if (rascunho && resultado.fluxo?.aplicado) {
+      return resultado.gravado.then((gravacao) => {
+        if (gravacao?.ok === false) return { ok: false, erro: "Não foi possível confirmar o envio. Volte à conversa para consultar seu cadastro." };
+        rascunho.limpar();
+        return mostrarConclusaoFlow(resultado, preparado);
+      });
+    }
+    return mostrarConclusaoFlow(resultado, preparado);
+  }
+
+  function mostrarConclusaoFlow(resultado, preparado) {
     if (resultado.fluxo && resultado.fluxo.ok) {
       esperar(() => processar(resultado), 0);
       // Código de recuperação: mostrado uma vez, numa folha própria, nunca no chat nem guardado.
@@ -778,7 +819,8 @@
     voltar: () => ui.telas.mostrarLista(resumoConversa(), () => {
       rolarFim();
       $('[data-acao="voltar"]').focus();
-    }),
+    }, (canal) => canal === "profissional" ? abrirCanalPrestadores() : trocarPerspectiva(canal)),
+    "canal-prestadores": () => abrirCanalPrestadores(),
     perfil: (origem) => abrirPerfil(origem),
     video: () => ui.folhas.aviso(AVISOS.chamadas),
     ligar: () => ui.folhas.aviso(AVISOS.chamadas),
@@ -993,6 +1035,13 @@
     capturaVoz?.cancelar();
     ui.folhas.fecharTudo();
     store.entrada({ tipo: "sistema", acao: "perspectiva", perspectiva: nova });
+    mostrarConversa();
+  }
+
+  function abrirCanalPrestadores() {
+    capturaVoz?.cancelar();
+    ui.folhas.fecharTudo();
+    store.entrada({ tipo: "sistema", acao: "canal_prestadores" });
     mostrarConversa();
   }
 

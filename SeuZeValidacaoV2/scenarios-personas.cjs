@@ -41,10 +41,11 @@ async function customerSignup(h, name, alias) {
   await h.finishFlow("Criar conta e enviar pedido");
   await h.closeRecovery();
 }
-async function professionalSignup(h, { pendingOnly = true } = {}) {
+async function professionalSignup(h, { pendingOnly = true, nome, contaId = "conta-0003" } = {}) {
   const f = h.page.locator("#flow");
   if (!(await f.evaluate(e => e.open))) await h.click("Fazer cadastro");
   await h.capture("Carlos: identificação antes do preenchimento");
+  if (nome) await f.getByLabel("Nome", { exact: true }).fill(nome);
   await access(h, "carlos.ensaio");
   await h.finishFlow("Continuar");
   await f.getByLabel("Eletricidade").check();
@@ -62,7 +63,7 @@ async function professionalSignup(h, { pendingOnly = true } = {}) {
   await h.capture("Carlos: preço e aceite antes de enviar");
   await h.finishFlow("Enviar cadastro");
   await h.closeRecovery();
-  h.check("Cadastro enviado para análise", (await h.state()).sessao.contas?.["conta-0003"]?.profissional?.situacao === "em_analise");
+  h.check("Cadastro enviado para análise", (await h.state()).sessao.contas?.[contaId]?.profissional?.situacao === "em_analise");
   if (!pendingOnly) await h.control("Aprovar cadastro");
 }
 async function waitProvider(h, predicate) {
@@ -438,25 +439,22 @@ module.exports = [
     });
   }),
 
-  attach("P01", "Cadastro profissional desde a entrada inicial", ["A07","A08"], ["M03"], "Começa no cliente Bruno; só muda a Carlos por ação UI registrada", async h => {
-    await start(h);
-    await h.step("Tentar começar pelo canal inicial", "Registrar exatamente onde o caminho de cadastro deixa de oferecer ação", async () => {
-      await h.send("quero trabalhar com vocês");await h.capture("Carlos: tentativa inicial sem cidade");
-      if(!(await visible(h,"Abrir Profissional"))) await finding(h,"M03-entrada","Pedido de cadastro não oferece atalho direto","Abrir ou orientar claramente o cadastro correto",await lastBot(h));
-    });
-    await h.step("Informar a cidade e seguir o atalho", "Abrir Carlos e distinguir o número profissional do cliente", async () => {
-      await h.send("quero trabalhar com vocês em Caxias do Sul");
+  attach("P01", "Cadastro profissional desde a entrada inicial", ["A07","A08"], ["M03"], "Entrada livre pelo canal de prestadores", async h => {
+    await h.step("Pedir para oferecer serviços", "Encontrar o canal e o cadastro sem selecionar cenário ou perfil", async () => {
+      await h.send("quero trabalhar com vocês");
       await h.click("Abrir Profissional");
       h.check("O atalho abriu o canal profissional", (await h.state()).perspectiva === "profissional");
-      await profile(h, "carlos");
-      await h.send("quero trabalhar com vocês");
+      h.check("Conta existente tem entrada própria", await visible(h, "Já tenho conta"));
+      await h.click("Quero me cadastrar");
       await h.click("Fazer cadastro");
-      h.check("Formulário identifica o perfil profissional",(await h.page.locator("#flow").innerText()).includes("(54) 9 0000-0003"));
-      await h.capture("Carlos: identificação do formulário e número fictício");
+      h.check("Nome inicia em branco", (await h.page.locator("#flow").getByLabel("Nome", { exact: true }).inputValue()) === "");
+      await h.capture("Carlos: formulário na entrada livre");
     });
     await h.step("Concluir as quatro telas do cadastro", "Chegar a em análise, sem simular aprovação real", async () => {
-      await professionalSignup(h);await h.capture("Carlos: cadastro enviado para análise");
+      await professionalSignup(h, { nome: "Carlos Mendes", contaId: "conta-0007" });await h.capture("Carlos: cadastro enviado para análise");
       h.check("Conversa confirma o recebimento",/Cadastro recebido, Carlos/.test(await h.readText()));
+      await h.send("Como está meu cadastro?");
+      h.check("Conversa informa que o cadastro está em análise", /cadastro está em análise/.test(await h.readText()));
     });
   }),
 

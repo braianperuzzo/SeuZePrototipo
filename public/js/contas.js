@@ -136,6 +136,12 @@
     return Object.values(contas).some((conta) => conta.id !== excetoId && conta.email && acesso.normalizarEmail(conta.email) === alvo);
   }
 
+  function profissionalPorEmail(contas, email) {
+    const alvo = acesso.normalizarEmail(email);
+    return alvo && Object.values(contas).find((conta) => conta.profissional && conta.credencial
+      && acesso.normalizarEmail(conta.email) === alvo) || null;
+  }
+
   function erroEmail(email) {
     const texto = acesso.normalizarEmail(email);
     if (!texto) return "Digite um e-mail";
@@ -166,6 +172,7 @@
 
   // Cadastro do profissional: fica "em análise" até a equipe da ZeTech habilitar.
   function cadastrarProfissional(contas, perfilId, dados, agora, opcoes = {}) {
+    if (contas[contasDemo.contaIdDe(perfilId)]) return { contas, ok: false, motivo: "ja_cadastrado", erro: "Esta conta já tem cadastro" };
     return cadastrar(contas, perfilId, "profissional", dados, agora, opcoes);
   }
 
@@ -319,7 +326,7 @@
     if (!(permitidas[atual] || []).includes(situacao)) return contas;
     const profissional = {
       ...conta.profissional, situacao, motivoSituacao: motivo,
-      identidadeVerificada: situacao === "aprovado" ? true : conta.profissional.identidadeVerificada,
+      identidadeVerificada: conta.profissional.catalogo && conta.profissional.identidadeVerificada === true,
       historicoSituacao: [...(conta.profissional.historicoSituacao || []), { situacao, em, autor, motivo }].slice(-20),
     };
     return { ...copiar(contas), [contaId]: { ...conta, profissional } };
@@ -355,7 +362,7 @@
 
   const contas = {
     OPERACOES, VERSAO_TERMOS, sessaoAtiva, estadoSessao, exigirSessao, tipoDaOperacao, novaSessao, emailEmUso, erroEmail, erroNome,
-    cadastrarCliente, cadastrarProfissional, conferirSenha, recuperar, trocarSenha, aprovarProfissional, mudarSituacao, atualizar,
+    cadastrarCliente, cadastrarProfissional, conferirSenha, recuperar, trocarSenha, aprovarProfissional, mudarSituacao, atualizar, emailEmUso, profissionalPorEmail,
     encerrarSessao, expirarSessao, restaurarAcesso, desbloquear, remover, contaDeFabrica,
   };
   SeuZe.contas = contas;

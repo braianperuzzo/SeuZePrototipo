@@ -207,6 +207,50 @@ test("percurso 3 até o fim: a equipe analisa, corrige o valor e o cliente aprov
   assert.equal(painel.casos[0].status, "resolvida");
 });
 
+test("cadastro profissional é reconhecido por mensagens naturais e oferece acesso separado", () => {
+  const mensagens = [
+    "Quero me cadastrar", "Quero trabalhar com vocês", "Sou eletricista", "Sou encanador",
+    "Como faço para oferecer meus serviços?", "Quero receber pedidos",
+    "Gostaria de ser um prestador parceiro", "Como funciona para trabalhar pelo Seu Zé?",
+  ];
+  const c = new Conversa("prestador");
+  c.executar({ tipo: "texto", conversa: "profissional", texto: "Oi" });
+  assert.deepEqual(c.ultimas.at(-1).acoes.map((acao) => acao.titulo), ["Quero me cadastrar", "Já tenho conta"]);
+  for (const texto of mensagens) {
+    c.executar({ tipo: "texto", conversa: "profissional", texto });
+    assert.ok(c.ultimas.some((item) => item.flow?.id === "cadastro_profissional"), texto);
+  }
+  c.executar({ tipo: "texto", conversa: "profissional", texto: "Já tenho conta" });
+  assert.equal(c.ultimas.at(-1).flow.id, "acesso");
+  assert.equal(c.ultimas.at(-1).flow.dadosIniciais.acessoPorEmail, true);
+});
+
+test("cadastro profissional impede duplicação e autentica a conta existente pelo canal", () => {
+  const c = new Conversa("carlos");
+  const email = "carlos.existente@exemplo.test";
+  const credencial = { versao: 1, iteracoes: 1, sal: "sal", verificador: "verificador" };
+  const cadastro = { nome: "Carlos Mendes", email, credencial, areas: ["eletricidade"], regioes: ["4305108"], dias: ["5"], periodos: ["manha"], valorBase: 150, termos: true };
+  c.executar({ tipo: "texto", conversa: "profissional", texto: "Sou eletricista" });
+  const token = c.ultimas.find((m) => m.flow).flow.token;
+  assert.equal(c.executar({ tipo: "flow_concluir", flowToken: token, resposta: cadastro }).fluxo.aplicado, true);
+  assert.equal(c.executar({ tipo: "flow_concluir", flowToken: token, resposta: cadastro }).fluxo.aplicado, false);
+  c.executar({ tipo: "sistema", acao: "perfil", perfil: "prestador" });
+  c.executar({ tipo: "texto", conversa: "profissional", texto: "Quero me cadastrar" });
+  const cadastroToken = c.ultimas.find((m) => m.flow).flow.token;
+  const duplicado = c.executar({ tipo: "flow_dados", flowToken: cadastroToken, acao: "email_cadastro", dados: { email: email.toUpperCase() } });
+  assert.equal(duplicado.fluxo.sugerirAcesso, true);
+  assert.equal(c.executar({ tipo: "flow_concluir", flowToken: cadastroToken, resposta: cadastro }).fluxo.campo, "email");
+  assert.ok(!c.sessao.contas["conta-0007"]);
+  c.executar({ tipo: "texto", conversa: "profissional", texto: "Já tenho conta" });
+  const acessoToken = c.ultimas.find((m) => m.flow).flow.token;
+  const entrar = (verificador) => c.executar({ tipo: "flow_concluir", flowToken: acessoToken, resposta: { acao: "entrar", email, verificador } });
+  assert.equal(entrar("incorreto").fluxo.ok, false);
+  assert.equal(c.sessao.aparelho.perfilProfissional, "prestador");
+  assert.equal(entrar(credencial.verificador).fluxo.aplicado, true);
+  assert.equal(c.sessao.aparelho.perfilProfissional, "carlos");
+  assert.match(c.textos("profissional"), /Seu cadastro está em análise/);
+});
+
 test("percurso 4: profissional novo se cadastra, a operação habilita e ele recebe pedido", () => {
   const c = new Conversa("carlos");
   c.executar({ tipo: "texto", conversa: "profissional", texto: "quero trabalhar com vocês" });
@@ -219,6 +263,19 @@ test("percurso 4: profissional novo se cadastra, a operação habilita e ele rec
   const cadastro = painel.cadastros.find((item) => item.nome === "Carlos Mendes");
   assert.equal(cadastro.situacao, "em_analise");
   assert.deepEqual(cadastro.cidades, ["Caxias do Sul"]);
+  c.executar({ tipo: "sistema", acao: "perspectiva", perspectiva: "operacao" });
+  c.executar({ tipo: "operacao", acao: "pendencia", contaId: cadastro.contaId });
+  c.executar({ tipo: "sistema", acao: "perfil", perfil: "carlos" });
+  c.executar({ tipo: "texto", conversa: "profissional", texto: "Como está meu cadastro?" });
+  assert.match(c.textos("profissional"), /Seu cadastro precisa de um ajuste/);
+  c.tocar("Minha conta", "profissional");
+  const perfil = c.ultimas.find((item) => item.flow);
+  c.executar({ tipo: "flow_concluir", flowToken: perfil.flow.token, resposta: { acao: "perfil", regioes: ["4305108"], valorBase: 160 } });
+  assert.equal(c.sessao.contas[cadastro.contaId].profissional.situacao, "em_analise");
+  assert.match(c.textos("profissional"), /voltou para a análise/);
+  c.executar({ tipo: "sistema", acao: "perfil", perfil: "mariana" });
+  c.executar({ tipo: "texto", conversa: "cliente", texto: "Minha tomada da cozinha não funciona, só nesse ponto, quinta de manhã, no Centro de Caxias do Sul" });
+  assert.ok(!c.ultimas.some((item) => item.acoes.some((acao) => acao.titulo === "Pedir ao Carlos")), "em análise não aparece nas buscas");
   c.executar({ tipo: "sistema", acao: "perspectiva", perspectiva: "operacao" });
   c.executar({ tipo: "operacao", acao: "habilitar", contaId: cadastro.contaId });
   assert.ok(c.sessao.mensagens.some((item) => item.conversa === "profissional" && /^\*Equipe ZeTech\*\nOi, Carlos! Conferimos seu cadastro e ele foi aprovado/.test(item.texto)));

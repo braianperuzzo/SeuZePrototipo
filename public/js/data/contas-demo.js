@@ -60,6 +60,10 @@
       id: "carlos", tipo: "profissional", nomePerfil: "Carlos Mendes", numero: "0003", genero: "m", descricao: "Profissional novo, sem cadastro", recorte: "RS",
       conta: null,
     }),
+    prestador: Object.freeze({
+      id: "prestador", tipo: "profissional", nomePerfil: "Novo prestador", numero: "0007", genero: "m",
+      descricao: "Cadastro pelo canal de prestadores", recorte: "RS", conta: null,
+    }),
     // V5 (D8): clientes complementares dos outros dois recortes, com conta e um serviço anterior.
     helena: Object.freeze({
       id: "helena", tipo: "cliente", nomePerfil: "Helena Martins", numero: "0005", genero: "f", descricao: "Cliente com conta, Timbó", recorte: "SC",
@@ -101,7 +105,7 @@
   }
 
   const perfis = Object.freeze(base);
-  const ordem = Object.freeze(["bruno", "mariana", "helena", "otavio", "carlos", ...doCatalogo]);
+  const ordem = Object.freeze(["bruno", "mariana", "helena", "otavio", "carlos", "prestador", ...doCatalogo]);
   const clientes = Object.freeze(ordem.filter((id) => perfis[id].tipo === "cliente"));
   const profissionaisDemo = Object.freeze(ordem.filter((id) => perfis[id].tipo === "profissional"));
 

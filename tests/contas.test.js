@@ -155,7 +155,7 @@ test("alteração: valida a nova senha, confirma a senha atual e mantém login a
   assert.ok(!JSON.stringify(mapa).includes(SENHA_NOVA));
 });
 
-test("profissional cadastrado fica em análise; só a operação habilita e marca identidade verificada", () => {
+test("cadastro profissional fica em análise; operação habilita pedidos sem verificar identidade", () => {
   const resultado = contas.cadastrarProfissional({}, "carlos", { nome: "Carlos Mendes", email: "carlos@exemplo.test", credencial: CRED, areas: ["eletricidade"], regioes: ["centro"], dias: [1, 2], periodos: ["manha"], valorBase: 180 }, agora);
   let mapa = resultado.contas;
   const id = contasDemo.contaIdDe("carlos");
@@ -164,7 +164,10 @@ test("profissional cadastrado fica em análise; só a operação habilita e marc
   assert.equal(contas.mudarSituacao(mapa, id, "suspenso"), mapa, "transição inválida não muda nada");
   mapa = contas.aprovarProfissional(mapa, id, { autor: "operador", em: agora });
   assert.equal(mapa[id].profissional.situacao, "aprovado");
-  assert.equal(mapa[id].profissional.identidadeVerificada, true);
+  assert.equal(mapa[id].profissional.identidadeVerificada, false);
+  const repetido = contas.cadastrarProfissional(mapa, "carlos", { nome: "Conta substituta", email: "outro@exemplo.test" }, agora);
+  assert.equal(repetido.motivo, "ja_cadastrado");
+  assert.equal(repetido.contas, mapa);
   mapa = contas.mudarSituacao(mapa, id, "suspenso", { autor: "operador", motivo: "revisao", em: agora + HORA });
   assert.deepEqual(mapa[id].profissional.historicoSituacao.map((item) => item.situacao), ["em_analise", "aprovado", "suspenso"]);
 });
