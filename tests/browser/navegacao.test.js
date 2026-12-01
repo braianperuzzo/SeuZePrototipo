@@ -347,7 +347,7 @@ test("abertura vazia: sem permissões, sem erros, sem rede externa, campo pronto
   await abrir(async (pagina) => {
     assert.equal(await pagina.locator("#mensagens .linha").count(), 0);
     assert.equal(await pagina.locator("#mensagens .separador").count(), 0, "sem separador com a conversa vazia");
-    assert.equal(await pagina.locator(".contato-nome").innerText(), "Seu Zé | Cliente");
+    assert.equal(await pagina.locator(".contato-nome").innerText(), "Seu Zé");
     assert.equal(await pagina.locator("#contato-status").innerText(), "Conta comercial");
     assert.ok(await pagina.locator("#campo").isVisible());
     assert.deepEqual(await pagina.evaluate(() => window.__permissoes), []);
@@ -883,7 +883,7 @@ test("localização concedida: só a precisão aparece e nada de coordenadas", a
 test("perfil comercial e lista de conversas com a prévia do pedido", async () => {
   await abrir(async (pagina) => {
     await cenario(pagina, "Retomada depois de recarregar");
-    await botao(pagina, "Dados de Seu Zé | Cliente").click();
+    await botao(pagina, "Dados de Seu Zé").click();
     const perfil = pagina.locator("#perfil");
     await verTextoEm(perfil, "Seus dados ficam neste navegador.");
     await verTextoEm(perfil, "Mensagens, fotos, áudios e pontos de referência não são guardados.");
@@ -1109,17 +1109,17 @@ test("identifica corretamente os canais, as imagens e o perfil no celular e no d
       const cabecalho = pagina.locator(".contato-nome");
       const avatar = pagina.locator(".avatar-cabecalho");
       await avatar.evaluate((imagem) => imagem.decode());
-      assert.equal(await cabecalho.innerText(), "Seu Zé | Cliente");
+      assert.equal(await cabecalho.innerText(), "Seu Zé");
       assert.match(await avatar.getAttribute("src"), /seu-ze-192\.webp$/);
 
       await controleDemo(pagina, "Profissional");
       await avatar.evaluate((imagem) => imagem.decode());
-      assert.equal(await cabecalho.innerText(), "Seu Zé | Profissional");
+      assert.equal(await cabecalho.innerText(), "Seu Zé | Prestadores");
       assert.match(await avatar.getAttribute("src"), /seu-ze-profissional-192\.jpg$/);
 
       await pagina.locator('[data-acao="perfil"]').click();
       const perfil = pagina.locator("#perfil");
-      await perfil.getByRole("heading", { name: "Seu Zé | Profissional" }).waitFor();
+      await perfil.getByRole("heading", { name: "Seu Zé | Prestadores" }).waitFor();
       const avatarPerfil = perfil.locator(".avatar-perfil");
       await avatarPerfil.evaluate((imagem) => imagem.decode());
       assert.match(await avatarPerfil.getAttribute("src"), /seu-ze-profissional-512\.jpg$/);
@@ -1128,7 +1128,7 @@ test("identifica corretamente os canais, as imagens e o perfil no celular e no d
 
       await controleDemo(pagina, "Cliente");
       await avatar.evaluate((imagem) => imagem.decode());
-      assert.equal(await cabecalho.innerText(), "Seu Zé | Cliente");
+      assert.equal(await cabecalho.innerText(), "Seu Zé");
       assert.match(await avatar.getAttribute("src"), /seu-ze-192\.webp$/);
       assert.equal(await pagina.evaluate(() => document.documentElement.scrollWidth), largura, "sem rolagem horizontal");
     }, { largura, altura: 812 });
@@ -1505,7 +1505,7 @@ for (const sistema of ["light", "dark"]) {
         await flow(pagina).getByRole("button", { name: "Fechar" }).click();
         await pagina.waitForFunction(() => !document.querySelector("#flow").open);
         await esperarRespostas(pagina);
-        await botao(pagina, "Dados de Seu Zé | Cliente").click();
+        await botao(pagina, "Dados de Seu Zé").click();
         assert.equal(await pagina.evaluate(() => getComputedStyle(document.querySelector("#perfil")).backgroundColor), esperado.perfil, `${modo}: perfil`);
         await pagina.locator("#perfil").getByRole("button", { name: "Voltar à conversa" }).click();
         await botao(pagina, "Voltar para as conversas").click();
