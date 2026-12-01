@@ -155,7 +155,8 @@ test("cliente novo: mensagem de referência até a confirmação em 6 ações e 
     "Valores: estimativa de mão de obra, sem materiais. Tocar no nome envia o pedido; nada fica reservado até a pessoa aceitar e você confirmar.",
   ].join("\n"));
   assert.deepEqual(opcoes.acoes.map((item) => item.titulo), ["Pedir à Joana", "Pedir ao Rui", "Pedir à Lia"]);
-  assert.equal(opcoes.rodape, "Valores e avaliações simulados");
+  assert.equal(opcoes.rodape, undefined);
+  assert.doesNotMatch(opcoes.texto, /simulad|fict[ií]ci/i);
   assert.doesNotMatch(opcoes.texto, /a partir de/i);
   c.tocar("Pedir à Lia");
   const flow = c.ultimoFlow();

@@ -994,7 +994,6 @@ dialog::backdrop { background: rgba(11, 20, 26, 0.45); }
 }
 .painel-avancado > summary::marker { color: var(--demo-secundario); }
 .demo-info { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; font-size: 12.5px; color: var(--demo-secundario); }
-.demo-aviso-fixo { font-weight: 600; color: var(--demo-texto); }
 
 /* Aviso de primeira abertura, no topo da conversa, no estilo dos avisos de sistema (7.1). */
 .linha-aviso-demo { display: flex; justify-content: center; margin: 6px 0 4px; }
@@ -1065,7 +1064,6 @@ dialog::backdrop { background: rgba(11, 20, 26, 0.45); }
 }
 .resposta-flow-detalhe { font-size: 12.5px; color: var(--wa-secundario); margin-top: 2px; }
 .linha-saida .resposta-flow-detalhe { color: var(--wa-hora-enviado); }
-.nota-simulado { font-size: 11.5px; font-style: italic; color: var(--wa-secundario); margin-top: 2px; }
 .botao-flow { font-weight: 500; }
 
 /* ---------- Telas de Flow (nível C, a conferir em captura de Android) ---------- */

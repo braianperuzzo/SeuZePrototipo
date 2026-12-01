@@ -1210,7 +1210,7 @@
     }));
     if (opcoes.length < 3) botoes.push({ titulo: "Outro horário", comando: { tipo: "outro_horario_cliente" } });
     return zeBotoes(ctx, textoOpcoes(ctx, pedido, opcoes, cabecalho), botoes, vinculoPedido(pedido, ["draft", "declined", "selected"], { etapa: "opcoes" }),
-      { rodape: "Valores e avaliações simulados", longa: true, opcoes: true });
+      { longa: true, opcoes: true });
   }
 
   const SAUDACAO_NOVO = "Oi! Eu sou o Seu Zé 👋";

@@ -126,7 +126,7 @@
       {
         id: "inicio", titulo: "Minha conta",
         componentes: [
-          { tipo: "TextCaption", texto: "{{nome}} · dados fictícios desta demonstração" },
+          { tipo: "TextCaption", texto: "{{nome}}" },
           {
             tipo: "NavigationList", nome: "menu",
             itens: [
@@ -240,7 +240,7 @@
       {
         id: "inicio", titulo: "Sua conta",
         componentes: [
-          { tipo: "TextCaption", texto: "{{perfil.nome}} · dados fictícios desta demonstração" },
+          { tipo: "TextCaption", texto: "{{perfil.nome}}" },
           {
             tipo: "NavigationList", nome: "menu",
             itens: [

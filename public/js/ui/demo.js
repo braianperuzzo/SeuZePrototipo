@@ -305,8 +305,8 @@
     caixa.appendChild(modosProvedor);
 
     const profissionais = [];
-    if (estado.podeAprovar) profissionais.push(botao("Aprovar cadastro (simulado)", "aprovar"));
-    if (estado.podeOcupar) profissionais.push(botao("Ocupar o horário escolhido (simulado)", "ocupar"));
+    if (estado.podeAprovar) profissionais.push(botao("Aprovar cadastro", "aprovar"));
+    if (estado.podeOcupar) profissionais.push(botao("Ocupar o horário escolhido", "ocupar"));
     if (profissionais.length) {
       caixa.appendChild(el("h4", "painel-subtitulo", "Profissionais"));
       const linha = el("div", "painel-botoes");
@@ -352,7 +352,6 @@
     if (estado.relogio) info.appendChild(el("span", null, `Relógio simulado: ${estado.relogio}`));
     info.appendChild(el("span", null, `Versão ${estado.versao}`));
     info.appendChild(el("span", null, `Perfil ativo: ${estado.nomeAtivo} · ${SESSAO[estado.sessaoAtiva] || ""}`));
-    info.appendChild(el("span", "demo-aviso-fixo", "Protótipo acadêmico · dados fictícios · entendimento simulado por regras"));
     caixa.appendChild(info);
     return caixa;
   }
