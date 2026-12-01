@@ -243,16 +243,16 @@
     const fechamento = fin.fechamentos[fechamentoId];
     const impedimento = finalidade === "servico" && impedimentoCobranca(fin, objetoId);
     if (impedimento) return { ok: false, motivo: impedimento };
-    if (atual?.invalidadaEm != null && atual.estado === "pendente") {
-      if (em < atual.venceEm) return { ok: false, motivo: "conciliacao" };
-      atual.estado = "expirada";
-    }
     if (atual && atual.estado === "estornada") return { ok: false, motivo: "estornada" };
     if (finalidade === "servico" && (!fechamento || fechamento.estado !== "aprovado" || fechamento.pedidoId !== objetoId
       || fechamentoVigente(fin, objetoId)?.id !== fechamentoId || fechamento.clienteId !== pagadorId || fechamento.composicao.total !== valor)) {
       return { ok: false, motivo: "fechamento_invalido" };
     }
     if (fechamento && politicaPendente(fechamento.composicao)) return { ok: false, motivo: "politica_pendente" };
+    if (atual?.estado === "pendente") {
+      if (em >= atual.venceEm) atual.estado = "expirada";
+      else if (atual.invalidadaEm != null) return { ok: false, motivo: "conciliacao" };
+    }
     if (atual && ["pendente", "confirmada", "liquidada"].includes(atual.estado)) {
       if (atual.fechamentoId !== fechamentoId) return { ok: false, motivo: "cobranca_anterior" };
       return { ok: true, cobranca: atual, existente: true };
