@@ -348,7 +348,8 @@ test("caminho rápido no celular: cadastro (abrir, fechar sem enviar, reabrir, c
     await digitar(pagina, REFERENCIA);
     await verTexto(pagina, "Oi! Eu sou o Seu Zé 👋");
     await verTexto(pagina, "Achei 3 encanadores para a torneira, no Centro de Caxias do Sul, amanhã à tarde.");
-    await verTexto(pagina, "Valores e avaliações simulados");
+    assert.equal(await pagina.locator("#mensagens .nota-simulado").count(), 0);
+    assert.equal(await pagina.locator("#mensagens .template-rodape").filter({ hasText: "simulados" }).count(), 0);
     await tocar(pagina, "Pedir à Lia");
     await verTexto(pagina, "Para pedir para a Lia, preciso criar sua conta. É uma tela só e já vem preenchida.");
     await abrirFlow(pagina, "Fazer cadastro");
@@ -563,7 +564,7 @@ test("profissional se cadastra, é aprovado e recebe pedido", async () => {
     await rodapeFlow(pagina, "Enviar cadastro");
     await fecharCodigo(pagina);
     await verTexto(pagina, /Cadastro recebido, Carlos\./);
-    await controleDemo(pagina, "Aprovar cadastro (simulado)");
+    await controleDemo(pagina, "Aprovar cadastro");
     await verTexto(pagina, /Equipe ZeTech\s*Oi, Carlos! Conferimos seus dados e seu cadastro foi aprovado/);
     await controleDemo(pagina, /^Mariana Alves/);
     await digitar(pagina, "Minha tomada da cozinha não funciona, só nesse ponto, sexta de manhã, no Centro");
@@ -870,8 +871,9 @@ test("perfil comercial e lista de conversas com a prévia do pedido", async () =
     await cenario(pagina, "Retomada depois de recarregar");
     await botao(pagina, "Dados de Seu Zé | Cliente").click();
     const perfil = pagina.locator("#perfil");
-    await verTextoEm(perfil, "Quando precisar, a equipe da ZeTech entra na conversa; nesta demonstração, as mensagens da equipe também são simuladas.");
-    await verTextoEm(perfil, "Mensagens, fotos, áudios e ponto de referência não são guardados.");
+    await verTextoEm(perfil, "Projeto acadêmico ZeTech (MBA FIAP). Pessoas, preços e avaliações são fictícios; as respostas seguem regras locais.");
+    await verTextoEm(perfil, "Mensagens, fotos, áudios e pontos de referência não são guardados.");
+    assert.doesNotMatch(await perfil.locator(".perfil-sobre").innerText(), /protótipo|simulad[oa]s?/i);
     const avatar = perfil.locator(".avatar-perfil");
     assert.match(await avatar.getAttribute("src"), /seu-ze-512\.webp$/);
     assert.doesNotMatch(await perfil.innerText(), /@|https?:/);
@@ -883,6 +885,19 @@ test("perfil comercial e lista de conversas com a prévia do pedido", async () =
     await botao(pagina, "Voltar para as conversas").click();
     assert.match(await pagina.getByRole("button", { name: /^Seu Zé \| Cliente\./ }).innerText(), /Pedido aguardando a Lia/);
   }, { busca: QUARTA });
+});
+
+test("mantém a sinalização acadêmica concentrada e sem avisos repetidos", async () => {
+  await abrir(async (pagina) => {
+    const aviso = pagina.locator(".aviso-demo");
+    assert.match(await aviso.innerText(), /Demonstração acadêmica\. Use dados inventados; serviços e pagamentos não são reais\./);
+    assert.equal(await aviso.count(), 1);
+    await digitar(pagina, REFERENCIA);
+    assert.equal(await pagina.locator("#mensagens .nota-simulado").count(), 0);
+    assert.equal(await pagina.locator("#mensagens .template-rodape").filter({ hasText: "simulados" }).count(), 0);
+    await controleDemo(pagina, "Profissional");
+    assert.equal(await pagina.locator(".demo-aviso-fixo").count(), 0);
+  });
 });
 
 test("relógio real: a hora da primeira mensagem é a do aparelho", async () => {
