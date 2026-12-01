@@ -91,6 +91,7 @@ test("avaliação e problema relatado só depois da conclusão", () => {
 
 const materiais = {
   categoria: { categoria: "eletricidade" },
+  problemaId: { problemaId: "entupimento" },
   tipo: { tipo: "instalacao" },
   regiao: { regiao: "sul" },
   dia: { preferencia: { dia: "2026-12-04" } },

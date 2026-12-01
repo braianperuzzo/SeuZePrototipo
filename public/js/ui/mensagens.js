@@ -77,7 +77,7 @@
    * Cria o elemento de uma mensagem.
    * eventos: { aoAgir, aoAbrirLista, aoVerImagem, aoAbrirLocalizacao }
    */
-  function criar(mensagem, eventos) {
+  function criar(mensagem, eventos, disponivel) {
     if (mensagem.tipo === "aviso") {
       const aviso = el("div", "linha linha-aviso");
       aviso.dataset.id = mensagem.id;
@@ -186,7 +186,7 @@
       const grupo = el("div", "acoes-balao");
       for (const acao of mensagem.acoes) {
         const botao = botaoAcao(mensagem, acao, (id, acaoId, origem) => {
-          if (acao.comando && acao.comando.tipo === "abrir_localizacao") eventos.aoAbrirLocalizacao(origem);
+          if (acao.comando && acao.comando.tipo === "abrir_localizacao") eventos.aoAbrirLocalizacao(origem, id);
           else if (acao.comando && acao.comando.tipo === "abrir_pagamento" && eventos.aoAbrirPagamento) eventos.aoAbrirPagamento(acao.comando.cobrancaId, origem);
           else if (acao.comando?.tipo === "abrir_canal") eventos.aoAbrirCanal(acao.comando.canal);
           else eventos.aoAgir(id, acaoId, origem);
@@ -228,15 +228,24 @@
       grupo.appendChild(botao);
       balao.appendChild(grupo);
     }
-    atualizar(linha, mensagem);
+    atualizar(linha, mensagem, disponivel);
     return linha;
   }
 
   // Atualiza só o que pode mudar: status, usada e escolhida.
-  function atualizar(linha, mensagem) {
+  function atualizar(linha, mensagem, disponivel) {
     const caixa = linha.querySelector(".tiques");
     if (caixa && !caixa.classList.contains(`status-${mensagem.status}`)) caixa.replaceWith(tiques(mensagem));
     const botoes = linha.querySelectorAll(".botao-resposta");
+    if (!mensagem.usada) {
+      for (const botao of botoes) {
+        const opcoes = botao.dataset.acaoId ? mensagem.acoes.filter((a) => a.id === botao.dataset.acaoId) : mensagem.acoes;
+        botao.disabled = !opcoes.some((acao) => disponivel(mensagem, acao));
+        const aviso = botao.querySelector(".acao-indisponivel");
+        if (botao.disabled && !aviso) botao.appendChild(el("small", "acao-indisponivel", "Indisponível"));
+        if (!botao.disabled && aviso) aviso.remove();
+      }
+    }
     if (mensagem.usada) {
       linha.classList.add("usada");
       if (mensagem.vencida) linha.classList.add("vencida");

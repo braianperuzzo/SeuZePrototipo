@@ -146,7 +146,7 @@
       }
       if (confirmarInicio !== vaga.inicio) {
         zeBotoes(ctx, `Você quer propor ${reais(valor * 100)} de mão de obra${resumoTermos(termos)} para ${agenda.descreverVaga(vaga, ctx.agora)}? A proposta vale por ${ctx.config.PRAZOS.PROPOSTA_MIN} minutos depois do envio.`, [
-          { titulo: "Enviar proposta", comando: { tipo: "propor_valor_texto", pedidoId: pedido.id, valor, preferencia, propostaBaseId, termos, confirmarInicio: vaga.inicio } },
+          { titulo: "Enviar proposta", comando: { tipo: "propor_valor_texto", pedidoId: pedido.id, valor, preferencia, propostaBaseId, termos, confirmarInicio: vaga.inicio, vaga } },
           { titulo: "Descartar", comando: { tipo: "descartar_proposta" } },
         ], vinculoPedido(pedido, ["pending", "accepted"]));
         return true;
@@ -268,7 +268,7 @@
       const termos = combinarTermos(base?.termos || ctx.s.propostas?.[pedido.acordoId]?.termos, condicao.termos);
       if (origem === "participante" && !confirmado) {
         proBotoes(ctx, item.id, `Enviar a contraproposta de ${reais(valor * 100)} de mão de obra${resumoTermos(termos)} para ${agenda.descreverVaga(vaga, ctx.agora)}?`, [
-          { titulo: "Enviar proposta", comando: { tipo: "pro_contraproposta", pedidoId: pedido.id, propostaId, valor, confirmado: true, inicio: vaga.inicio, preferencia: pref, termos } },
+          { titulo: "Enviar proposta", comando: { tipo: "pro_contraproposta", pedidoId: pedido.id, propostaId, valor, confirmado: true, inicio: vaga.inicio, preferencia: pref, termos, vaga } },
           { titulo: "Descartar", comando: { tipo: "pro_descartar_proposta" } },
         ], vinculoPedido(pedido, ["pending", "accepted"]));
         return;

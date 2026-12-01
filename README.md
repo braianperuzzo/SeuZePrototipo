@@ -35,7 +35,7 @@ O cadastro utiliza e-mail fictício como identificador local. A recuperação us
 
 ### Cadastro de prestadores
 
-- Na conversa inicial, use **Quero oferecer serviços** ou abra **Seu Zé | Prestadores** na lista de conversas. Nesse canal, escolha **Quero me cadastrar** ou **Já tenho conta**. Também é possível começar escrevendo, por exemplo, “Sou eletricista”.
+- Escreva “Sou eletricista e quero oferecer meus serviços” ou abra **Seu Zé | Prestadores** na lista de conversas. Nesse canal, escolha **Quero me cadastrar** ou **Já tenho conta**.
 - O formulário pede nome, e-mail, senha e confirmação para criar a conta, áreas de serviço, cidades de uma região, dias, períodos, valor de referência e aceite dos termos. Indicar especialidades e manter a sessão aberta são opcionais.
 - Ao fechar o formulário, nome e e-mail continuam disponíveis em memória até recarregar. As escolhas de serviços, cobertura, agenda e valor podem ser retomadas após recarregar na mesma aba, por perfil e rodada. Digite a senha e confirme os termos novamente ao retomar.
 - A Operação ZeTech analisa o cadastro de demonstração. Durante a análise, é possível atualizar a disponibilidade. Se houver pendência ou rejeição, revise o perfil em **Minha conta** e salve para reenviar. Pergunte “Como está meu cadastro?” para acompanhar. Somente cadastros habilitados entram nas buscas de novos pedidos. A habilitação é simulada.

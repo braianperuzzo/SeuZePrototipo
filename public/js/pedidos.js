@@ -72,14 +72,14 @@
     return { itens, total: somar("valorFinal"), comissao: somar("comissao"), liquido: somar("liquido") };
   }
 
-  // Forma guardada: só dados estruturados; rascunhos sem escolha não são guardados.
+  // Uma busca revista conserva o contexto necessário para reconstruir as ofertas anteriores.
   function paraArmazenar(pedido) {
     const { preferencia, ...resto } = pedido;
     return { ...resto, quando: { ...preferencia } };
   }
 
   function guardavel(pedido) {
-    return pedido.estado !== "draft";
+    return pedido.estado !== "draft" || Boolean(pedido.ofertasAnteriores?.length);
   }
 
   function deArmazenamento(dados) {

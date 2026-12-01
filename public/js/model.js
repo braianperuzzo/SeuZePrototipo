@@ -15,10 +15,10 @@
   const FORA_DE_ANDAMENTO = Object.freeze(["reserved", "completed", "cancelled"]);
   const ENVIADOS = Object.freeze(["pending", "countered", "accepted"]);
   const CAMPOS_PREFERENCIA = Object.freeze(["dia", "periodo", "depoisDe", "antesDe", "horario"]);
-  const CAMPOS_MATERIAIS = Object.freeze(["categoria", "tipo", "regiao", "urgencia", "profissionalId", ...CAMPOS_PREFERENCIA]);
+  const CAMPOS_MATERIAIS = Object.freeze(["categoria", "problemaId", "tipo", "regiao", "urgencia", "profissionalId", ...CAMPOS_PREFERENCIA]);
   const CAMPOS_HORARIO = Object.freeze(["dia", "periodo", "depoisDe", "antesDe", "horario"]);
   // V5: bairro dito pela pessoa é livre (não muda quem atende, que é por cidade).
-  const CAMPOS_LIVRES = Object.freeze(["problemaId", "detalhes", "localizacaoCompartilhada", "fotos", "bairro"]);
+  const CAMPOS_LIVRES = Object.freeze(["detalhes", "localizacaoCompartilhada", "fotos", "bairro"]);
 
   function preferenciaVazia() {
     return { dia: null, periodo: null, depoisDe: null, antesDe: null, horario: null };
@@ -93,7 +93,7 @@
   // Junta o patch ao pedido, sem regras de estado. Útil para simular o resultado.
   function aplicarPatch(pedido, patch) {
     const mudancas = {};
-    for (const campo of [...CAMPOS_LIVRES, "categoria", "tipo", "regiao", "urgencia", "profissionalId"]) {
+    for (const campo of [...CAMPOS_LIVRES, "categoria", "problemaId", "tipo", "regiao", "urgencia", "profissionalId"]) {
       if (Object.prototype.hasOwnProperty.call(patch, campo)) mudancas[campo] = patch[campo];
     }
     const preferencia = { ...pedido.preferencia, ...(patch.preferencia || {}) };
@@ -102,7 +102,7 @@
 
   function camposAlterados(antes, depois) {
     const materiais = [];
-    for (const campo of ["categoria", "tipo", "regiao", "urgencia", "profissionalId"]) {
+    for (const campo of ["categoria", "problemaId", "tipo", "regiao", "urgencia", "profissionalId"]) {
       if (antes[campo] !== depois[campo]) materiais.push(campo);
     }
     for (const campo of CAMPOS_PREFERENCIA) {

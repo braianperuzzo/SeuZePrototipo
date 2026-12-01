@@ -277,7 +277,7 @@
     else if (escolha && contexto.etapa === "opcoes") empurrar("escolha", 0.85);
     const valor = nlu.lerValor(texto);
     if (valor !== null) empurrar("valor", 0.7);
-    if (pedidos.some((item) => item.problemaId || item.categoria || item.opcoes || item.regiao || item.urgencia !== null
+    if (pedidos.some((item) => item.problemaId || item.categoria || item.opcoes || item.regiao || item.bairro || item.urgencia !== null
       || Object.values(item.quando).some(Boolean))) empurrar("pedido", 0.7);
     if (!intencoes.length) intencoes.push({ tipo: "desconhecido", confianca: 0.2 });
 

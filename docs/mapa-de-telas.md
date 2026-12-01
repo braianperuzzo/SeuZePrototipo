@@ -8,7 +8,7 @@ O cabeçalho, o perfil comercial e a lista identificam **Seu Zé** ou **Seu Zé 
 
 | # | Tela | Explicação |
 | --- | --- | --- |
-| 1 | Conversa vazia com o aviso de demonstração (`vazia`) | Uma pergunta convida a iniciar a conversa. O aviso orienta a usar dados inventados e informa que as cobranças são de teste. |
+| 1 | Início da conversa | Um aviso de sistema orienta a usar dados fictícios e informa que nenhuma cobrança é real. Ele acompanha a rolagem nos dois canais. |
 | 2 | Mensagem do cliente | A pessoa escreve o problema, o lugar e o horário do jeito dela, numa mensagem só. |
 | 3 | Opções de profissionais (`opcoes`) | O Seu Zé responde com até três profissionais compatíveis, com avaliação, experiência, horário e estimativa de mão de obra; tocar no nome envia o pedido. |
 | 4 | Pedido de cadastro | Na primeira vez, o Seu Zé explica que precisa criar a conta e oferece o botão **Fazer cadastro**. |
@@ -17,7 +17,7 @@ O cabeçalho, o perfil comercial e a lista identificam **Seu Zé** ou **Seu Zé 
 | 7 | Aceite (`aceite`) | O Seu Zé avisa que o profissional aceitou, mostra a estimativa e pede a confirmação. |
 | 8 | Confirmação (`confirmacao`) | Atendimento confirmado, com nome, dia, hora e endereço de demonstração. |
 | 9 | Pós-serviço | O cliente confere o fechamento, aprova ou contesta e pode pagar no simulador. Recibo, avaliação e suporte ficam vinculados ao pedido. |
-| 10 | Perfil comercial (`perfil`) | Foto do personagem, descrição do serviço e o bloco "Sobre esta conta", com os avisos da demonstração e de privacidade. |
+| 10 | Perfil comercial (`perfil`) | Foto e descrição do canal. “Sobre esta conta” explica o armazenamento local, a duração das mensagens e dos anexos, a ausência de cobranças reais e o caminho para excluir os dados. |
 | 11 | Lista de conversas (`lista`) | A conversa do Seu Zé na lista, com a prévia do estado do pedido. |
 | 12 | Minha conta | Flow com pedidos em andamento, histórico, dados, preferências, encerrar sessão e excluir dados. |
 | 13 | Acesso à conta | E-mail e senha permitem retomar o pedido após a sessão expirar. A recuperação usa o código descartável. |

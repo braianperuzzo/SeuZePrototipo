@@ -318,11 +318,17 @@ test("revalidação: horário ocupado durante o Flow oferece o próximo horário
   c.tocar("Pedir à Lia");
   const antigo = c.ultimoFlow();
   c.demo("ocupar_horario");
+  const antesDoCadastro = structuredClone(c.pedido());
+  assert.equal(dialog.consultarAcoes(c.sessao, { agora: c.agora })(antigo, antigo.acoes[0]), false);
   c.cadastrar();
   assert.ok(c.sessao.contas[contasDemo.contaIdDe("bruno")], "cadastro válido continua criado");
   assert.match(c.textos()[0], /Enquanto você entrava, o horário das 15:00 da Lia foi ocupado\. Ela tem \d{2}:\d{2}/);
   assert.equal(c.ultimas.find((item) => item.tipo === "botoes").acoes[1].titulo, "Ver outras opções");
   assert.notEqual(c.pedido().estado, "pending");
+  assert.deepEqual(c.pedido(), antesDoCadastro, "a vaga ocupada não muda a escolha, o estado nem a versão do pedido");
+  c.tocar(c.ultimas.find((item) => item.tipo === "botoes").acoes[0].titulo);
+  assert.equal(c.pedido().estado, "pending", "a nova vaga pode ser pedida após o cadastro");
+  assert.notEqual(c.pedido().vaga.inicio, antesDoCadastro.vaga.inicio);
   const d = new Conversa(QUARTA, "mariana");
   d.expirar();
   d.texto(REFERENCIA);
@@ -491,6 +497,9 @@ test("cancelamento e remarcação com confirmação; botão antigo não muda o p
   c.texto("Quero cancelar", "cliente");
   c.tocar("Sim, cancelar", "cliente");
   assert.equal(c.pedido().estado, "cancelled");
+  const cancelado = negocioDaConversa(c);
+  c.tocar("Confirmar", "cliente", aceite);
+  assert.deepEqual(negocioDaConversa(c), cancelado);
 });
 
 test("conclusão entra no histórico das duas partes uma vez; avaliação opcional acrescenta ao mesmo registro", () => {
@@ -709,4 +718,142 @@ test("cenários montam o estado previsto", () => {
   assert.ok(posServico.mensagens.some((mensagem) => mensagem.acoes.some((acao) => acao.titulo === "Tem algo errado")));
   assert.match(estado("retomada").sessao.mensagens.at(-1).texto, /recarregue a página/);
   for (const cenario of cenarios.lista) assert.ok(estado(cenario.id), cenario.id);
+});
+
+function negocioDaConversa(c) {
+  const { pedidos, agenda, financeiro, propostas, aparelho } = c.sessao;
+  return structuredClone({ pedidos, agenda, financeiro, propostas, pendentes: aparelho.pendentes });
+}
+
+test("V6-07: agenda e opções substituídas invalidam somente o botão afetado", () => {
+  const c = new Conversa(QUARTA, "mariana");
+  c.texto(REFERENCIA);
+  const oferta = c.mensagemCom("Pedir à Lia");
+  const lia = oferta.acoes.find(a => a.titulo === "Pedir à Lia");
+  const joana = oferta.acoes.find(a => a.titulo === "Pedir à Joana");
+  function disponivel(acao) {
+    return dialog.consultarAcoes(c.sessao, { agora: c.agora, config })(oferta, acao);
+  }
+  c.perfil("otavio");
+  const outroPerfil = negocioDaConversa(c);
+  c.tocar(lia.titulo, "cliente", oferta);
+  assert.deepEqual(negocioDaConversa(c), outroPerfil);
+  c.perfil("mariana");
+  assert.ok(disponivel(lia) && disponivel(joana));
+  c.sessao.agenda.ocupadas.push(lia.comando.vaga);
+  assert.equal(disponivel(lia), false);
+  assert.equal(disponivel(joana), true);
+  const antes = negocioDaConversa(c);
+  c.tocar(lia.titulo, "cliente", oferta);
+  assert.deepEqual(negocioDaConversa(c), antes);
+  assert.match(c.textos().join(" "), /não está mais disponível/);
+  c.sessao.agenda.ocupadas.pop();
+  // Mesmo pedido e versão, mas essa vaga saiu das opções apresentadas.
+  const fluxo = c.sessao.fluxo[oferta.vinculo.pedidoId];
+  fluxo.opcoes = fluxo.opcoes.filter(o => o.profissionalId !== lia.comando.profissionalId);
+  const substituida = negocioDaConversa(c);
+  assert.equal(disponivel(lia), false);
+  c.tocar(lia.titulo, "cliente", oferta);
+  assert.deepEqual(negocioDaConversa(c), substituida);
+  c.tocar(joana.titulo, "cliente", oferta);
+  assert.equal(c.pedido().estado, "pending");
+  assert.equal(c.pedido().profissionalId, joana.comando.profissionalId);
+});
+
+test("V6-07: vaga de remarcação ocupada durante o acesso preserva o pedido e sua reserva anterior", () => {
+  const c = new Conversa(QUARTA, "mariana");
+  aoAceite(c);
+  c.tocar("Aceitar", "profissional");
+  c.tocar("Confirmar", "cliente");
+  const original = c.pedido().vaga.inicio;
+  c.texto("Na verdade prefiro sexta de manhã", "cliente");
+  c.tocar("Sim, mudar", "cliente");
+  c.tocar("Aceitar", "profissional");
+  c.expirar();
+  c.tocar("Confirmar", "cliente");
+  assert.equal(c.ultimoFlow().conversa, "cliente");
+  const pedido = structuredClone(c.pedido());
+  assert.equal(pedido.reservaAnterior.vaga.inicio, original);
+  c.sessao.agenda.ocupadas.push({ profissionalId: pedido.profissionalId, inicio: pedido.vaga.inicio });
+  const antes = negocioDaConversa(c);
+  c.entrar();
+  assert.deepEqual(c.pedido(), pedido);
+  assert.deepEqual(c.sessao.agenda, antes.agenda);
+  assert.deepEqual(c.sessao.financeiro, antes.financeiro);
+  assert.deepEqual(c.sessao.propostas, antes.propostas);
+  assert.match(c.textos().join(" "), /reserva anterior continua confirmada/i);
+});
+
+test("V6-07: município, histórico sanitizado, recarga e continuação do SIM-C04", () => {
+  const c = new Conversa(QUARTA, "otavio");
+  c.texto("Minha torneira está pingando no Centro de Curitiba, amanhã à tarde.");
+  const oferta = c.mensagemCom("Pedir ao Paulo");
+  const id = c.pedido().id;
+  c.texto("Na verdade, o conserto é em São José dos Pinhais, amanhã à tarde.");
+  assert.equal(c.pedido().regiao, "4125506");
+  assert.ok(c.pedido().versao > oferta.vinculo.versao);
+  const antes = negocioDaConversa(c);
+  c.tocar("Pedir ao Paulo", "cliente", oferta);
+  assert.deepEqual(negocioDaConversa(c), antes);
+  c.recarregar();
+  c.executar({ tipo: "retomar", conversa: "cliente" });
+  const historica = c.mensagemCom("Pedir ao Paulo");
+  assert.equal(historica.historica, true);
+  assert.notEqual(historica.id, oferta.id);
+  assert.equal(c.pedido().id, id);
+  assert.equal(c.pedido().regiao, "4125506");
+  const recarregado = negocioDaConversa(c);
+  for (const antiga of [oferta, historica]) c.tocar("Pedir ao Paulo", "cliente", antiga);
+  assert.deepEqual(negocioDaConversa(c), recarregado);
+  c.texto("Na verdade, em Curitiba amanhã à tarde");
+  c.tocar("Pedir ao Paulo");
+  assert.equal(c.pedido().estado, "pending");
+  assert.equal(c.pedido().id, id);
+});
+
+test("V6-07: formulário de um pedido não confirma outro nem uma versão superada", () => {
+  const c = new Conversa(QUARTA, "mariana");
+  aoAceite(c);
+  c.tocar("Aceitar", "profissional");
+  const pedido = c.pedido();
+  c.texto("Minha conta");
+  const formulario = c.ultimoFlow();
+  const vinculo = { pedidoId: pedido.id, estado: pedido.estado, versao: pedido.versao };
+  const antes = negocioDaConversa(c);
+  for (const alteracao of [{ versao: pedido.versao - 1 }, { pedidoId: "inexistente" }, { estado: "reserved" }]) {
+    c.flow({ acao: "texto", texto: "confirmar", vinculoPedido: { ...vinculo, ...alteracao } }, formulario);
+    assert.equal(c.fluxo.aplicado, false);
+    assert.deepEqual(negocioDaConversa(c), antes);
+  }
+  c.flow({ acao: "texto", texto: "confirmar", vinculoPedido: vinculo }, formulario);
+  assert.equal(c.pedido().estado, "reserved");
+  const reservado = negocioDaConversa(c);
+  c.flow({ acao: "texto", texto: "confirmar", vinculoPedido: vinculo }, formulario);
+  assert.deepEqual(negocioDaConversa(c), reservado);
+});
+
+test("V6-07: bairro informado sem município pede cidade quando o serviço já é conhecido", () => {
+  const c = new Conversa();
+  c.texto("Minha torneira da cozinha está pingando, amanhã à tarde");
+  c.texto("estou no bairro Velha");
+  assert.equal(c.pedido().regiao, null);
+  assert.equal(c.pedido().bairro, "Velha");
+  assert.match(c.textos().join(" "), /qual cidade/i);
+});
+
+test("V6-07: o acesso aberto não executa uma escolha substituída em outra aba", () => {
+  const c = new Conversa(QUARTA, "mariana");
+  c.expirar();
+  c.texto(REFERENCIA);
+  c.tocar("Pedir à Lia");
+  const acesso = c.ultimoFlow();
+  const outra = dialog.responder(c.sessao, { tipo: "texto", texto: "quero a Joana", conversa: "cliente" }, { agora: c.agora });
+  // A atualização recebida conserva os formulários locais e substitui a decisão compartilhada.
+  c.sessao.aparelho.pendentes = outra.sessao.aparelho.pendentes;
+  c.sessao.pedidos = outra.sessao.pedidos;
+  const antes = negocioDaConversa(c);
+  assert.equal(dialog.consultarAcoes(c.sessao, { agora: c.agora })(acesso, acesso.acoes[0]), false);
+  c.entrar({}, acesso);
+  assert.equal(c.fluxo.aplicado, false);
+  assert.deepEqual(negocioDaConversa(c), antes);
 });

@@ -101,6 +101,10 @@
   function abrirFlow(mensagemId, origem) {
     const mensagem = store.mensagem(mensagemId);
     if (!mensagem || !mensagem.flow) return;
+    if (!store.consultarAcoes()(mensagem, mensagem.acoes[0])) {
+      ui.folhas.aviso("Esse formulário mudou. Use a mensagem mais recente.");
+      return;
+    }
     const definicao = SeuZe.definicoesFlows.porId(mensagem.flow.id);
     const token = mensagem.flow.token;
     const rascunho = definicao.id === "cadastro_profissional" ? rascunhoProfissional() : null;
@@ -167,14 +171,17 @@
 
   const eventosMensagem = {
     aoAbrirCanal: trocarPerspectiva,
-    aoAgir: (mensagemId, acaoId) => processar(store.entrada({ tipo: "acao", mensagemId, acaoId })),
+    aoAgir: (mensagemId, acaoId) => {
+      const mensagem = store.mensagem(mensagemId);
+      if (mensagem && chaveDe(mensagem) === chaveVisivel()) processar(store.entrada({ tipo: "acao", mensagemId, acaoId }));
+    },
     aoAbrirLista: (mensagemId, origem) => {
       const mensagem = store.mensagem(mensagemId);
       if (!mensagem || mensagem.usada) return;
-      ui.folhas.abrirLista(mensagem, (acaoId) => eventosMensagem.aoAgir(mensagemId, acaoId), origem);
+      ui.folhas.abrirLista(mensagem, (acaoId) => eventosMensagem.aoAgir(mensagemId, acaoId), origem, store.consultarAcoes());
     },
     aoVerImagem: (src, alt, origem) => ui.folhas.visualizar(src, alt, origem),
-    aoAbrirLocalizacao: (origem) => abrirLocalizacao(origem),
+    aoAbrirLocalizacao: (origem, mensagemId) => abrirLocalizacao(origem, mensagemId),
     aoAbrirPagamento: (cobrancaId, origem) => abrirPagamento(cobrancaId, origem),
     aoAbrirFlow: (mensagemId, origem) => abrirFlow(mensagemId, origem),
   };
@@ -186,7 +193,7 @@
       ultimoDia = dia;
       ultimoAutor = null;
     }
-    const linha = ui.mensagens.criar(mensagem, eventosMensagem);
+    const linha = ui.mensagens.criar(mensagem, eventosMensagem, mensagem.acoes.length && store.consultarAcoes());
     if (mensagem.autor !== ultimoAutor) linha.classList.add("primeira");
     ultimoAutor = mensagem.autor;
     const estavaPerto = pertoDoFim();
@@ -203,14 +210,22 @@
   function refrescar(id) {
     const linha = elementos.get(id);
     const mensagem = store.mensagem(id);
-    if (linha && mensagem) ui.mensagens.atualizar(linha, mensagem);
+    if (linha && mensagem) ui.mensagens.atualizar(linha, mensagem, mensagem.acoes.length && store.consultarAcoes());
+  }
+
+  function atualizarAcoes() {
+    const disponivel = store.consultarAcoes();
+    for (const mensagem of store.sessao().mensagens) {
+      const linha = elementos.get(mensagem.id);
+      if (linha && mensagem.acoes.length) ui.mensagens.atualizar(linha, mensagem, disponivel);
+    }
   }
 
   function renderizarTudo() {
     ui.telas.configurarCanal(perspectiva());
     const chave = chaveVisivel();
     chaveRenderizada = chave;
-    areaMensagens.replaceChildren();
+    areaMensagens.replaceChildren(areaMensagens.querySelector(".inicio-conversa"));
     elementos.clear();
     ultimoAutor = null;
     ultimoDia = null;
@@ -338,6 +353,7 @@
       }, 300);
     }
     if (chaveRenderizada !== chaveVisivel()) renderizarTudo();
+    else atualizarAcoes();
     atualizarDemo();
   }
 
@@ -416,7 +432,7 @@
 
   // ---------- Localização e fotos ----------
 
-  function enviarLocalizacaoAtual() {
+  function enviarLocalizacaoAtual(mensagemId) {
     if (perspectiva() === "profissional") {
       processar(store.entrada({ tipo: "localizacao", conversa: "profissional", modo: "atual" }));
       return;
@@ -430,7 +446,7 @@
       // V5 (D6): o município sai dos limites do IBGE, aqui mesmo; as coordenadas são descartadas em seguida.
       const resultado = SeuZe.localizacao.municipioDaPosicao({ latitude: posicao.coords.latitude, longitude: posicao.coords.longitude, precisao: posicao.coords.accuracy });
       posicaoAtual = null;
-      processar(store.entrada({ tipo: "localizacao", conversa: "cliente", modo: "atual", precisao: posicao.coords.accuracy, municipioId: resultado.municipioId, confirmar: resultado.confirmar }));
+      processar(store.entrada({ tipo: "localizacao", mensagemId, conversa: "cliente", modo: "atual", precisao: posicao.coords.accuracy, municipioId: resultado.municipioId, confirmar: resultado.confirmar }));
     }, falhou, { timeout: config.TIMEOUT_LOCALIZACAO_MS, enableHighAccuracy: false, maximumAge: 0 });
   }
 
@@ -692,10 +708,10 @@
     atenderProvedor({ provedor });
   }
 
-  function abrirLocalizacao(origem) {
+  function abrirLocalizacao(origem, mensagemId = null) {
     ui.folhas.abrirLocalizacao({
-      aoAtual: enviarLocalizacaoAtual,
-      aoRegiao: (regiao) => processar(store.entrada({ tipo: "localizacao", conversa: perspectiva(), modo: "regiao", regiao })),
+      aoAtual: () => enviarLocalizacaoAtual(mensagemId),
+      aoRegiao: (regiao) => processar(store.entrada({ tipo: "localizacao", mensagemId, conversa: perspectiva(), modo: "regiao", regiao })),
     }, origem);
   }
 
@@ -806,7 +822,6 @@
       rolarFim();
       $('[data-acao="voltar"]').focus();
     }, trocarPerspectiva),
-    "canal-prestadores": () => trocarPerspectiva("profissional"),
     perfil: (origem) => abrirPerfil(origem),
     video: () => ui.folhas.aviso(AVISOS.chamadas),
     ligar: () => ui.folhas.aviso(AVISOS.chamadas),
@@ -1218,6 +1233,7 @@
   document.addEventListener("visibilitychange", () => { if (!document.hidden) conferirPrazos(); });
   root.setInterval(() => {
     conferirPrazos();
+    atualizarAcoes();
     atualizarSeparadores();
     atualizarDemo();
   }, 30000);

@@ -128,7 +128,7 @@
       }
       if (!conflito) {
         const ids = new Set(nova.pedidos.map((pedido) => pedido.id));
-        nova.pedidos.push(...sessao.pedidos.filter((pedido) => pedido.estado === "draft" && !ids.has(pedido.id)));
+        nova.pedidos.push(...sessao.pedidos.filter((pedido) => !repositorio.guardavel(pedido) && !ids.has(pedido.id)));
         // Conserva também o estado em edição dos perfis já montados.
         for (const campo of Object.keys(sessao)) {
           if (!(campo in dados) && !campo.endsWith("Seq")) nova[campo] = sessao[campo];
@@ -136,6 +136,7 @@
       }
       nova.mensagens = sessao.mensagens.filter((m) => !conflito || m.exibida || m.autor !== "ze");
       nova.seq = sessao.seq;
+      nova.interfaceId = sessao.interfaceId;
       nova.tokenSeq = sessao.tokenSeq;
       nova.atualId = sessao.atualId;
       nova.conversas = sessao.conversas;
@@ -218,6 +219,7 @@
 
     return {
       sessao: () => sessao,
+      consultarAcoes: () => dialog.consultarAcoes(sessao, contexto()),
       config,
       tinhaDados: () => tinhaDados,
       dadosDescartados: () => carregado.descartado,

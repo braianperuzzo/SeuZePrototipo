@@ -143,7 +143,10 @@
       : [];
     if (dados.emAndamento && valores.__pedido) {
       const pedido = dados.emAndamento.find((item) => item.id === valores.__pedido);
-      if (pedido) dados.pedidoSelecionado = { ...pedido, acoes: pedido.acoes.map((acao) => ({ id: acao.texto, titulo: acao.titulo })) };
+      if (pedido) {
+        dados.pedidoSelecionado = { ...pedido, acoes: pedido.acoes.map((acao) => ({ id: acao.tipo, titulo: acao.titulo })) };
+        dados.vinculoPedido = { pedidoId: pedido.id, versao: pedido.versao, estado: pedido.estado };
+      }
     }
     return dados;
   }
