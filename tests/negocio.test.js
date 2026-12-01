@@ -74,23 +74,83 @@ test("A01: aprovação, cobrança, pagamento, liquidação e repasse com os mesm
 test("A05: falha, expiração e nova tentativa com outro ID; confirmação inesperada ou de valor diferente vai à conciliação", () => {
   const fin = financeiro.vazio();
   const { cobranca } = servicoAprovado(fin);
-  assert.equal(financeiro.criarCobranca(fin, { finalidade: "servico", objetoId: "P1", valor: 19000, pagadorId: "conta-0002", em: NOV30, venceEm: NOV30 + 15 * MIN }).existente, true, "uma cobrança ativa por obrigação");
+  const comando = { finalidade: "servico", objetoId: "P1", valor: 19000, pagadorId: "conta-0002", recebedorId: "h4", fechamentoId: cobranca.fechamentoId, em: NOV30, venceEm: NOV30 + 15 * MIN };
+  const obrigacaoInicial = structuredClone(fin.lancamentos);
+  assert.deepEqual(financeiro.criarCobranca(fin, { ...comando, fechamentoId: null }), { ok: false, motivo: "fechamento_invalido" });
+  assert.deepEqual(financeiro.criarCobranca(fin, comando), { ok: true, cobranca, existente: true });
+  assert.deepEqual(financeiro.cobrancasDe(fin, "P1").map((item) => item.id), [cobranca.id], "uma cobrança ativa por obrigação");
   financeiro.eventoProvedor(fin, { id: "f1", tipo: "pagamento_falhou", cobrancaId: cobranca.id, em: NOV30 + MIN });
   assert.equal(cobranca.estado, "falhou");
-  const segunda = financeiro.criarCobranca(fin, { finalidade: "servico", objetoId: "P1", valor: 19000, pagadorId: "conta-0002", recebedorId: "h4", fechamentoId: cobranca.fechamentoId, em: NOV30 + 2 * MIN, venceEm: NOV30 + 17 * MIN }).cobranca;
+  const segunda = financeiro.criarCobranca(fin, { ...comando, em: NOV30 + 2 * MIN, venceEm: NOV30 + 17 * MIN }).cobranca;
   assert.notEqual(segunda.id, cobranca.id);
   assert.equal(segunda.tentativa, 2);
-  assert.equal(financeiro.expirarCobrancas(fin, NOV30 + 20 * MIN).length, 1);
+  assert.deepEqual(financeiro.expirarCobrancas(fin, NOV30 + 20 * MIN).map((item) => item.id), [segunda.id]);
   assert.equal(segunda.estado, "expirada");
-  // Confirmação atrasada da tentativa expirada: não baixa, abre divergência.
-  financeiro.eventoProvedor(fin, { id: "f2", tipo: "pagamento_confirmado", cobrancaId: segunda.id, valor: 19000, em: NOV30 + 21 * MIN });
+  const tardia = financeiro.eventoProvedor(fin, { id: "f2", tipo: "pagamento_confirmado", cobrancaId: segunda.id, valor: 19000, em: NOV30 + 21 * MIN });
   assert.equal(segunda.estado, "expirada");
-  assert.equal(Object.values(fin.divergencias).length, 1);
-  const terceira = financeiro.criarCobranca(fin, { finalidade: "servico", objetoId: "P1", valor: 19000, pagadorId: "conta-0002", recebedorId: "h4", fechamentoId: cobranca.fechamentoId, em: NOV30 + 22 * MIN, venceEm: NOV30 + 37 * MIN }).cobranca;
-  financeiro.eventoProvedor(fin, { id: "f3", tipo: "pagamento_confirmado", cobrancaId: terceira.id, valor: 18000, em: NOV30 + 23 * MIN });
+  const [{ divergencia }] = tardia.efeitos;
+  assert.equal(divergencia.tipo, "confirmacao_inesperada");
+  assert.equal(divergencia.cobrancaId, segunda.id);
+  assert.equal(divergencia.estado, "aberta");
+  assert.deepEqual(Object.values(fin.divergencias), [divergencia]);
+  const novaTentativa = { ...comando, em: NOV30 + 22 * MIN, venceEm: NOV30 + 37 * MIN };
+  assert.deepEqual(financeiro.criarCobranca(fin, novaTentativa), { ok: false, motivo: "conciliacao" });
+  assert.deepEqual(financeiro.cobrancasDe(fin, "P1").map((item) => item.id), [cobranca.id, segunda.id]);
+
+  // A Operação resolve a divergência antes de liberar outra tentativa (exercitado em percursos.test.js).
+  divergencia.estado = "resolvida";
+  const terceira = financeiro.criarCobranca(fin, novaTentativa).cobranca;
+  assert.deepEqual(financeiro.cobrancasDe(fin, "P1").map((item) => [item.id, item.tentativa, item.estado, item.fechamentoId]), [
+    [cobranca.id, 1, "falhou", comando.fechamentoId],
+    [segunda.id, 2, "expirada", comando.fechamentoId],
+    [terceira.id, 3, "pendente", comando.fechamentoId],
+  ]);
+  assert.equal(new Set([cobranca.id, segunda.id, terceira.id]).size, 3);
+  assert.equal(financeiro.solicitarPagamento(fin, { cobrancaId: terceira.id, pagadorId: comando.pagadorId, em: novaTentativa.em }).ok, true);
+  const divergente = financeiro.eventoProvedor(fin, { id: "f3", tipo: "pagamento_confirmado", cobrancaId: terceira.id, valor: 18000, em: NOV30 + 23 * MIN });
+  assert.equal(divergente.efeitos[0].divergencia.cobrancaId, terceira.id);
+  assert.equal(divergente.efeitos[0].divergencia.valor, 18000);
   assert.equal(terceira.estado, "pendente", "valor diferente não baixa");
-  financeiro.eventoProvedor(fin, { id: "f4", tipo: "pagamento_confirmado", cobrancaId: terceira.id, valor: 19000, em: NOV30 + 24 * MIN });
-  assert.equal(fin.lancamentos.filter((item) => item.tipo === "pagamento_recebido").length, 1, "só um recebimento");
+  assert.deepEqual(fin.lancamentos, obrigacaoInicial);
+  assert.deepEqual(Object.values(fin.repasses), []);
+
+  const confirmacao = { id: "f4", tipo: "pagamento_confirmado", cobrancaId: terceira.id, valor: 19000, em: NOV30 + 24 * MIN };
+  financeiro.eventoProvedor(fin, confirmacao);
+  assert.equal(financeiro.eventoProvedor(fin, confirmacao).repetido, true);
+  const inesperada = financeiro.eventoProvedor(fin, { ...confirmacao, id: "f5" });
+  assert.equal(inesperada.efeitos[0].divergencia.cobrancaId, terceira.id);
+  const repasse = financeiro.repasseDoPedido(fin, "P1");
+  assert.equal(repasse.cobrancaId, terceira.id);
+  assert.equal(repasse.profissionalId, comando.recebedorId);
+  financeiro.eventoProvedor(fin, { id: "f6", tipo: "liquidado", cobrancaId: terceira.id, em: NOV30 + 25 * MIN });
+  financeiro.eventoProvedor(fin, { id: "f7", tipo: "repasse_confirmado", repasseId: repasse.id, valor: 16150, em: NOV30 + 26 * MIN });
+  assert.equal(terceira.estado, "liquidada");
+  assert.equal(repasse.estado, "confirmado");
+  assert.equal(Object.values(fin.repasses).length, 1);
+  assert.deepEqual(fin.lancamentos.slice(0, obrigacaoInicial.length), obrigacaoInicial);
+  assert.deepEqual(fin.lancamentos.slice(obrigacaoInicial.length).map(({ tipo, valor, pedidoId, cobrancaId, repasseId }) => [tipo, valor, pedidoId, cobrancaId ?? repasseId]), [
+    ["pagamento_recebido", 19000, "P1", terceira.id],
+    ["comissao_recebida", 2850, "P1", terceira.id],
+    ["repasse", 16150, "P1", repasse.id],
+  ]);
+});
+
+test("A05: emissão no vencimento substitui a tentativa ainda pendente e preserva seu histórico", () => {
+  const fin = financeiro.vazio();
+  const { cobranca } = servicoAprovado(fin);
+  const comando = { finalidade: "servico", objetoId: "P1", valor: 19000, pagadorId: "conta-0002", recebedorId: "h4",
+    fechamentoId: cobranca.fechamentoId, em: cobranca.venceEm, venceEm: cobranca.venceEm + 15 * MIN };
+  const lancamentos = structuredClone(fin.lancamentos);
+  assert.deepEqual(financeiro.criarCobranca(fin, { ...comando, valor: 18000 }), { ok: false, motivo: "fechamento_invalido" });
+  assert.equal(cobranca.estado, "pendente");
+  const resultado = financeiro.criarCobranca(fin, comando);
+  assert.equal(resultado.ok, true);
+  assert.notEqual(resultado.cobranca.id, cobranca.id);
+  assert.equal(resultado.cobranca.tentativa, 2);
+  assert.deepEqual(financeiro.criarCobranca(fin, comando), { ok: true, cobranca: resultado.cobranca, existente: true });
+  assert.deepEqual(financeiro.cobrancasDe(fin, "P1").map((item) => [item.id, item.estado]), [[cobranca.id, "expirada"], [resultado.cobranca.id, "pendente"]]);
+  assert.deepEqual(fin.lancamentos, lancamentos);
+  assert.deepEqual(Object.values(fin.repasses), []);
 });
 
 test("D3: estorno antes do repasse reconcilia a zero; depois do repasse vira tratamento manual sem débito", () => {
@@ -152,6 +212,34 @@ test("contestação: bloqueia o repasse liberável; o profissional envia nova re
   assert.equal(repasse.estado, "bloqueado", "bloqueado não repassa");
   financeiro.bloquearRepasse(fin, "P1", false);
   assert.equal(repasse.estado, "pendente");
+});
+
+test("contestação: bloqueios de cobrança e repasse ficam restritos ao pedido afetado", () => {
+  const fin = financeiro.vazio();
+  const primeiro = servicoAprovado(fin, { pedidoId: "P1" });
+  const segundo = servicoAprovado(fin, { pedidoId: "P2" });
+  financeiro.bloquearCobranca(fin, "P1", true, NOV30);
+  assert.equal(primeiro.cobranca.estado, "cancelada");
+  assert.equal(segundo.cobranca.estado, "pendente");
+  assert.equal(financeiro.impedimentoCobranca(fin, "P1"), "em_analise");
+  assert.equal(financeiro.impedimentoCobranca(fin, "P2"), null);
+
+  financeiro.bloquearCobranca(fin, "P1", false);
+  const nova = financeiro.criarCobranca(fin, { finalidade: "servico", objetoId: "P1", valor: 19000, pagadorId: "conta-0002", recebedorId: "h4",
+    fechamentoId: primeiro.fechamento.id, em: NOV30 + MIN, venceEm: NOV30 + 16 * MIN }).cobranca;
+  for (const cobranca of [nova, segundo.cobranca]) {
+    const em = NOV30 + 2 * MIN;
+    assert.equal(financeiro.solicitarPagamento(fin, { cobrancaId: cobranca.id, pagadorId: cobranca.pagadorId, em }).ok, true);
+    financeiro.eventoProvedor(fin, { id: `confirmar-${cobranca.id}`, tipo: "pagamento_confirmado", cobrancaId: cobranca.id, valor: cobranca.valor, em });
+    financeiro.eventoProvedor(fin, { id: `liquidar-${cobranca.id}`, tipo: "liquidado", cobrancaId: cobranca.id, em });
+  }
+  const repasse1 = financeiro.repasseDoPedido(fin, "P1");
+  const repasse2 = financeiro.repasseDoPedido(fin, "P2");
+  financeiro.bloquearRepasse(fin, "P1", true, "divergencia_valor");
+  assert.equal(repasse1.estado, "bloqueado");
+  assert.equal(repasse2.estado, "pendente");
+  financeiro.eventoProvedor(fin, { id: "repasse-P2", tipo: "repasse_confirmado", repasseId: repasse2.id, valor: 16150, em: NOV30 + 3 * MIN });
+  assert.deepEqual(fin.lancamentos.filter((l) => l.tipo === "repasse").map((l) => [l.pedidoId, l.repasseId, l.valor]), [["P2", repasse2.id, 16150]]);
 });
 
 test("competência fixa: serviço aprovado em 30/11 fica em novembro mesmo com nota em dezembro", () => {
