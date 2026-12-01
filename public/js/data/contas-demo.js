@@ -62,18 +62,18 @@
     }),
     // V5 (D8): clientes complementares dos outros dois recortes, com conta e um serviço anterior.
     helena: Object.freeze({
-      id: "helena", tipo: "cliente", nomePerfil: "Helena Krause", numero: "0005", genero: "f", descricao: "Cliente com conta, Timbó", recorte: "SC",
+      id: "helena", tipo: "cliente", nomePerfil: "Helena Martins", numero: "0005", genero: "f", descricao: "Cliente com conta, Timbó", recorte: "SC",
       conta: Object.freeze({
-        nome: "Helena Krause", regiao: TIMBO, preferencias: Object.freeze({ periodo: "manha" }), lembrarPreferencias: true, email: "helena.krause@exemplo.test",
+        nome: "Helena Martins", regiao: TIMBO, preferencias: Object.freeze({ periodo: "manha" }), lembrarPreferencias: true, email: "helena.martins@exemplo.test",
         historico: Object.freeze([
           Object.freeze({ problemaId: "torneira", detalhes: ["lugar:cozinha"], profissionalId: "h1", diasAtras: 21, hora: "09:00", valorFinal: 180, avaliacao: 5 }),
         ]),
       }),
     }),
     otavio: Object.freeze({
-      id: "otavio", tipo: "cliente", nomePerfil: "Otávio Lemos", numero: "0006", genero: "m", descricao: "Cliente com conta, Curitiba", recorte: "PR",
+      id: "otavio", tipo: "cliente", nomePerfil: "Otávio Moreira", numero: "0006", genero: "m", descricao: "Cliente com conta, Curitiba", recorte: "PR",
       conta: Object.freeze({
-        nome: "Otávio Lemos", regiao: CURITIBA, preferencias: Object.freeze({ periodo: null }), lembrarPreferencias: false, email: "otavio.lemos@exemplo.test",
+        nome: "Otávio Moreira", regiao: CURITIBA, preferencias: Object.freeze({ periodo: null }), lembrarPreferencias: false, email: "otavio.moreira@exemplo.test",
         historico: Object.freeze([
           Object.freeze({ problemaId: "tomada", detalhes: ["lugar:sala"], profissionalId: "e4", diasAtras: 30, hora: "14:00", valorFinal: 195, avaliacao: null }),
         ]),

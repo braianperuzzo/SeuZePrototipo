@@ -79,7 +79,7 @@
   }
 
   const lista = Object.freeze([
-    pessoa("h1", "Ana Ribeiro", "hidraulica", 0, { especialidades: ["torneiras", "registros", "vazamentos"], preco: 180, avaliacao: 4.8, servicos: 52, anos: 9, genero: "f" }),
+    pessoa("h1", "Ana Paula Ribeiro", "hidraulica", 0, { especialidades: ["torneiras", "registros", "vazamentos"], preco: 180, avaliacao: 4.8, servicos: 52, anos: 9, genero: "f" }),
     pessoa("h2", "Joana Prado", "hidraulica", 1, { especialidades: ["torneiras", "entupimentos", "descargas", "chuveiros"], preco: 175, avaliacao: 4.7, servicos: 64, anos: 11, genero: "f" }),
     pessoa("h3", "Rui Avelar", "hidraulica", 2, { especialidades: ["vazamentos", "registros", "chuveiros", "torneiras"], preco: 205, avaliacao: 4.6, servicos: 38, anos: 7, genero: "m", resposta: "recusa" }),
     pessoa("h4", "Lia Nunes", "hidraulica", 3, { especialidades: ["torneiras", "registros", "descargas", "vazamentos"], preco: 190, avaliacao: 4.9, servicos: 87, anos: 13, genero: "f", ajustes: { 3: ["09:00", "10:30", "13:30", "16:30"] } }),
@@ -89,7 +89,7 @@
     pessoa("e1", "Nina Valim", "eletricidade", 0, { especialidades: ["iluminacao", "tomadas", "interruptores"], preco: 185, avaliacao: 4.8, servicos: 71, anos: 10, genero: "f" }),
     pessoa("e2", "Ivo Melo", "eletricidade", 1, { especialidades: ["quadros", "tomadas", "chuveiros"], preco: 210, avaliacao: 4.6, servicos: 49, anos: 12, genero: "m", resposta: "recusa" }),
     pessoa("e3", "Caio Duarte", "eletricidade", 2, { especialidades: ["chuveiros", "tomadas", "ventiladores", "iluminacao"], preco: 170, avaliacao: 4.7, servicos: 33, anos: 6, genero: "m" }),
-    pessoa("e4", "Rita Souto", "eletricidade", 3, { especialidades: ["iluminacao", "ventiladores", "interruptores"], preco: 195, avaliacao: 4.9, servicos: 112, anos: 16, genero: "f" }),
+    pessoa("e4", "Rita de Cássia Souza", "eletricidade", 3, { especialidades: ["iluminacao", "ventiladores", "interruptores"], preco: 195, avaliacao: 4.9, servicos: 112, anos: 16, genero: "f" }),
     pessoa("e5", "Davi Lacerda", "eletricidade", 4, { especialidades: ["quadros", "chuveiros", "interruptores", "tomadas"], preco: 225, avaliacao: 4.8, servicos: 95, anos: 18, genero: "m", resposta: "outro_horario" }),
     pessoa("e6", "Lúcia Faria", "eletricidade", 5, { especialidades: ["tomadas", "interruptores", "iluminacao", "chuveiros"], preco: 165, avaliacao: 4.6, servicos: 27, anos: 5, genero: "f" }),
     pessoa("r1", "Dora Lima", "reparos", 0, { especialidades: ["fixacao", "portas"], preco: 160, avaliacao: 4.7, servicos: 58, anos: 8, genero: "f" }),

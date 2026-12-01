@@ -791,7 +791,7 @@ test("A03: duas contas escolhem a mesma vaga em abas diferentes e só uma conseg
   await abrir(async (pagina, contexto) => {
     await cenario(pagina, "Demonstração principal");
     const outra = await abrirSegundaAba(pagina, contexto);
-    await controleDemo(outra, /^Helena Krause/);
+    await controleDemo(outra, /^Helena Martins/);
     const texto = "Minha torneira da cozinha está pingando, amanhã à tarde, no Centro de Caxias do Sul";
     await digitar(pagina, texto);
     await digitar(outra, texto);
@@ -804,7 +804,7 @@ test("A03: duas contas escolhem a mesma vaga em abas diferentes e só uma conseg
     assert.equal(enviados.length, 1);
     await controleDemo(pagina, /^Lia Nunes/);
     await tocar(pagina, "Aceitar");
-    const titular = enviados[0].clienteId === "conta-0002" ? /^Mariana Alves/ : /^Helena Krause/;
+    const titular = enviados[0].clienteId === "conta-0002" ? /^Mariana Alves/ : /^Helena Martins/;
     await controleDemo(pagina, titular);
     await tocar(pagina, "Confirmar");
     const reservas = await pagina.evaluate(() => window.SeuZe.app.sessao().pedidos.filter((p) => p.estado === "reserved"));
