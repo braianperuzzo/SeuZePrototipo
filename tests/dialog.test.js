@@ -173,6 +173,25 @@ test("cliente novo: mensagem de referência até a confirmação em 6 ações e 
   assert.ok(c.ze().length <= 6, `mensagens do Seu Zé: ${c.ze().length}`);
 });
 
+test("boas-vindas e direcionamento distinguem os canais sem trocar a perspectiva", () => {
+  const boasVindasCliente = new Conversa();
+  boasVindasCliente.texto("Oi");
+  assert.match(boasVindasCliente.textos().join(" "), /Canal para contratar serviços/);
+
+  const cliente = new Conversa();
+  cliente.texto("quero trabalhar como profissional");
+  assert.match(cliente.textos().join(" "), /Para prestar serviços, abra Demo ▾ e selecione Profissional/);
+  assert.equal(cliente.sessao.aparelho.perspectiva, "cliente");
+
+  const profissional = new Conversa();
+  profissional.executar({ tipo: "sistema", acao: "perspectiva", perspectiva: "profissional" });
+  profissional.texto("Oi", "profissional");
+  assert.match(profissional.textos("profissional").join(" "), /Este é o canal para profissionais prestadores de serviços/);
+  profissional.texto("preciso arrumar uma torneira", "profissional");
+  assert.match(profissional.textos("profissional").join(" "), /Este canal é para prestadores.*selecione Cliente/);
+  assert.equal(profissional.sessao.aparelho.perspectiva, "profissional");
+});
+
 test("recorrente com sessão válida: 3 ações e até 4 mensagens, saudação na própria mensagem de opções", () => {
   const c = new Conversa(QUARTA, "mariana");
   c.texto(REFERENCIA);
