@@ -951,7 +951,7 @@ test("perfil comercial e lista de conversas com a prévia do pedido", async () =
     await pagina.evaluate(() => window.SeuZe.app.sessao());
     await controleDemo(pagina, "Reiniciar interface");
     await botao(pagina, "Voltar para as conversas").click();
-    assert.match(await pagina.getByRole("button", { name: /^Seu Zé \| Cliente\./ }).innerText(), /Pedido aguardando a Lia/);
+    assert.match(await pagina.getByRole("button", { name: /^Seu Zé\./ }).innerText(), /Pedido aguardando a Lia/);
   }, { busca: QUARTA });
 });
 
@@ -1620,7 +1620,7 @@ for (const sistema of ["light", "dark"]) {
         await pagina.locator("#perfil").getByRole("button", { name: "Voltar à conversa" }).click();
         await botao(pagina, "Voltar para as conversas").click();
         assert.equal(await pagina.evaluate(() => getComputedStyle(document.querySelector("#tela-lista")).backgroundColor), esperado.flow, `${modo}: lista de conversas`);
-        await pagina.getByRole("button", { name: /^Seu Zé \| Cliente\./ }).click();
+        await pagina.getByRole("button", { name: /^Seu Zé\./ }).click();
       }
       await abrirPainel(pagina);
       await (await demo.botao(pagina, "Escuro")).click();

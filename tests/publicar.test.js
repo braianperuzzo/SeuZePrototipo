@@ -138,8 +138,8 @@ test("publica a origin/main com a versão real; a segunda publicação guarda a 
   assert.match(readFileSync(join(destino, "js", "versao.js"), "utf8"), new RegExp(`SEUZE_VERSAO = "${versao1}"`));
   assert.ok(existsSync(join(destino, "index.html")));
   const manifesto = readFileSync(join(destino, "SHA256SUMS"), "utf8");
-  assert.match(manifesto, /^[a-f0-9]{64}  \.\/index\.html$/m);
-  assert.match(manifesto, /^[a-f0-9]{64}  \.\/js\/versao\.js$/m);
+  assert.match(manifesto, /^[a-f0-9]{64} [ *]\.\/index\.html$/m);
+  assert.match(manifesto, /^[a-f0-9]{64} [ *]\.\/js\/versao\.js$/m);
   assert.doesNotMatch(manifesto, /SHA256SUMS|publicado-pelo-script/);
   assert.equal(readFileSync(join(destino, ".publicado-pelo-script"), "utf8").trim(), "seuze-publicado");
 
