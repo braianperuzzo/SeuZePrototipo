@@ -1438,44 +1438,74 @@ test("Encerrar teste apaga tudo, inclusive o tema e o que foi digitado, e volta 
 test("controles compactos acessíveis pelo teclado: Demo abre, foco entra no painel, Esc fecha e devolve o foco", async () => {
   await abrir(async (pagina) => {
     const demo = pagina.locator("#barra-demo-abrir");
+    const menu = painel(pagina);
+    const avancado = menu.locator("#demo-avancado");
+
+    async function abrirPeloTeclado() {
+      await demo.focus();
+      await pagina.keyboard.press("Enter");
+      await menu.waitFor();
+      assert.equal(await demo.getAttribute("aria-expanded"), "true");
+      assert.ok(await pagina.evaluate(() =>
+        document.querySelector("#demo-painel").contains(document.activeElement)
+      ));
+    }
+
+    async function abrirFerramentas() {
+      if (!(await avancado.evaluate(el => el.open))) {
+        await avancado.locator("summary").focus();
+        await pagina.keyboard.press("Enter");
+      }
+      assert.equal(await avancado.evaluate(el => el.open), true);
+    }
+
+    async function escolher(nome, perspectiva) {
+      await menu.getByRole("button", { name: nome, exact: true }).focus();
+      await pagina.keyboard.press("Enter");
+      assert.equal(await pagina.evaluate(() => window.SeuZe.app.perspectiva()), perspectiva);
+      await menu.waitFor({ state: "hidden" });
+    }
+
     assert.equal(await demo.getAttribute("aria-haspopup"), "dialog");
-    await demo.focus();
-    await pagina.keyboard.press("Enter");
-    await painel(pagina).waitFor();
-    assert.equal(await demo.getAttribute("aria-expanded"), "true");
-    assert.ok(await pagina.evaluate(() => document.querySelector("#demo-painel").contains(document.activeElement)), "foco dentro do painel");
-    assert.equal(await painel(pagina).getAttribute("aria-labelledby"), "demo-painel-titulo");
-    for (const rotulo of ["Cliente", "Profissional", "Operação", "Claro", "Escuro", "Automático"]) {
-      assert.ok(["true", "false"].includes(await painel(pagina).getByRole("button", { name: rotulo, exact: true }).getAttribute("aria-pressed")), `${rotulo} com estado`);
+    await abrirPeloTeclado();
+    assert.equal(await menu.getAttribute("aria-labelledby"), "demo-painel-titulo");
+
+    for (const nome of ["Cliente", "Profissional", "Claro", "Escuro", "Automático"]) {
+      assert.ok(["true", "false"].includes(await menu.getByRole("button", { name: nome, exact: true }).getAttribute("aria-pressed")));
     }
-    for (const rotulo of ["Restaurar demonstração", "Encerrar teste"]) {
-      assert.ok(await painel(pagina).getByRole("button", { name: rotulo, exact: true }).isVisible(), `${rotulo} visível`);
+
+    for (const nome of ["Restaurar demonstração", "Encerrar teste"]) {
+      assert.ok(await menu.getByRole("button", { name: nome, exact: true }).isVisible());
     }
-    assert.ok(await painel(pagina).getByLabel("Buscar por nome").isVisible());
-    const avancado = painel(pagina).locator("#demo-avancado");
-    assert.equal(await avancado.evaluate((el) => el.open), false, "ferramentas avançadas recolhidas por padrão");
-    assert.equal(await painel(pagina).getByRole("button", { name: /^Demonstração principal/ }).isVisible(), false, "cenários recolhidos por padrão");
-    assert.equal(await painel(pagina).getByRole("button", { name: "Avançar 24 h", exact: true }).isVisible(), false, "relógio recolhido por padrão");
-    assert.equal(await painel(pagina).getByRole("button", { name: "Exportar eventos (CSV)", exact: true }).isVisible(), false, "exportação recolhida por padrão");
-    await avancado.locator("summary").focus();
-    await pagina.keyboard.press("Enter");
-    assert.equal(await avancado.evaluate((el) => el.open), true, "ferramentas avançadas abrem pelo teclado");
-    assert.ok(await painel(pagina).getByRole("button", { name: /^Demonstração principal/ }).isVisible());
-    assert.ok(await painel(pagina).getByRole("button", { name: "Exportar eventos (CSV)", exact: true }).isVisible());
-    await painel(pagina).getByRole("button", { name: "Profissional", exact: true }).focus();
-    await pagina.keyboard.press("Enter");
-    assert.equal(await pagina.evaluate(() => window.SeuZe.app.perspectiva()), "profissional");
-    await painel(pagina).getByRole("button", { name: "Operação", exact: true }).focus();
-    await pagina.keyboard.press("Enter");
-    assert.equal(await pagina.evaluate(() => window.SeuZe.app.perspectiva()), "operacao");
+
+    assert.ok(await menu.getByLabel("Buscar por nome").isVisible());
+    assert.equal(await avancado.evaluate(el => el.open), false);
+
+    for (const nome of ["Operação", "Avançar 24 h", "Exportar eventos (CSV)", /^Demonstração principal/]) {
+      assert.equal(await menu.getByRole("button", { name: nome, exact: typeof nome === "string" }).isVisible(), false);
+    }
+
+    await abrirFerramentas();
+
+    assert.ok(await menu.getByRole("button", { name: /^Demonstração principal/ }).isVisible());
+    assert.ok(await menu.getByRole("button", { name: "Exportar eventos (CSV)", exact: true }).isVisible());
+    assert.ok(["true", "false"].includes(await menu.getByRole("button", { name: "Operação", exact: true }).getAttribute("aria-pressed")));
+
+    await escolher("Profissional", "profissional");
+
+    await abrirPeloTeclado();
+    await abrirFerramentas();
+    await escolher("Operação", "operacao");
     assert.ok(await pagina.locator("#tela-operacao").isVisible());
-    await painel(pagina).getByRole("button", { name: "Cliente", exact: true }).focus();
-    await pagina.keyboard.press("Enter");
-    assert.equal(await pagina.evaluate(() => window.SeuZe.app.perspectiva()), "cliente");
+
+    await abrirPeloTeclado();
+    await escolher("Cliente", "cliente");
+
+    await abrirPeloTeclado();
     await pagina.keyboard.press("Escape");
-    await painel(pagina).waitFor({ state: "hidden" });
-    assert.equal(await painel(pagina).isVisible(), false);
-    assert.equal(await pagina.evaluate(() => document.activeElement.id), "barra-demo-abrir", "foco volta ao botão Demo");
+    await menu.waitFor({ state: "hidden" });
+    assert.equal(await menu.isVisible(), false);
+    assert.equal(await pagina.evaluate(() => document.activeElement.id), "barra-demo-abrir");
     assert.equal(await demo.getAttribute("aria-expanded"), "false");
   }, { busca: QUARTA });
 });
