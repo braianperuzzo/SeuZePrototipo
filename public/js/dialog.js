@@ -2502,7 +2502,7 @@
         const regiao = sugestao.regioes[0] && ctx.catalogo.regioes[sugestao.regioes[0]];
         const periodo = sugestao.periodos[0] === "manha" ? " de manhã" : sugestao.periodos[0] === "tarde" ? " à tarde" : "";
         const local = regiao ? ` em ${regiao.nome}${periodo}` : "";
-        ze(ctx, `${prefixo}Para prestar serviços${local}, abra Demo ▾ e selecione Profissional no painel.`);
+        ze(ctx, `${prefixo}Para prestar serviços${local}, abra Menu de Demonstração ▾ e selecione Profissional no painel.`);
         return true;
       }
       case "saudacao": {
@@ -4187,7 +4187,7 @@
     ctx.s.proIniciada = true;
     const conta = contaPro(ctx);
     if (querContratarServico(normal)) {
-      proMsg(ctx, proId, "Este canal é para prestadores. Para contratar um serviço residencial, abra Demo ▾ e selecione Cliente no painel.");
+      proMsg(ctx, proId, "Este canal é para prestadores. Para contratar um serviço residencial, abra Menu de Demonstração ▾ e selecione Cliente no painel.");
       return;
     }
     if (analise.tipos.includes("cadastro_profissional") || (!conta && /\btrabalho com\b/.test(normal) && analise.campos.regiao)) {
