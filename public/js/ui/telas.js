@@ -34,7 +34,7 @@
   };
   const CANAIS = {
     cliente: {
-      nome: "Seu Zé | Cliente",
+      nome: "Seu Zé",
       tipo: "Atendimento ao cliente",
       descricao: "Canal para contratar serviços residenciais. Conte o que precisa, onde e quando, e o Seu Zé ajuda a encontrar um profissional.",
       categoria: "Serviços domésticos",
