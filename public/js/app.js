@@ -189,7 +189,7 @@
     botao.type = "button";
     botao.className = "aviso-demo";
     // V5: orientação inicial única; a conversa não repete o aviso.
-    botao.textContent = "Ambiente de avaliação. Use dados inventados. Aqui não há contratação nem pagamento real. Toque para saber mais.";
+    botao.textContent = "Demonstração acadêmica. Use dados inventados; serviços e pagamentos não são reais. Toque para saber mais.";
     botao.addEventListener("click", () => abrirPerfil(botao));
     linha.appendChild(botao);
     return linha;
@@ -1168,7 +1168,7 @@
     aprovar: () => processar(store.entrada({ tipo: "demo", acao: "aprovar_cadastro" })),
     ocupar: () => {
       store.entrada({ tipo: "demo", acao: "ocupar_horario" });
-      ui.folhas.aviso("Horário ocupado por outro cliente (simulado).");
+      ui.folhas.aviso("Esse horário ficou indisponível. Escolha outro para continuar.");
       atualizarDemo();
     },
     carregarCenario,
