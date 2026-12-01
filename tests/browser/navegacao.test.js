@@ -18,7 +18,7 @@ const urlArquivo = pathToFileURL(resolve(publico, "index.html")).href;
 const prefixo = "/prototipo/";
 const tipos = new Map([
   [".html", "text/html; charset=utf-8"], [".css", "text/css; charset=utf-8"], [".js", "text/javascript; charset=utf-8"],
-  [".svg", "image/svg+xml"], [".webp", "image/webp"], [".png", "image/png"], [".woff2", "font/woff2"],
+  [".svg", "image/svg+xml"], [".webp", "image/webp"], [".png", "image/png"], [".jpg", "image/jpeg"], [".woff2", "font/woff2"],
 ]);
 const QUARTA = "?relogio=2026-12-02T10:00";
 
@@ -333,7 +333,7 @@ test("abertura vazia: sem permissões, sem erros, sem rede externa, campo pronto
   await abrir(async (pagina) => {
     assert.equal(await pagina.locator("#mensagens .linha").count(), 0);
     assert.equal(await pagina.locator("#mensagens .separador").count(), 0, "sem separador com a conversa vazia");
-    assert.equal(await pagina.locator(".contato-nome").innerText(), "Seu Zé");
+    assert.equal(await pagina.locator(".contato-nome").innerText(), "Seu Zé | Cliente");
     assert.equal(await pagina.locator("#contato-status").innerText(), "Conta comercial");
     assert.ok(await pagina.locator("#campo").isVisible());
     assert.deepEqual(await pagina.evaluate(() => window.__permissoes), []);
@@ -868,7 +868,7 @@ test("localização concedida: só a precisão aparece e nada de coordenadas", a
 test("perfil comercial e lista de conversas com a prévia do pedido", async () => {
   await abrir(async (pagina) => {
     await cenario(pagina, "Retomada depois de recarregar");
-    await botao(pagina, "Dados de Seu Zé").click();
+    await botao(pagina, "Dados de Seu Zé | Cliente").click();
     const perfil = pagina.locator("#perfil");
     await verTextoEm(perfil, "Quando precisar, a equipe da ZeTech entra na conversa; nesta demonstração, as mensagens da equipe também são simuladas.");
     await verTextoEm(perfil, "Mensagens, fotos, áudios e ponto de referência não são guardados.");
@@ -881,7 +881,7 @@ test("perfil comercial e lista de conversas com a prévia do pedido", async () =
     await pagina.evaluate(() => window.SeuZe.app.sessao());
     await controleDemo(pagina, "Reiniciar interface");
     await botao(pagina, "Voltar para as conversas").click();
-    assert.match(await pagina.getByRole("button", { name: /^Seu Zé\./ }).innerText(), /Pedido aguardando a Lia/);
+    assert.match(await pagina.getByRole("button", { name: /^Seu Zé \| Cliente\./ }).innerText(), /Pedido aguardando a Lia/);
   }, { busca: QUARTA });
 });
 
@@ -1036,10 +1036,42 @@ test("opções e saudação cabem juntas em 375 x 812 sem rolar o conteúdo das 
   }, { busca: QUARTA });
 });
 
+test("identifica corretamente os canais, as imagens e o perfil no celular e no desktop", async () => {
+  for (const largura of [375, 1280]) {
+    await abrir(async (pagina) => {
+      const cabecalho = pagina.locator(".contato-nome");
+      const avatar = pagina.locator(".avatar-cabecalho");
+      await avatar.evaluate((imagem) => imagem.decode());
+      assert.equal(await cabecalho.innerText(), "Seu Zé | Cliente");
+      assert.match(await avatar.getAttribute("src"), /seu-ze-192\.webp$/);
+
+      await controleDemo(pagina, "Profissional");
+      await avatar.evaluate((imagem) => imagem.decode());
+      assert.equal(await cabecalho.innerText(), "Seu Zé | Profissional");
+      assert.match(await avatar.getAttribute("src"), /seu-ze-profissional-192\.jpg$/);
+
+      await pagina.locator('[data-acao="perfil"]').click();
+      const perfil = pagina.locator("#perfil");
+      await perfil.getByRole("heading", { name: "Seu Zé | Profissional" }).waitFor();
+      const avatarPerfil = perfil.locator(".avatar-perfil");
+      await avatarPerfil.evaluate((imagem) => imagem.decode());
+      assert.match(await avatarPerfil.getAttribute("src"), /seu-ze-profissional-512\.jpg$/);
+      assert.equal(await perfil.locator(".perfil-tipo").innerText(), "Atendimento ao profissional");
+      await perfil.getByRole("button", { name: "Voltar à conversa" }).click();
+
+      await controleDemo(pagina, "Cliente");
+      await avatar.evaluate((imagem) => imagem.decode());
+      assert.equal(await cabecalho.innerText(), "Seu Zé | Cliente");
+      assert.match(await avatar.getAttribute("src"), /seu-ze-192\.webp$/);
+      assert.equal(await pagina.evaluate(() => document.documentElement.scrollWidth), largura, "sem rolagem horizontal");
+    }, { largura, altura: 812 });
+  }
+});
+
 test("abre por subdiretório HTTP com caminhos relativos e mostra a versão local", async () => {
   await abrir(async (pagina) => {
     await digitar(pagina, "Oi");
-    await verTexto(pagina, "Oi! Eu sou o Seu Zé");
+    await verTexto(pagina, "Canal para contratar serviços");
     const avatar = await pagina.locator(".avatar-cabecalho").evaluate((imagem) => ({ largura: imagem.naturalWidth, src: imagem.getAttribute("src") }));
     assert.ok(avatar.largura > 0, "avatar carregado");
     assert.match(avatar.src, /seu-ze-192\.webp$/, "avatar do personagem, não o monograma");
@@ -1402,12 +1434,12 @@ for (const sistema of ["light", "dark"]) {
         await flow(pagina).getByRole("button", { name: "Fechar" }).click();
         await pagina.waitForFunction(() => !document.querySelector("#flow").open);
         await esperarRespostas(pagina);
-        await botao(pagina, "Dados de Seu Zé").click();
+        await botao(pagina, "Dados de Seu Zé | Cliente").click();
         assert.equal(await pagina.evaluate(() => getComputedStyle(document.querySelector("#perfil")).backgroundColor), esperado.perfil, `${modo}: perfil`);
         await pagina.locator("#perfil").getByRole("button", { name: "Voltar à conversa" }).click();
         await botao(pagina, "Voltar para as conversas").click();
         assert.equal(await pagina.evaluate(() => getComputedStyle(document.querySelector("#tela-lista")).backgroundColor), esperado.flow, `${modo}: lista de conversas`);
-        await pagina.getByRole("button", { name: /^Seu Zé\./ }).click();
+        await pagina.getByRole("button", { name: /^Seu Zé \| Cliente\./ }).click();
       }
       await abrirPainel(pagina);
       await painel(pagina).getByRole("button", { name: "Escuro", exact: true }).click();

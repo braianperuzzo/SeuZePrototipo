@@ -24,8 +24,31 @@
       icones: ["assets/avatar/favicon-32.png", "assets/avatar/favicon-192.png"],
       descricao: "Seu Zé, personagem da ZeTech: senhor sorridente de barba grisalha e camisa polo verde",
     },
+    profissional: {
+      pequeno: "assets/avatar/seu-ze-profissional-192.jpg",
+      medio: "assets/avatar/seu-ze-profissional-512.jpg",
+      grande: "assets/avatar/seu-ze-profissional-1024.jpg",
+      icones: ["assets/avatar/seu-ze-profissional-32.png", "assets/avatar/seu-ze-profissional-192.png"],
+      descricao: "Seu Zé, atendimento ao profissional",
+    },
+  };
+  const CANAIS = {
+    cliente: {
+      nome: "Seu Zé | Cliente",
+      tipo: "Atendimento ao cliente",
+      descricao: "Canal para contratar serviços residenciais. Conte o que precisa, onde e quando, e o Seu Zé ajuda a encontrar um profissional.",
+      categoria: "Serviços domésticos",
+    },
+    profissional: {
+      nome: "Seu Zé | Profissional",
+      tipo: "Atendimento ao profissional",
+      descricao: "Canal para prestadores de serviços residenciais. Aqui você recebe pedidos de clientes e acompanha o atendimento.",
+      categoria: "Prestadores de serviços residenciais",
+    },
   };
   let avatarAtual = AVATAR.personagem;
+  let canalAtual = "cliente";
+  let personagemDisponivel = true;
 
   function fonteDe(imagem, origem) {
     if (imagem.classList.contains("avatar-grande")) return origem.grande;
@@ -43,13 +66,36 @@
   // Ponto de troca: AVATAR = "personagem" usa as imagens do personagem; se não carregarem, o monograma.
   function configurarAvatar(config) {
     if (config.AVATAR !== "personagem") {
-      aplicarAvatar(AVATAR.monograma);
+      personagemDisponivel = false;
+      configurarCanal(canalAtual);
       return;
     }
     const sonda = new Image();
-    sonda.addEventListener("load", () => aplicarAvatar(AVATAR.personagem));
-    sonda.addEventListener("error", () => aplicarAvatar(AVATAR.monograma));
+    sonda.addEventListener("load", () => {
+      personagemDisponivel = true;
+      configurarCanal(canalAtual);
+    });
+    sonda.addEventListener("error", () => {
+      personagemDisponivel = false;
+      configurarCanal(canalAtual);
+    });
     sonda.src = AVATAR.personagem.pequeno;
+  }
+
+  function configurarCanal(perspectiva) {
+    canalAtual = perspectiva === "profissional" ? "profissional" : "cliente";
+    const canal = CANAIS[canalAtual];
+    aplicarAvatar(personagemDisponivel
+      ? (canalAtual === "profissional" ? AVATAR.profissional : AVATAR.personagem)
+      : AVATAR.monograma);
+    const nome = document.querySelector(".contato-nome");
+    const contato = document.querySelector(".contato");
+    const conversa = document.getElementById("tela-conversa");
+    const titulo = conversa && conversa.querySelector("h1");
+    if (nome) nome.textContent = canal.nome;
+    if (contato) contato.setAttribute("aria-label", `Dados de ${canal.nome}`);
+    if (conversa) conversa.setAttribute("aria-label", `Conversa com ${canal.nome}`);
+    if (titulo) titulo.textContent = `Conversa com ${canal.nome}`;
   }
 
   function imagemAvatar(classe, tamanho) {
@@ -76,12 +122,12 @@
     botao.appendChild(imagemAvatar("avatar-lista", 48));
     const textos = el("span", "item-conversa-textos");
     const topo = el("span", "item-conversa-topo");
-    topo.appendChild(el("span", "item-conversa-nome", "Seu Zé"));
+    topo.appendChild(el("span", "item-conversa-nome", CANAIS[canalAtual].nome));
     topo.appendChild(el("span", "item-conversa-hora", resumo.hora || ""));
     textos.appendChild(topo);
     textos.appendChild(el("span", "item-conversa-ultima", resumo.texto || "Toque para conversar"));
     botao.appendChild(textos);
-    botao.setAttribute("aria-label", `Seu Zé. ${resumo.texto || "Sem mensagens"}${resumo.hora ? `, ${resumo.hora}` : ""}`);
+    botao.setAttribute("aria-label", `${CANAIS[canalAtual].nome}. ${resumo.texto || "Sem mensagens"}${resumo.hora ? `, ${resumo.hora}` : ""}`);
     botao.addEventListener("click", () => {
       lista.hidden = true;
       conversa.hidden = false;
@@ -122,16 +168,17 @@
     caixa.appendChild(topo);
 
     const identidade = bloco("perfil-identidade");
+    const canal = CANAIS[canalAtual];
     const ampliar = el("button", "perfil-avatar");
     ampliar.type = "button";
-    ampliar.setAttribute("aria-label", "Ampliar foto do perfil");
+    ampliar.setAttribute("aria-label", `Ampliar foto do perfil de ${canal.nome}`);
     ampliar.appendChild(imagemAvatar("avatar-perfil", 132));
     ampliar.addEventListener("click", () => ui.folhas.visualizar(avatarAtual.grande, avatarAtual.descricao, ampliar));
     identidade.appendChild(ampliar);
-    const titulo = el("h2", "perfil-nome", "Seu Zé");
+    const titulo = el("h2", "perfil-nome", canal.nome);
     titulo.id = "perfil-titulo";
     identidade.appendChild(titulo);
-    identidade.appendChild(el("p", "perfil-tipo", "Conta comercial"));
+    identidade.appendChild(el("p", "perfil-tipo", canal.tipo));
     const acoes = el("div", "perfil-acoes");
     acoes.appendChild(acaoPerfil("ligar", "Áudio", () => ui.folhas.aviso("Chamadas não estão disponíveis nesta demonstração.")));
     acoes.appendChild(acaoPerfil("video", "Vídeo", () => ui.folhas.aviso("Chamadas não estão disponíveis nesta demonstração.")));
@@ -140,12 +187,12 @@
     caixa.appendChild(identidade);
 
     const descricao = bloco();
-    descricao.appendChild(el("p", "perfil-descricao", "Te ajudo a contratar encanador, eletricista e pequenos reparos pelo WhatsApp."));
+    descricao.appendChild(el("p", "perfil-descricao", canal.descricao));
     const categoria = el("p", "perfil-linha");
     const iconeCategoria = el("span", "perfil-linha-icone");
     ui.icone(iconeCategoria, "loja");
     categoria.appendChild(iconeCategoria);
-    categoria.appendChild(el("span", null, "Serviços domésticos"));
+    categoria.appendChild(el("span", null, canal.categoria));
     descricao.appendChild(categoria);
     caixa.appendChild(descricao);
 
@@ -207,5 +254,5 @@
     ui.folhas.abrir(dialogo, caixa, origem, voltar);
   }
 
-  ui.telas = { AVATAR, configurarAvatar, aplicarAvatar, status, mostrarLista, abrirPerfil, imagemAvatar };
+  ui.telas = { AVATAR, CANAIS, configurarAvatar, configurarCanal, aplicarAvatar, status, mostrarLista, abrirPerfil, imagemAvatar };
 })(globalThis);

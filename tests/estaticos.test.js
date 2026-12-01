@@ -160,7 +160,7 @@ test("nenhum material privado, credencial ou dado pessoal no repositório public
     assert.doesNotMatch(texto, /[\w.+-]+@(gmail|hotmail|outlook|yahoo|fiap)\.[a-z.]+/i, `${nome(arquivo)}: e-mail`);
   }
   const extensoes = arquivos(publico, () => true).map((caminho) => caminho.split(".").pop());
-  assert.ok(extensoes.every((extensao) => ["html", "css", "js", "svg", "png", "webp", "woff2", "txt"].includes(extensao)), `tipos publicados: ${[...new Set(extensoes)]}`);
+  assert.ok(extensoes.every((extensao) => ["html", "css", "js", "svg", "png", "jpg", "webp", "woff2", "txt"].includes(extensao)), `tipos publicados: ${[...new Set(extensoes)]}`);
 });
 
 test("ordem dos scripts respeita as dependências", () => {
