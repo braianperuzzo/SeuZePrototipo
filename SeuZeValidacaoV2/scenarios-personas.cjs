@@ -4,7 +4,7 @@ const personas = require("./personas.cjs");
 const original = require("./scenarios.cjs");
 const PASSWORD = "teste2026x";
 const REF = "Oi, preciso de um encanador para consertar uma torneira que está pingando. Moro no Centro de Caxias do Sul e queria amanhã à tarde.";
-const names = { bruno: "Bruno Lima", mariana: "Mariana Alves", helena: "Helena Krause", otavio: "Otávio Lemos", carlos: "Carlos Mendes", lia: "Lia Nunes", joana: "Joana Prado", ana: "Ana Ribeiro", nina: "Nina Valim", rita: "Rita Souto" };
+const names = { bruno: "Bruno Lima", mariana: "Mariana Alves", helena: "Helena Martins", otavio: "Otávio Moreira", carlos: "Carlos Mendes", lia: "Lia Nunes", joana: "Joana Prado", ana: "Ana Paula Ribeiro", nina: "Nina Valim", rita: "Rita de Cássia Souza" };
 const values = value => Object.values(value || {});
 const button = (h, name, scope = h.page) => scope.getByRole("button", { name, exact: typeof name === "string" }).last();
 const visible = (h, name, scope) => button(h, name, scope).isVisible();
@@ -229,7 +229,7 @@ async function journey(h, { newCustomer = false, dispute = false, guaranteeProbe
 
 module.exports = [
   attach("C01", "Primeira contratação até pagamento e avaliação", ["A01","A08","A11"], [], "Bruno sem conta; jornada integral com cadastro, sem pedido preparado", async h => { await journey(h, { newCustomer: true }); }),
-  attach("C02", "Contratação recorrente e hipótese financeira na reserva", ["A01","A05"], ["M01"], "Mariana com conta e histórico de origem semente; pedido novo começa pela mensagem", async h => { await journey(h, { guaranteeProbe: true }); }),
+  attach("C02", "Contratação recorrente e hipótese financeira na reserva", ["A01","A05"], ["M01"], "Mariana com conta e histórico inicial; pedido novo começa pela mensagem", async h => { await journey(h, { guaranteeProbe: true }); }),
 
   attach("C03", "Canal e atendimento em Timbó depois das 15h", ["A07","A09"], ["M02"], "Helena, conta fictícia existente em SC; nenhuma contratação nova preparada", async h => {
     await start(h, "helena");
@@ -344,7 +344,7 @@ module.exports = [
     await h.step("Pedir Joana e cadastrar a contratante fictícia", "Pedido de R$ 175 ainda aguarda resposta", async () => {
       await h.send("Minha torneira está pingando em Bento Gonçalves, amanhã à tarde.");
       await h.click("Pedir à Joana");
-      await customerSignup(h,"Júlia Fagundes","julia.ensaio");
+      await customerSignup(h,"Júlia Fernandes","julia.ensaio");
       const p=current((await h.state()).sessao); orderId=p.id;
       h.check("Pedido enviado à Joana com referência de R$ 175",p.profissionalId==="h2"&&p.estado==="pending"&&p.estimativa===175);
       await h.capture("Júlia: pedido antes da proposta");
@@ -407,18 +407,18 @@ module.exports = [
     });
   }),
 
-  attach("X01", "Exploração dos canais e navegação por teclado", ["A12","A13"], ["M02"], "Diana usa Otávio em Curitiba; ensaio exploratório com teclado de computador", async h => {
+  attach("X01", "Exploração dos canais e navegação por teclado", ["A12","A13"], ["M02"], "Daniela usa Otávio em Curitiba; ensaio exploratório com teclado de computador", async h => {
     await start(h,"otavio");
     await h.step("Perguntar onde o serviço funciona", "Registrar clareza e limitações do canal", async () => {
       await h.send("Isso funciona pelo WhatsApp ou tenho que usar outro aplicativo?");
-      const answer=await lastBot(h);await h.capture("Diana: pergunta sobre canais");
+      const answer=await lastBot(h);await h.capture("Daniela: pergunta sobre canais");
       if(!/demonstra|protótipo|whatsapp|aplicativo|página/i.test(answer)) await finding(h,"M02-diana","Orientação de canal não explícita","Explicar o canal desta demonstração",answer);
     });
     await h.step("Abrir e fechar os dados por teclado", "Identificar a demonstração e retornar à conversa", async () => {
       await button(h,"Dados de Seu Zé").focus();await h.page.keyboard.press("Enter");
       const profileDialog=h.page.locator("#perfil");
       h.check("Perfil comercial informa a demonstração",/demonstração|protótipo acadêmico/i.test(await profileDialog.innerText()));
-      await h.capture("Diana: dados comerciais e limites");
+      await h.capture("Daniela: dados comerciais e limites");
       await profileDialog.getByRole("button",{name:"Voltar à conversa",exact:true}).focus();await h.page.keyboard.press("Enter");
       h.check("Diálogo permite retorno",!(await profileDialog.isVisible()));
     });
@@ -427,7 +427,7 @@ module.exports = [
       await h.page.locator("#campo").fill("Minha torneira está pingando em Curitiba, amanhã à tarde.");
       await h.page.keyboard.press("Enter");await h.settle();
       h.check("Envio por teclado chega à oferta",(await activeOffers(h)).length>0);
-      await h.capture("Diana: oferta após Enter");
+      await h.capture("Daniela: oferta após Enter");
       h.note("Teclado físico automatizado no computador; não é evidência de leitor de tela ou teclado virtual.");
     });
   }),
