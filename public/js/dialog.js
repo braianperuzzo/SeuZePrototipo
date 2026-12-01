@@ -1242,7 +1242,7 @@
       if (especialidades[indice] && !todasIguais) segunda.push(especialidades[indice]);
       linhas.push("", `*${item.nome}* ${linhaAvaliacao(item)}${anos}`, segunda.join(" · ") + (opcao.vaga.acrescimoData || opcao.vaga.feriado === "ficticio" ? conversaNegociacao.resumoData(opcao.vaga) : ""));
     });
-    linhas.push("", "Valores: estimativa de mão de obra, sem materiais. Tocar no nome envia o pedido. O sinal de teste confirma a reserva após o aceite.");
+    linhas.push("", "Valores: estimativa de mão de obra, sem materiais. Tocar no nome envia o pedido. O sinal confirma a reserva após o aceite.");
     return linhas.join("\n");
   }
 
@@ -1544,7 +1544,7 @@
     const proposta = ctx.s.propostas?.[pedido.acordoId];
     const termos = proposta?.composicao || pedido.vaga.acrescimoData
       ? ` Total da proposta: ${financeiroV5.formatar(financeiroV5.comporOrcamento(Math.round(pedido.estimativa * 100), proposta?.termos?.itens, pedido.vaga).total)}${conversaNegociacao.resumoTermos(proposta?.termos)}${proposta ? ` · versão ${proposta.rev + 1}` : ""}.` : "";
-    const complemento = pedido.exigeSinal && !pedido.reservaAnterior ? " A pré-reserva aguarda o sinal de teste para confirmar o horário." : "";
+    const complemento = pedido.exigeSinal && !pedido.reservaAnterior ? " A pré-reserva aguarda o sinal para confirmar o horário." : "";
     zeBotoes(ctx, `${inicio} Estimativa de mão de obra: ${moeda(pedido.estimativa)}.${termos}${conversaNegociacao.resumoData(pedido.vaga)}${complemento} Posso confirmar?`, [
       { titulo: "Confirmar", comando: { tipo: "confirmar" } },
       { titulo: "Ver outras opções", comando: { tipo: "ver_outras" } },
@@ -2102,7 +2102,7 @@
     if (assunto === "estorno") {
       const cobranca = financeiroV5.cobrancaVigente(financeiro, pedido.id);
       if (!cobranca || !["confirmada", "liquidada"].includes(cobranca.estado)) ze(ctx, semPedido);
-      else zeBotoes(ctx, `Quer pedir à equipe a análise da devolução de ${financeiroV5.formatar(cobranca.valor)} deste pagamento de teste?`, [
+      else zeBotoes(ctx, `Quer pedir à equipe a análise da devolução de ${financeiroV5.formatar(cobranca.valor)} deste pagamento?`, [
         { titulo: "Solicitar análise", comando: { tipo: "solicitar_estorno", pedidoId: pedido.id, cobrancaId: cobranca.id } },
       ], vinculoPedido(pedido, ["completed"]));
       return;
@@ -2672,10 +2672,10 @@
         ze(ctx, `${prefixo}Indico pela área, região, horário e avaliações de clientes. A equipe da ZeTech analisa o cadastro antes de liberar pedidos. A demonstração não verifica identidade nem antecedentes.`);
         break;
       case "tempo":
-        ze(ctx, `${prefixo}Peço que o profissional responda em até 15 minutos. Depois do aceite e da confirmação do sinal de teste, o horário fica reservado.`);
+        ze(ctx, `${prefixo}Peço que o profissional responda em até 15 minutos. Depois do aceite e da confirmação do sinal, o horário fica reservado.`);
         break;
       case "pagamento":
-        ze(ctx, `${prefixo}Consulta e orçamento são gratuitos. O sinal de teste confirma o horário e é abatido do valor final. Depois do serviço, você confere o fechamento e paga o saldo aqui na conversa, por Pix ou cartão de teste.`);
+        ze(ctx, `${prefixo}Consulta e orçamento são gratuitos. O sinal confirma o horário e é abatido do valor final. Depois do serviço, você confere o fechamento e paga o saldo aqui na conversa, por Pix ou cartão.`);
         break;
       case "cobertura":
         responderCobertura(ctx, analise, prefixo);
@@ -6037,7 +6037,7 @@
           if (pedidoPagamento.ok && !pedidoPagamento.repetido) {
             registrarEvento(ctx, "pagamento_solicitado", null, { papel: "profissional", valor: cobranca.valor, obrigacaoId: cobranca.obrigacaoId,
               cobrancaId: cobranca.id, cicloId: assinatura.id, finalidade: "assinatura", metodo: cobranca.meio, para: cobranca.estado });
-            proMsg(ctx, ctx.s.proAtivo, "Pagamento de teste enviado. Te aviso quando confirmar.");
+            proMsg(ctx, ctx.s.proAtivo, "Pagamento enviado. Te aviso quando confirmar.");
             ctx.provedor.push({ tipo: "pagamento", cobrancaId: cobranca.id, valor: cobranca.valor });
           } else if (!pedidoPagamento.ok && pedidoPagamento.motivo === "expirada") {
             planoPro().agir(ctx, ctx.s.proAtivo, { acao: "apresentar" });

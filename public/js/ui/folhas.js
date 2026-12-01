@@ -431,12 +431,12 @@
   /*
    * Folha de pagamento de teste (V5, D2). Aviso fixo, rubricas, desenho
    * inerte (não é QR Code: sem padrão Pix, chave, URL ou app bancário),
-   * código copiável "DEMO SEM VALOR" e o botão "Pagar no teste", que só
+   * código copiável "DEMO SEM VALOR" e o botão "Pagar com Pix", que só
    * pede a confirmação ao provedor simulado e volta para a conversa.
    */
   function pagamento(dados, acoes, origem) {
     const dialogo = folha();
-    const { caixa, corpo } = estruturaFolha(dialogo, "Pagamento de teste");
+    const { caixa, corpo } = estruturaFolha(dialogo, "Pagamento");
     const nota = el("p", "pagamento-aviso", "Pagamento de teste. Nenhum dinheiro será movimentado.");
     nota.setAttribute("role", "note");
     corpo.appendChild(nota);
@@ -454,15 +454,15 @@
       corpo.appendChild(el("p", "pagamento-estado", "Pagamento confirmado ✅"));
       corpo.appendChild(el("p", "pagamento-recibo", `Recibo de teste ${dados.recibo} · ${dados.valorTexto}${dados.meio ? ` · ${dados.meio === "pix" ? "Pix" : "Cartão à vista"}` : ""} · SEM VALOR FINANCEIRO`));
     } else if (dados.estado === "estornada") {
-      corpo.appendChild(el("p", "pagamento-estado", "Pagamento de teste estornado."));
+      corpo.appendChild(el("p", "pagamento-estado", "Pagamento estornado."));
     } else if (dados.emAnalise) {
       corpo.appendChild(el("p", "pagamento-estado", "Este pagamento está em análise. Confira a atualização na conversa."));
     } else if (dados.finalidade === "assinatura" && dados.estado === "cancelada") {
-      corpo.appendChild(el("p", "pagamento-estado", "Adesão cancelada. Este código de teste foi encerrado."));
+      corpo.appendChild(el("p", "pagamento-estado", "Adesão cancelada. Este código foi encerrado."));
     } else if (dados.estado === "pendente" && dados.solicitadaEm != null) {
-      corpo.appendChild(el("p", "pagamento-estado", "Pagamento enviado. Aguardando confirmação do provedor de teste."));
+      corpo.appendChild(el("p", "pagamento-estado", "Pagamento enviado. Aguardando confirmação."));
     } else {
-      corpo.appendChild(el("p", "pagamento-linha", "Pix de teste"));
+      corpo.appendChild(el("p", "pagamento-linha", "Pix"));
       const desenho = el("div", "pagamento-desenho");
       desenho.setAttribute("role", "img");
       desenho.setAttribute("aria-label", "Desenho ilustrativo. Não é um QR Code e não funciona em aplicativo de banco.");
@@ -471,10 +471,10 @@
       corpo.appendChild(el("p", "pagamento-legenda", "Desenho ilustrativo, sem valor. Não use em app de banco."));
       const codigo = el("p", "pagamento-codigo", dados.codigo);
       corpo.appendChild(codigo);
-      const copiar = el("button", "botao-texto", "Copiar código de teste");
+      const copiar = el("button", "botao-texto", "Copiar código");
       copiar.type = "button";
       copiar.addEventListener("click", () => {
-        if (navigator.clipboard) navigator.clipboard.writeText(dados.codigo).then(() => aviso("Código de teste copiado."), () => aviso("Não deu para copiar."));
+        if (navigator.clipboard) navigator.clipboard.writeText(dados.codigo).then(() => aviso("Código copiado."), () => aviso("Não deu para copiar."));
         else aviso("Selecione o código e copie pelo menu do navegador.");
       });
       corpo.appendChild(copiar);
@@ -482,7 +482,7 @@
         const validade = new Date(dados.venceEm).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
         corpo.appendChild(el("p", "pagamento-legenda", `Válido até ${validade} no relógio da demonstração.`));
       }
-      const pagar = el("button", "botao-principal pagamento-pagar", dados.estado === "pendente" ? "Pagar no teste" : "Gerar novo código");
+      const pagar = el("button", "botao-principal pagamento-pagar", dados.estado === "pendente" ? "Pagar com Pix" : "Gerar novo código");
       pagar.type = "button";
       pagar.dataset.focoInicial = "";
       pagar.addEventListener("click", () => {
@@ -492,7 +492,7 @@
       });
       corpo.appendChild(pagar);
       if (dados.estado === "pendente") {
-        const cartao = el("button", "botao-texto", "Pagar com cartão à vista de teste");
+        const cartao = el("button", "botao-texto", "Pagar com cartão à vista");
         cartao.type = "button";
         cartao.addEventListener("click", () => {
           dialogo._aoFechar = () => acoes.aoPagar("cartao");

@@ -189,7 +189,9 @@
   function anexar(mensagem) {
     const dia = clock.chaveDia(mensagem.em);
     if (dia !== ultimoDia) {
-      areaMensagens.appendChild(ui.mensagens.separador(clock.separador(mensagem.em, relogio.agoraMs()), dia));
+      const separador = ui.mensagens.separador(clock.separador(mensagem.em, relogio.agoraMs()), dia);
+      if (ultimoDia === null) areaMensagens.prepend(separador);
+      else areaMensagens.appendChild(separador);
       ultimoDia = dia;
       ultimoAutor = null;
     }
@@ -808,8 +810,8 @@
       .map((mensagem) => ({ src: mensagem.imagem.src, alt: mensagem.imagem.alt }));
   }
 
-  function abrirPerfil(origem) {
-    ui.telas.abrirPerfil({ fotos: fotosDaSessao(), silenciado, aoSilenciar: (valor) => { silenciado = valor; } }, origem);
+  function abrirPerfil(origem, privacidade = false) {
+    ui.telas.abrirPerfil({ fotos: fotosDaSessao(), privacidade, silenciado, aoSilenciar: (valor) => { silenciado = valor; } }, origem);
   }
 
   function fecharMenu(devolverFoco) {
@@ -840,6 +842,7 @@
       $('[data-acao="voltar"]').focus();
     }, trocarPerspectiva),
     perfil: (origem) => abrirPerfil(origem),
+    privacidade: (origem) => abrirPerfil(origem, true),
     video: () => ui.folhas.aviso(AVISOS.chamadas),
     ligar: () => ui.folhas.aviso(AVISOS.chamadas),
     menu: () => (menu.hidden ? abrirMenu() : fecharMenu(true)),

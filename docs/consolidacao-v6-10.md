@@ -1,5 +1,31 @@
 # V6-10 | Eventos e indicadores do protótipo Seu Zé
 
+## Entrega para aceite
+
+Os blocos 0 a 6 estão concluídos. A rodada local `r-20261201232642419-a954` testou a V6-10 sobre a V6-09 já versionada em `11e0eff1f4b8f6f416207e0d8b33614808bce4ec`. A árvore começou limpa. Na homologação havia 23 arquivos rastreados modificados e quatro novos. Entre a homologação e a conferência final, surgiu o commit `76cd6346d57d2375f3c939a4b2a1a6c4476a4ed3` (“concluido”), com os 27 arquivos. As referências locais `main` e `origin/main` apontam para ele. O fechamento deste relatório ficou fora do commit. Também apareceu o arquivo independente `docs/consolidacao-v6-refinamento-experiencia.md`, preservado fora da entrega V6-10. Esta execução não realizou commit, push ou publicação. O aceite formal cabe ao responsável.
+
+| Verificação | V6-09 aceita | V6-10 final | Saída do candidato |
+| --- | --- | --- | --- |
+| Domínio e estáticos | 232/232 | 240/240 | 0 |
+| Navegadores | 81/81 + 1/1 | 82/82 | 0 |
+| Corpus | 225/225 | 225/225 frases e 7/7 testes | 0 |
+| Verificador do kit | 21 aprovados, 1 skip | 21 aprovados, 1 skip de link simbólico no Windows | 0 |
+| Bateria completa | 80 aprovadas e 40 parciais | Chromium 40/40, Firefox 40/40 e WebKit 40 parciais. Zero falhas e zero bloqueios | 2, por resultados parciais |
+| Verificações dos roteiros | 371 por motor | 371 históricas + 40 de contrato por motor, 1.233/1.233 no total | Nenhuma alteração no nome ou resultado das 1.113 históricas |
+| Exportação | 120 CSVs, 27 só com cabeçalho, 990 eventos | 120 CSVs, 15 só com cabeçalho, 1.230 eventos | 120 contratos aprovados |
+| Console e rede | 367 recusas de estilo por CSP no WebKit | 368 da mesma classe. O roteiro WebKit de falha e estorno passou de 13 para 14. Zero outros erros | Compatibilidade de estilos segue na V6-11 |
+
+O kit preservou os 40 identificadores de roteiro. Dos 27 CSVs originalmente vazios, seis passaram a registrar cadastro ou habilitação e seis passaram a registrar exposição à oferta Pro. Os 15 restantes correspondem aos cinco roteiros de descoberta ou orientação nos três motores. A matriz e os CSVs confirmaram zero eventos esperados ausentes, zero duplicidades nas transições auditadas e zero divergências com o domínio. A leitura independente conferiu valores e referências de 471 linhas monetárias aplicáveis. Os 21 eventos de comissão recebida mantiveram seus valores. SIM-C02 e SIM-O01 passaram nos três motores, com sinal e saldo distintos, uma conclusão física e um repasse por jornada.
+
+### Evidências da rodada final
+
+- [Relatório HTML](../SeuZeValidacaoV2/resultados/r-20261201232642419-a954/relatorio.html), [resultados JSON](../SeuZeValidacaoV2/resultados/r-20261201232642419-a954/resultados.json) e [CSVs por cenário](../SeuZeValidacaoV2/resultados/r-20261201232642419-a954/casos/).
+- [Análise comparativa](../test-results/v6-10/analise-comparativa.json), [logs brutos das suítes](../test-results/v6-10/) e [conferência de integridade](../test-results/v6-10/integridade-kit.txt). O comparador terminou com saída 0.
+- [ZIP integral](../SeuZeValidacaoV2/resultados/r-20261201232642419-a954.zip) e [inventário SHA-256](../SeuZeValidacaoV2/resultados/r-20261201232642419-a954/inventario-sha256.txt). Os 1.710 arquivos inventariados conferem no disco e no ZIP, que também contém o próprio inventário. SHA-256 do ZIP: `73193ada12f61c535b1fef6b456a8c246b8eb6623b39e9c4408d04410fb401e9`.
+- Os 71 arquivos de `public` e a rota raiz coincidiram antes e depois. O SHA-256 de cada um dos dois inventários HTTP foi `1852df54331efa793dc62e3bc22bb1b2651f45baab17c55e65405d7b1ab80e9d`. O CSV informa build desconhecido. Logs, capturas e pacotes permanecem nos diretórios locais ignorados pelo Git.
+
+A evidência descreve jornadas de script com dados fictícios. A homologação complementar em aparelhos físicos e a observação de participantes humanos ficam para a V6-12. Nesta rodada não houve contratação comercial ou recebimento real.
+
 ## Bloco 0 | Diagnóstico e matriz
 
 A árvore inicial estava limpa na main em 11e0eff, com referência local origin/main no mesmo ponto. O commit contém a V6-09 aceita (31 arquivos). Foram consultadas as consolidações V6-08/09, a arquitetura V5, os módulos e testes, as definições do kit, o comparativo anterior e os 120 CSVs de r-20261201193630311-9a6e. A consulta web inicial não retornou conteúdo. Na conferência final, o conector Google Docs permitiu ler [B03](https://docs.google.com/document/d/1_qD5zUzokyXYKG6MX2H6zgYQ6iAeULI5NmWaNUcwOM4/edit), [C07 em F26](https://docs.google.com/document/d/1cvLKabK9uaYnzVDEtY4pi5bIgsd0tcvmSvjfmRLNziU/edit) e [F21](https://docs.google.com/document/d/1IcvmfSIbF2dGdAKPOtz8GewdYZulptTA81kM_fJh_ts/edit).

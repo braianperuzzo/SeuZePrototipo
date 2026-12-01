@@ -36,13 +36,13 @@
     cliente: {
       nome: "Seu Zé",
       tipo: "Atendimento ao cliente",
-      descricao: "Canal para contratar serviços residenciais. Conte o que precisa, onde e quando, e o Seu Zé ajuda a encontrar um profissional.",
+      descricao: "Encontre profissionais para cuidar da sua casa. Peça um orçamento, combine o horário e acompanhe o atendimento por aqui.",
       categoria: "Serviços domésticos",
     },
     profissional: {
       nome: "Seu Zé | Prestadores",
       tipo: "Atendimento ao profissional",
-      descricao: "Canal para prestadores de serviços residenciais. Aqui você recebe pedidos de clientes e acompanha o atendimento.",
+      descricao: "Receba pedidos de serviços residenciais, negocie valores e combine horários com seus clientes. Consulte sua agenda e acompanhe seus ganhos.",
       categoria: "Prestadores de serviços residenciais",
     },
   };
@@ -165,7 +165,7 @@
   }
 
   // Perfil comercial em tela cheia (seção 8.7).
-  function abrirPerfil({ fotos, silenciado, aoSilenciar }, origem) {
+  function abrirPerfil({ fotos, silenciado, aoSilenciar, privacidade }, origem) {
     const dialogo = document.getElementById("perfil");
     const caixa = el("div", "perfil-conteudo");
     const topo = el("header", "perfil-topo");
@@ -196,7 +196,8 @@
     identidade.appendChild(acoes);
     caixa.appendChild(identidade);
 
-    const descricao = bloco();
+    const descricao = bloco("perfil-sobre");
+    descricao.appendChild(el("h3", "perfil-subtitulo", "Sobre esta conta"));
     descricao.appendChild(el("p", "perfil-descricao", canal.descricao));
     const categoria = el("p", "perfil-linha");
     const iconeCategoria = el("span", "perfil-linha-icone");
@@ -206,11 +207,12 @@
     descricao.appendChild(categoria);
     caixa.appendChild(descricao);
 
-    const sobre = bloco("perfil-sobre");
-    sobre.appendChild(el("h3", "perfil-subtitulo", "Sobre esta conta"));
-    sobre.appendChild(el("p", null, "Não há contratações nem cobranças reais. O cadastro e os registros dos pedidos ficam neste navegador. As mensagens, fotos, áudios e pontos de referência ficam na aba até a recarga."));
-    sobre.appendChild(el("p", null, "Para apagar seus dados, abra Minha conta e escolha Excluir meus dados."));
-    caixa.appendChild(sobre);
+    const detalhes = el("details", "perfil-bloco perfil-privacidade");
+    const resumo = el("summary", null, "Informações e privacidade");
+    detalhes.appendChild(resumo);
+    detalhes.appendChild(el("p", null, "Use dados fictícios. Não há contratações nem cobranças reais. O cadastro e os registros dos pedidos ficam neste navegador. As mensagens, fotos, áudios e pontos de referência ficam na aba até a recarga."));
+    detalhes.appendChild(el("p", null, "Para apagar seus dados, abra Minha conta e escolha Excluir meus dados."));
+    detalhes.open = Boolean(privacidade);
 
     const midia = bloco("perfil-midia");
     const cabecalhoMidia = el("h3", "perfil-subtitulo", "Mídia, links e docs");
@@ -260,7 +262,9 @@
     notificacoes.appendChild(chave);
     caixa.appendChild(notificacoes);
 
-    ui.folhas.abrir(dialogo, caixa, origem, voltar);
+    caixa.appendChild(detalhes);
+    ui.folhas.abrir(dialogo, caixa, origem, privacidade ? resumo : voltar);
+    if (privacidade) resumo.scrollIntoView({ block: "center" });
   }
 
   ui.telas = { AVATAR, CANAIS, configurarAvatar, configurarCanal, aplicarAvatar, status, mostrarLista, abrirPerfil, imagemAvatar };

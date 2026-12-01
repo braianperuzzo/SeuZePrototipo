@@ -61,8 +61,7 @@
   function resumoData(vaga) {
     if (!vaga) return "";
     const acrescimo = vaga.acrescimoData ? ` Acréscimo de ${agenda.DATAS_ESPECIAIS[vaga.classeData].toLowerCase()}: ${reais(vaga.acrescimoData)}.` : "";
-    const feriado = vaga.feriado === "ficticio" ? " Feriado fictício da demonstração."
-      : vaga.feriado === "desconhecido" ? " Calendário local de feriados sem confirmação." : "";
+    const feriado = vaga.feriado === "ficticio" ? " Feriado fictício da demonstração." : "";
     return `${acrescimo}${feriado}`;
   }
 
