@@ -36,8 +36,8 @@
   --wa-aviso: #323739;
   --wa-aviso-texto-toast: #ffffff;
   --wa-padrao: url("../assets/fundo/padrao-claro.svg");
-  --wa-aviso-fundo: #fff5c4;
-  --wa-aviso-texto: #54656f;
+  --wa-aviso-fundo: #fff4cc;
+  --wa-aviso-texto: #635630;
   --wa-usada: #8696a0;
   --wa-desabilitado: #b5c3c9;
   --wa-desabilitado-texto: #ffffff;
@@ -93,8 +93,8 @@
   --wa-aviso: #e9edef;
   --wa-aviso-texto-toast: #111b21;
   --wa-padrao: url("../assets/fundo/padrao-escuro.svg");
-  --wa-aviso-fundo: #182229;
-  --wa-aviso-texto: #ffd279;
+  --wa-aviso-fundo: #202b31;
+  --wa-aviso-texto: #e8ca88;
   --wa-usada: #667781;
   --wa-desabilitado: #3b4a54;
   --wa-desabilitado-texto: #aebac1;
@@ -141,8 +141,8 @@
     --wa-aviso: #e9edef;
     --wa-aviso-texto-toast: #111b21;
     --wa-padrao: url("../assets/fundo/padrao-escuro.svg");
-    --wa-aviso-fundo: #182229;
-    --wa-aviso-texto: #ffd279;
+    --wa-aviso-fundo: #202b31;
+    --wa-aviso-texto: #e8ca88;
     --wa-usada: #667781;
     --wa-desabilitado: #3b4a54;
     --wa-desabilitado-texto: #aebac1;
@@ -820,8 +820,10 @@ dialog::backdrop { background: rgba(11, 20, 26, 0.45); }
 .perfil-linha { display: flex; align-items: center; gap: 14px; margin-top: 14px; color: var(--wa-secundario); }
 .perfil-linha-icone { display: inline-flex; color: var(--wa-secundario); }
 .perfil-subtitulo { display: flex; justify-content: space-between; font-size: 14px; font-weight: 500; color: var(--wa-secundario); margin-bottom: 8px; }
-.perfil-sobre p { font-size: .875rem; line-height: 1.5; }
-.perfil-sobre p + p { margin-top: 8px; }
+.perfil-descricao { line-height: 1.45; }
+.perfil-privacidade { font-size: .875rem; line-height: 1.5; }
+.perfil-privacidade summary { cursor: pointer; color: var(--wa-secundario); }
+.perfil-privacidade p { margin-top: .65rem; }
 .perfil-contagem { font-weight: 400; }
 .perfil-fotos { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
 .perfil-foto { padding: 0; border: 0; border-radius: 6px; overflow: hidden; }
@@ -1145,14 +1147,16 @@ dialog::backdrop { background: rgba(11, 20, 26, 0.45); }
 
 .inicio-conversa {
   align-self: center;
-  max-width: min(92%, 46ch);
-  margin: 4px 0 8px;
-  padding: 5px 10px;
-  border-radius: 6px;
-  background: var(--wa-separador);
-  color: var(--wa-separador-texto);
-  font-size: .8125rem;
-  line-height: 1.4;
+  width: fit-content;
+  max-width: min(calc(100% - 24px), 44ch);
+  margin: 2px auto 12px;
+  padding: 5px 11px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--wa-aviso-fundo);
+  color: var(--wa-aviso-texto);
+  box-shadow: 0 1px 1px rgb(0 0 0 / 10%);
+  font: 400 .75rem/1.4 system-ui, sans-serif;
   text-align: center;
   text-wrap: balance;
 }

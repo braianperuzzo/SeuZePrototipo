@@ -83,9 +83,9 @@
       if (atual.estado === "aguardando_pagamento") {
         const cobranca = ctx.s.financeiro?.cobrancas[atual.cobrancaId];
         const vigencia = atual.inicioPrevisto > ctx.agora ? ` Seu período pago continua até ${dia(atual.inicioPrevisto)}.` : "";
-        if (cobranca?.estado === "falhou") return "O pagamento de teste falhou. Você pode gerar outro código." + vigencia;
-        if (!cobranca || cobranca.estado !== "pendente" || ctx.agora >= cobranca.venceEm) return "O código de teste venceu. Você pode gerar outro código." + vigencia;
-        return (cobranca.solicitadaEm != null ? "Pagamento enviado. Aguardando confirmação do provedor de teste." : "Sua assinatura aguarda o pagamento de teste.") + vigencia;
+        if (cobranca?.estado === "falhou") return "O pagamento falhou. Você pode gerar outro código." + vigencia;
+        if (!cobranca || cobranca.estado !== "pendente" || ctx.agora >= cobranca.venceEm) return "O código venceu. Você pode gerar outro código." + vigencia;
+        return (cobranca.solicitadaEm != null ? "Pagamento enviado. Aguardando confirmação." : "Sua assinatura aguarda o pagamento.") + vigencia;
       }
       return "Você está no gratuito.";
     }
@@ -122,7 +122,7 @@
         emReal: ctx.agoraReal, emDemo: ctx.agora, chave: proId + ":" + financeiro.competencia(ctx.agora) });
       const inicio = situacao === "expirada" ? resumo(ctx, proId) + " " : "";
       const beneficios = assinaturas.BENEFICIOS.map(item => item.titulo.toLowerCase()).join(", ");
-      proBotoes(ctx, proId, `${inicio}O Plano Pro custa ${formatar(assinaturas.VALOR_CENTAVOS)} por mês, com renovação manual. Inclui ${beneficios}.\nNo gratuito você mantém pedidos, negociação, agenda, ganhos e suporte. O Pro não muda a ordem em que você aparece nem a comissão.\nQuer gerar a cobrança de teste?`, [
+      proBotoes(ctx, proId, `${inicio}O Plano Pro custa ${formatar(assinaturas.VALOR_CENTAVOS)} por mês, com renovação manual. Inclui ${beneficios}.\nNo gratuito você mantém pedidos, negociação, agenda, ganhos e suporte. O Pro não muda a ordem em que você aparece nem a comissão.\nQuer gerar a cobrança?`, [
         { titulo: "Assinar", comando: { tipo: "pro_plano_acao", acao: "assinar" } },
         { titulo: "Agora não", comando: { tipo: "pro_plano_acao", acao: "agora_nao" } },
       ], null, { longa: true });
@@ -150,7 +150,7 @@
       if (!existente) registrar(ctx, "cobranca_criada", cobranca.valor, assinatura, cobranca);
       emitir(ctx, {
         conversa: "profissional", profissionalId: proId, tipo: "botoes",
-        texto: `${assinatura.inicioPrevisto ? `Renovação a partir de ${dia(assinatura.inicioPrevisto)}` : "Adesão ao Plano Pro"}: ${formatar(cobranca.valor)}, pagamento de teste. O Pro só ativa quando o pagamento confirmar.`,
+        texto: `${assinatura.inicioPrevisto ? `Renovação a partir de ${dia(assinatura.inicioPrevisto)}` : "Adesão ao Plano Pro"}: ${formatar(cobranca.valor)}. O Pro só ativa quando o pagamento confirmar.`,
         acoes: [{ titulo: "Ver pagamento", comando: { tipo: "abrir_pagamento", cobrancaId: cobranca.id } }],
         vinculo: null, cobrancaId: cobranca.id,
       });
@@ -175,7 +175,7 @@
             provedorId, lancamentoId: mensalidade?.id, motivo: !anterior ? "primeira" : assinatura.inicio > ctx.agora ? "antecipada"
               : anterior.fim < ctx.agora ? "reativacao" : "renovacao" });
           const vigencia = assinatura.inicio > ctx.agora ? "Próximo período pago" : "Plano Pro ativo";
-          proMsg(ctx, assinatura.profissionalId, `Pagamento de teste confirmado ✅ ${vigencia} de ${dia(assinatura.inicio)} até ${dia(assinatura.fim)}. Recibo RC-${cobranca.transacaoId || cobranca.id} · SEM VALOR FINANCEIRO.`);
+          proMsg(ctx, assinatura.profissionalId, `Pagamento confirmado ✅ ${vigencia} de ${dia(assinatura.inicio)} até ${dia(assinatura.fim)}. Recibo RC-${cobranca.transacaoId || cobranca.id} · SEM VALOR FINANCEIRO.`);
         } else if (efeito.tipo === "pagamento_falhou") {
           registrar(ctx, "pagamento_falhou", cobranca.valor, assinatura, cobranca, { provedorId });
           apresentar(ctx, assinatura.profissionalId);
@@ -184,7 +184,7 @@
         } else if (["devolucao_confirmada", "estornado", "estorno_pos_repasse"].includes(efeito.tipo)) {
           const l = ctx.s.financeiro.lancamentos.findLast((l) => l.tipo === "estorno_pagamento" && l.cobrancaId === cobranca.id);
           registrar(ctx, "estorno", efeito.estorno.valor, assinatura, cobranca, { provedorId, estornoId: efeito.estorno.id, lancamentoId: l?.id, reverteId: l?.reverteId });
-          proMsg(ctx, assinatura.profissionalId, `Devolução de teste de ${formatar(efeito.estorno.valor)} confirmada para a tentativa ${cobranca.id}.`);
+          proMsg(ctx, assinatura.profissionalId, `Devolução de ${formatar(efeito.estorno.valor)} confirmada para a tentativa ${cobranca.id}.`);
         }
       }
     }

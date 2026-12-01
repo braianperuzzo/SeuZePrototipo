@@ -103,7 +103,7 @@
         metodo: cobranca.meio, para: cobranca.estado, ...extra };
     }
 
-    const POLITICA_PENDENTE = "A composição inclui valores fora das condições acordadas. O valor ficou registrado e nenhuma cobrança de teste foi criada.";
+    const POLITICA_PENDENTE = "A composição inclui valores fora das condições acordadas. O valor ficou registrado e nenhuma cobrança foi criada.";
 
     const pedir = (ctx, pedidoAoProvedor) => ctx.provedor.push(pedidoAoProvedor);
 
@@ -116,8 +116,8 @@
       }
       if (estornos.length) {
         const valor = estornos.reduce((total, e) => total + e.valor, 0);
-        naConversaDe(ctx, pedido, () => ze(ctx, `Devolução de teste de ${formatar(valor)} solicitada. Aguarda confirmação.`));
-        proMsg(ctx, pedido.profissionalId, `Devolução de teste de ${formatar(valor)} solicitada para o pedido ${pedido.id}.`);
+        naConversaDe(ctx, pedido, () => ze(ctx, `Devolução de ${formatar(valor)} solicitada. Aguarda confirmação.`));
+        proMsg(ctx, pedido.profissionalId, `Devolução de ${formatar(valor)} solicitada para o pedido ${pedido.id}.`);
       }
       return estornos;
     }
@@ -160,7 +160,7 @@
       const horario = agenda.descreverVaga(h.vaga, ctx.agora);
       const texto = h.estado === "confirmada"
         ? `Sinal confirmado · ${formatar(cobranca.valor)} · recibo de teste ${recibo(cobranca)}.`
-        : `Pré-reserva para ${horario} até ${clock.hora(h.venceEm)}. Confirme o horário pagando o sinal de teste.\n${linhas(h.composicao).join(" · ")}\n${resumoSinal(h, cobranca.valor)}`;
+        : `Pré-reserva para ${horario} até ${clock.hora(h.venceEm)}. O pagamento do sinal garante o horário e será descontado do valor final.\n${linhas(h.composicao).join(" · ")}\n${resumoSinal(h, cobranca.valor)}`;
       const acoes = [{ titulo: h.estado === "confirmada" ? "Ver recibo do sinal" : "Ver pagamento", comando: { tipo: "abrir_pagamento", cobrancaId: cobranca.id } }];
       if (h.estado === "vigente") acoes.push({ titulo: "Cancelar", comando: { tipo: "cancelar" } });
       zeBotoes(ctx, texto, acoes, vinculoPedido(pedido, h.estado === "vigente" ? [pedido.estado] : ["reserved", "completed"]), { cobrancaId: cobranca.id });
@@ -185,11 +185,11 @@
         registrar(ctx, "pre_reserva_criada", novoPedido, { papel: "cliente", ...detalhes });
         registrar(ctx, "obrigacao_criada", novoPedido, { origem: "automacao", valor: fin(ctx).obrigacoes[h.obrigacaoId].valor, ...detalhes });
         if (h.vaga.acrescimoData) registrar(ctx, "acrescimo_data_aceito", novoPedido, { papel: "cliente", valor: h.vaga.acrescimoData, classeData: h.vaga.classeData, ...detalhes });
-        proMsg(ctx, pedido.profissionalId, `O pedido ${pedido.id} tem uma pré-reserva. Aguardando o sinal de teste até ${clock.hora(h.venceEm)}.`);
+        proMsg(ctx, pedido.profissionalId, `O pedido ${pedido.id} tem uma pré-reserva. Aguardando o sinal até ${clock.hora(h.venceEm)}.`);
       }
       const cobranca = emitirSinal(ctx, novoPedido, h);
       if (cobranca) mostrarSinal(ctx, novoPedido, h, cobranca);
-      else ze(ctx, "A pré-reserva está aguardando a conferência do pagamento de teste.");
+      else ze(ctx, "A pré-reserva está aguardando a conferência do pagamento.");
     }
 
     function expirarSinais(ctx) {
@@ -211,7 +211,7 @@
       if (h?.estado !== "vigente") return false;
       const cobranca = financeiro.cobrancaVigente(fin(ctx), pedido.id, "sinal");
       if (cobranca?.obrigacaoId === h.obrigacaoId) mostrarSinal(ctx, pedido, h, cobranca);
-      else ze(ctx, "A pré-reserva está aguardando a conferência do pagamento de teste.");
+      else ze(ctx, "A pré-reserva está aguardando a conferência do pagamento.");
       return true;
     }
 
@@ -320,7 +320,7 @@
         }
       }
       if (cobranca) {
-        const texto = frasePagamento(ctx, pedido) || "A cobrança de teste não foi confirmada. Você pode conferir e tentar de novo.";
+        const texto = frasePagamento(ctx, pedido) || "A cobrança não foi confirmada. Você pode conferir e tentar de novo.";
         mostrarCobranca(ctx, pedido, cobranca, texto);
         if (["confirmada", "liquidada"].includes(cobranca.estado)) pedirAvaliacao(ctx, pedido, pessoa(ctx, pedido.profissionalId));
         return true;
@@ -395,7 +395,7 @@
         ze(ctx, "Valor aprovado. A tentativa de pagamento anterior ainda precisa ser conferida antes de disponibilizar outro Pix.");
         return;
       }
-      mostrarCobranca(ctx, atual, cobranca, `Combinado! O pagamento é pelo Seu Zé, por Pix de teste: ${formatar(cobranca.valor)}.`);
+      mostrarCobranca(ctx, atual, cobranca, `Combinado! O pagamento é pelo Seu Zé, por Pix: ${formatar(cobranca.valor)}.`);
       const item = pessoa(ctx, atual.profissionalId);
       proMsg(ctx, item.id, `${capitalizar(nomeClienteDoPedido(ctx, atual))} aprovou ${formatar(c.total)}. Agora falta o pagamento.`);
     }
@@ -412,7 +412,7 @@
       const texto = `${resumoAcerto(ctx, pedido, fechamento)} Sinal de ${formatar(sinal.valor)} registrado no recibo ${recibo(sinal)}.`;
       if (apuracao.saldo > 0) {
         const cobranca = emitirCobranca(ctx, pedido, fechamento);
-        if (cobranca) mostrarCobranca(ctx, pedido, cobranca, `${texto} Escolha Pix ou cartão à vista de teste para pagar o saldo.`);
+        if (cobranca) mostrarCobranca(ctx, pedido, cobranca, `${texto} Escolha Pix ou cartão à vista para pagar o saldo.`);
         else ze(ctx, `${texto} A cobrança anterior está em análise.`);
         return;
       }
@@ -752,7 +752,7 @@
         const f = financeiro.fechamentoVigente(fin(ctx), pedido.id);
         if (f?.id === cobranca.fechamentoId) {
           const nova = emitirCobranca(ctx, pedido, f);
-          if (nova) mostrarCobranca(ctx, pedido, nova, `Esse código de teste ${resultado.motivo === "expirada" ? "venceu" : "não vale mais"}. Gerei outro, com o mesmo valor: ${formatar(nova.valor)}.`);
+          if (nova) mostrarCobranca(ctx, pedido, nova, `Esse código ${resultado.motivo === "expirada" ? "venceu" : "não vale mais"}. Gerei outro, com o mesmo valor: ${formatar(nova.valor)}.`);
         }
         return;
       }
@@ -761,7 +761,7 @@
         ze(ctx, "Já pedi a confirmação desse pagamento. Te aviso assim que chegar.");
         return;
       }
-      ze(ctx, "Pagamento de teste enviado. Te aviso assim que confirmar.");
+      ze(ctx, "Pagamento enviado. Te aviso assim que confirmar.");
       registrar(ctx, "pagamento_solicitado", pedido, referencias(cobranca, { papel: "cliente", valor: cobranca.valor }));
       pedir(ctx, { tipo: "pagamento", cobrancaId: cobranca.id, valor: cobranca.valor });
     }
@@ -834,13 +834,13 @@
           }
           case "devolucao_confirmada":
             registrar(ctx, "estorno", pedido, { ...detalhe, valor: efeito.estorno.valor, estornoId: efeito.estorno.id, transacaoId: efeito.estorno.transacaoId, motivo: efeito.estorno.motivo });
-            naConversaDe(ctx, pedido, () => ze(ctx, `Devolução de teste confirmada: ${formatar(efeito.estorno.valor)}.`));
-            proMsg(ctx, pedido.profissionalId, `Devolução de teste de ${formatar(efeito.estorno.valor)} confirmada no pedido ${pedido.id}.`);
+            naConversaDe(ctx, pedido, () => ze(ctx, `Devolução confirmada: ${formatar(efeito.estorno.valor)}.`));
+            proMsg(ctx, pedido.profissionalId, `Devolução de ${formatar(efeito.estorno.valor)} confirmada no pedido ${pedido.id}.`);
             processarAcerto(ctx, pedido, efeito);
             break;
           case "estorno_falhou":
             registrar(ctx, "estorno_falhou", pedido, { ...detalhe, valor: efeito.estorno.valor, estornoId: efeito.estorno.id });
-            naConversaDe(ctx, pedido, () => ze(ctx, "O provedor de teste não confirmou a devolução. A ZeTech pode conferir a pendência."));
+            naConversaDe(ctx, pedido, () => ze(ctx, "A devolução ainda não foi confirmada. A ZeTech pode conferir a pendência."));
             break;
           case "repasse_confirmado":
             registrar(ctx, "repasse", pedido, { ...detalhe, valor: efeito.repasse.valor, repasseId: efeito.repasse.id, finalidade: "saldo" });
@@ -848,12 +848,12 @@
             break;
           case "repasse_falhou":
             registrar(ctx, "repasse_falhou", pedido, { ...detalhe, valor: efeito.repasse.valor, repasseId: efeito.repasse.id, finalidade: "saldo" });
-            if (item) proMsg(ctx, item.id, "O repasse de teste falhou. A equipe pode conferir e reenviar pela Operação.");
+            if (item) proMsg(ctx, item.id, "O repasse falhou. A equipe pode conferir e reenviar pela Operação.");
             break;
           case "pagamento_falhou":
             registrar(ctx, "pagamento_falhou", pedido, detalhe);
             naConversaDe(ctx, pedido, () => {
-              ze(ctx, "O pagamento de teste não foi confirmado. Nada foi cobrado.");
+              ze(ctx, "O pagamento não foi confirmado. Nada foi cobrado.");
               if (cobranca.finalidade === "sinal") retomarSinal(ctx, pedido);
               else mostrarCobranca(ctx, pedido, cobranca, "Quer tentar de novo? O valor é o mesmo.");
             });
@@ -861,7 +861,7 @@
           case "estornado":
           case "estorno_pos_repasse":
             registrar(ctx, "estorno", pedido, { ...detalhe, valor: efeito.estorno.valor });
-            naConversaDe(ctx, pedido, () => ze(ctx, `Devolução de teste confirmada: ${formatar(efeito.estorno.valor)}.`));
+            naConversaDe(ctx, pedido, () => ze(ctx, `Devolução confirmada: ${formatar(efeito.estorno.valor)}.`));
             proMsg(ctx, pedido.profissionalId, efeito.tipo === "estornado" ? "O pagamento foi estornado e o repasse deste pedido foi cancelado." : "A devolução está com a equipe. O repasse já feito continua registrado.");
             break;
           case "divergencia":
@@ -893,14 +893,14 @@
       const situacao = financeiro.situacaoDoPedido(fin(ctx), pedido.id);
       const caso = ocorrencias.financeiraDoPedido(ctx.s, pedido.id);
       if (caso) return fraseCaso(ctx, pedido, caso);
-      if (financeiro.impedimentoCobranca(fin(ctx), pedido.id)) return "O pagamento de teste deste pedido está em análise com a equipe da ZeTech.";
+      if (financeiro.impedimentoCobranca(fin(ctx), pedido.id)) return "O pagamento deste pedido está em análise com a equipe da ZeTech.";
       if (situacao.fechamento?.estado === "contestado") return "O valor deste atendimento está em análise.";
       if (["aprovado", "declarado"].includes(situacao.fechamento?.estado) && !situacao.cobranca
           && financeiro.politicaPendente(situacao.fechamento.composicao, situacao.fechamento.composicaoAcordada)) return POLITICA_PENDENTE;
       if (situacao.fechamento && situacao.fechamento.estado === "declarado") return `Antes do pagamento, confira o valor de ${formatar(situacao.fechamento.composicao.total)}. O recibo fica disponível após a confirmação.`;
       const cobranca = situacao.cobranca;
       if (!cobranca) return null;
-      if (cobranca.estado === "pendente") return cobranca.solicitadaEm ? "Seu pagamento de teste está aguardando a confirmação." : `O pagamento de ${formatar(cobranca.valor)} está pendente.`;
+      if (cobranca.estado === "pendente") return cobranca.solicitadaEm ? "Seu pagamento está aguardando a confirmação." : `O pagamento de ${formatar(cobranca.valor)} está pendente.`;
       if (["confirmada", "liquidada"].includes(cobranca.estado)) return `Pagamento confirmado. Recibo de teste ${recibo(cobranca)} · ${formatar(cobranca.valor)}.`;
       if (cobranca.estado === "expirada") return "O código de pagamento venceu. Posso gerar outro.";
       if (cobranca.estado === "estornada") return "Esse pagamento foi estornado.";
