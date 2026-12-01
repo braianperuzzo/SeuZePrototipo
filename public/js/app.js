@@ -181,25 +181,11 @@
     if (linha && mensagem) ui.mensagens.atualizar(linha, mensagem);
   }
 
-  // Aviso de demonstração no topo da conversa, como os avisos de sistema do WhatsApp (7.1).
-  function avisoDemonstracao() {
-    const linha = document.createElement("div");
-    linha.className = "linha-aviso-demo";
-    const botao = document.createElement("button");
-    botao.type = "button";
-    botao.className = "aviso-demo";
-    // V5: orientação inicial única; a conversa não repete o aviso.
-    botao.textContent = "Demonstração acadêmica. Use dados inventados; serviços e pagamentos não são reais. Toque para saber mais.";
-    botao.addEventListener("click", () => abrirPerfil(botao));
-    linha.appendChild(botao);
-    return linha;
-  }
-
   function renderizarTudo() {
     ui.telas.configurarCanal(perspectiva());
     const chave = chaveVisivel();
     chaveRenderizada = chave;
-    areaMensagens.replaceChildren(avisoDemonstracao());
+    areaMensagens.replaceChildren();
     elementos.clear();
     ultimoAutor = null;
     ultimoDia = null;
