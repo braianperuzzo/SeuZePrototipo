@@ -85,12 +85,21 @@ test("interface sem menção a inteligência artificial e valores sem 'a partir 
   assert.doesNotMatch(html, /faixa-demo|demo-barra|Demonstração · dados fictícios/);
 });
 
-test("interface sem aviso acadêmico ou de protótipo", () => {
+test("avisos institucionais concentrados na abertura e no perfil", () => {
   const arquivos = ["js/app.js", "js/ui/telas.js", "js/data/flows.js"];
   const textos = arquivos.map((arquivo) => {
-    const codigo = semComentarios(ler(join(publico, arquivo)));
+    let codigo = semComentarios(ler(join(publico, arquivo)));
+    if (arquivo === "js/ui/telas.js") {
+      const aviso = /sobre\.appendChild\(el\("p", null, "([^"]+)"\)\);/;
+      const trecho = codigo.match(aviso)?.[1] || "";
+      assert.match(trecho, /demonstração acadêmica/i);
+      assert.match(trecho, /Não há contratações nem cobranças reais/);
+      assert.match(trecho, /dados ficam neste navegador/);
+      codigo = codigo.replace(aviso, "");
+    }
     return [...codigo.matchAll(/(["'`])((?:\\.|(?!\1)[^\\])*)\1/g)].map((item) => item[2]).join("\n");
   }).join("\n");
+  assert.match(html, /class="inicio-conversa">[\s\S]*?<small>Demonstração\. Use dados inventados\. Nenhuma cobrança é real\.<\/small>/);
   assert.doesNotMatch(`${html}\n${textos}`, /prot[oó]tipo|acad[eê]mic|dados fict[ií]cios|ambiente de avaliação|privacidade do teste|termos do teste/i);
 });
 
@@ -161,11 +170,18 @@ test("textos de interface e documentação sem travessão longo", () => {
   for (const arquivo of alvos) assert.doesNotMatch(ler(arquivo), /—/, nome(arquivo));
 });
 
+const segredoLiteral = /(?:(?<![\w-])["']?\b(?:api[_-]?key|client[_-]?secret|password|senha|(?:access[_-]?)?token)["']?\s*[:=]\s*["'\x60][^"'\x60\r\n]+["'\x60]|bearer\s+[a-z0-9]|BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY|ghp_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9]{20,})/i;
+
+test("detector distingue segredos literais de nomes e referências", () => {
+  for (const exemplo of ['senha: "valor"', '"api_key": "valor"', "token = 'valor'", "Bearer abc", "-----BEGIN PRIVATE KEY-----"]) assert.match(exemplo, segredoLiteral);
+  for (const exemplo of ['const alterarSenha = ["conta"]', 'senha: resposta.senha', 'password === "teste"']) assert.doesNotMatch(exemplo, segredoLiteral);
+});
+
 test("nenhum material privado, credencial ou dado pessoal no repositório publicado", () => {
   const alvos = [...arquivos(publico, (caminho) => /\.(js|html|css|svg|txt)$/.test(caminho)), join(raiz, "README.md"), ...arquivos(join(raiz, "docs"), (caminho) => caminho.endsWith(".md"))];
   for (const arquivo of alvos) {
     const texto = ler(arquivo);
-    assert.doesNotMatch(texto, /(api[_-]?key|client[_-]?secret|password\s*[:=]|senha\s*[:=]|bearer\s+[a-z0-9]|BEGIN (RSA|OPENSSH) PRIVATE KEY|ghp_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9]{20,})/i, nome(arquivo));
+    assert.equal(segredoLiteral.test(texto), false, nome(arquivo));
     assert.doesNotMatch(texto, /[\w.+-]+@(gmail|hotmail|outlook|yahoo|fiap)\.[a-z.]+/i, `${nome(arquivo)}: e-mail`);
   }
   const extensoes = arquivos(publico, () => true).map((caminho) => caminho.split(".").pop());

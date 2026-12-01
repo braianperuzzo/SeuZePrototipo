@@ -72,3 +72,11 @@ node .\SeuZeValidacaoV2\run.cjs --url http://127.0.0.1:8000/ --suite completa --
 ```
 
 Revise o resultado de cada comando. O kit encerra com código 1 para falha ou bloqueio e 2 quando há somente resultados parciais. O manifesto histórico da V5 e a verificação funcional da cópia local têm finalidades diferentes. Depois da validação, Ctrl+C na primeira janela encerra o servidor.
+
+## Correções finais após a validação manual
+
+O responsável registrou 288 aprovações, seis reprovações e um teste ignorado pela limitação de links simbólicos no Windows. A auditoria anterior e os nomes definitivos já constavam no commit 7cecf9b, confirmado na main local e no GitHub.
+
+O teste estático passou a conferir o aviso inicial e a explicação sobre privacidade e cobranças em Sobre esta conta. Continua procurando avisos institucionais fora do local previsto. O detector de segredos confundia o sufixo de alterarSenha com uma atribuição de senha. A correção distingue identificadores, referências e valores literais, com exemplos positivos e negativos. A verificação do manifesto passou a aceitar os marcadores de texto e binário do sha256sum, mantendo a conferência dos arquivos. Os testes de navegação agora procuram a conversa Seu Zé. O canal profissional permanece Seu Zé | Prestadores, com imagem própria.
+
+Sete testes distintos aprovados no Windows, incluindo os seis anteriormente reprovados e o novo teste do detector. A execução de publicação usou repositório e destino temporários locais. O formato de texto usado no Linux é aceito pela expressão, mas não houve execução nativa em Linux nesta etapa. A nova validação integral pelo PowerShell e a aprovação do responsável continuam pendentes.
