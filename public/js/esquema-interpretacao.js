@@ -15,7 +15,8 @@
 
   const INTENCOES = Object.freeze([
     "pedido", "saudacao", "agradecimento", "despedida", "como_funciona", "pergunta_valor", "pergunta_servico", "comissao",
-    "plano_pro", "nao_atendido", "cancelar", "trocar_profissional", "alterar", "status", "reordenar", "novo_pedido", "humano",
+    "plano_pro", "canal", "canal_cliente", "canal_prestador", "onde_cadastrar", "acesso_prestador",
+    "nao_atendido", "cancelar", "trocar_profissional", "alterar", "status", "reordenar", "novo_pedido", "humano",
     "seguro", "sim", "nao", "nao_sei", "pular_foto", "escolha", "detalhes", "historico", "minha_conta", "avaliar",
     "precisa_acesso", "ganhos", "agenda", "cadastro_profissional", "valor", "pergunta", "desconhecido",
   ]);

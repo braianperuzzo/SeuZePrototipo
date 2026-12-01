@@ -86,6 +86,16 @@
     return null;
   }
 
+  function orientacaoDeCanal(texto) {
+    const prestador = /\b(prestador\w*|profissiona\w*|eletricista|encanador\w*)\b/.test(texto);
+    if (prestador && /\b(login|entrar|acess\w*|minha conta)\b/.test(texto)) return "acesso_prestador";
+    if (prestador && /\b(canal|lugar certo|atendimento (dos|aos|para))\b/.test(texto)) return "canal_prestador";
+    if (/\b(?:canal|atendimento)\b.*\bclientes?\b|\b(?:aqui|onde)\b.*\b(?:peco|pedir|solicito|contrato)\b.*\bservico\b/.test(texto)) return "canal_cliente";
+    if (/\bonde\b.*\b(cadastr\w*|cadastro)\b/.test(texto)) return prestador ? "cadastro_profissional" : "onde_cadastrar";
+    if (/\b(?:usar|pelo|no|por|do|preciso d[oe])\s+(?:o )?whatsapp\b|\b(outro (?:aplicativo|numero)|canal (?:certo|errado)|qual (?:e )?o canal)\b/.test(texto)) return "canal";
+    return null;
+  }
+
   function interpretar(texto, contexto = {}) {
     const agora = contexto.agora;
     const config = contexto.config;
@@ -234,6 +244,8 @@
     // Intenções, da mais específica para a mais geral.
     const global = nlu.intencaoGlobal(limpo, { ...campos, preferencia });
     const empurrar = (tipo, confianca = 0.9) => { if (!intencoes.some((item) => item.tipo === tipo)) intencoes.push({ tipo, confianca }); };
+    const canal = orientacaoDeCanal(corrigido);
+    if (canal) empurrar(canal);
     if (mudancaDeAssunto) empurrar("pedido", 0.85);
     if (novoPedido) empurrar("novo_pedido", 0.85);
     if (P.minhaConta.test(limpo)) empurrar("minha_conta");
@@ -243,7 +255,7 @@
     if (P.ganhos.test(limpo)) empurrar("ganhos", 0.85);
     if (P.detalhes.test(limpo) && (nomes.length || escolha?.criterio === "experiencia" || referencias.pronome)) empurrar("detalhes");
     if (P.comissao.test(limpo)) empurrar("comissao", 0.85);
-    if (P.planoPro.test(limpo) && /\bpro\b|\bplano\b/.test(limpo) && !itens.length) empurrar("plano_pro", 0.8);
+    if (P.planoPro.test(limpo) && !itens.length) empurrar("plano_pro", 0.8);
     if (global) {
       const nomeGlobal = { preco: "pergunta_valor", mais_barato: "reordenar" }[global.nome] || global.nome;
       if (!(global.nome === "cancelar" && mudancaDeAssunto)) empurrar(nomeGlobal, 0.85);

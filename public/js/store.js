@@ -275,7 +275,7 @@
       async restaurar() {
         const tema = sessao.aparelho.tema || "auto";
         await fila;
-        if (armazenamento) await armazenamento.apagar();
+        if (armazenamento) await armazenamento.apagar(sessao.rodada.runId);
         carregado = { dados: null, descartado: false, migrado: false };
         if (relogio) relogio.reiniciar();
         sessao = sessaoInicial(null);

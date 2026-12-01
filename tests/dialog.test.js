@@ -141,7 +141,7 @@ test("cliente novo: mensagem de referência até a confirmação em 6 ações e 
   // v4 (7.2 e 10.6): sem "(simulado)" no texto; o rodapé cobre; mensagem mais curta, no formato da especificação.
   assert.equal(opcoes.texto, [
     // V5 (D6): a cidade real aparece junto do bairro dito.
-    "Achei 3 encanadores para a torneira, no Centro de Caxias do Sul, amanhã à tarde. Todos com identidade verificada:",
+    "Achei 3 encanadores para a torneira, no Centro de Caxias do Sul, amanhã à tarde. Cadastro habilitado:",
     "",
     "*Joana Prado* ⭐ 4,7 (64) · 11 anos",
     "14:00 · R$ 175",
@@ -196,6 +196,34 @@ test("boas-vindas e direcionamento distinguem os canais sem trocar a perspectiva
   profissional.texto("preciso arrumar uma torneira", "profissional");
   assert.match(profissional.textos("profissional").join(" "), /Quer contratar alguém para sua casa/);
   assert.equal(profissional.sessao.aparelho.perspectiva, "profissional");
+});
+
+test("V6-03: perguntas naturais distinguem ambiente, contratação, cadastro e acesso", () => {
+  const cliente = new Conversa();
+  for (const [pergunta, resposta] of [
+    ["Preciso usar o WhatsApp?", /página.*navegador/],
+    ["Preciso falar com outro número?", /página.*navegador/],
+    ["Estou no canal errado?", /pedir seu serviço.*oferecer serviços/],
+    ["É por aqui que eu peço um serviço?", /pedir por aqui/],
+    ["Como funciona esse atendimento?", /indico.*profissionais/],
+    ["Onde eu me cadastro?", /primeiro pedido.*oferecer serviços/],
+    ["Qual é o canal dos prestadores?", /Seu Zé \| Prestadores/],
+    ["Sou eletricista, estou no lugar certo?", /Seu Zé \| Prestadores/],
+    ["Quero oferecer meus serviços.", /Seu Zé \| Prestadores/],
+    ["Já sou prestador, como acesso minha conta?", /Já tenho conta/],
+    ["Os profissionais de vocês são de confiança?", /avaliações.*analisa o cadastro.*não verifica identidade nem antecedentes/],
+  ]) {
+    cliente.texto(pergunta);
+    assert.match(cliente.textos().join(" "), resposta, pergunta);
+    assert.equal(cliente.sessao.aparelho.perspectiva, "cliente");
+  }
+  const prestador = new Conversa(QUARTA, "carlos");
+  prestador.texto("Como volto para o atendimento dos clientes?");
+  assert.equal(prestador.mensagemCom("Abrir Cliente").acoes[0].comando.canal, "cliente");
+  prestador.texto("Já sou prestador, como acesso minha conta?");
+  assert.equal(prestador.ultimoFlow().flow.id, "acesso");
+  prestador.texto("Onde eu me cadastro?");
+  assert.equal(prestador.ultimoFlow().flow.id, "cadastro_profissional");
 });
 
 test("recorrente com sessão válida: 3 ações e até 4 mensagens, saudação na própria mensagem de opções", () => {
@@ -558,7 +586,7 @@ test("profissional novo: cadastro em análise, aprovação simulada e pedido par
   c.texto("quero trabalhar com vocês", "profissional");
   assert.equal(c.ultimoFlow().texto, "Que bom! São 4 telas rápidas: seus dados, o que você faz, onde e quando, e valor.");
   c.flow({ nome: "Carlos Mendes", areas: ["eletricidade"], especialidades: ["tomadas"], regioes: ["4305108"], dias: ["1", "2", "3", "4", "5", "6"], periodos: ["manha", "tarde"], valorBase: 150, termos: true, email: "carlos.teste@exemplo.test", credencial: CRED_TESTE, recuperacao: REC_TESTE });
-  assert.match(c.textos("profissional")[0], /Cadastro recebido, Carlos\. A equipe da ZeTech vai revisar o cadastro/);
+  assert.match(c.textos("profissional")[0], /Cadastro recebido, Carlos\. A equipe da ZeTech vai revisar seus dados antes de liberar pedidos\. Para acompanhar, pergunte como está seu cadastro\./);
   c.perfil("bruno");
   c.texto("Minha tomada da sala está sem energia, só nesse ponto, sexta de manhã, no Centro de Caxias do Sul");
   assert.doesNotMatch(JSON.stringify(c.ultimas), /Carlos/, "em análise não aparece");

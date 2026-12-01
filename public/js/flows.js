@@ -130,7 +130,6 @@
     if (dados.perfil) {
       dados.perfil = {
         ...dados.perfil, naoEditavel: !dados.perfil.editavel,
-        verificadoTexto: dados.perfil.verificado ? "Identidade verificada pela equipe." : "Identidade ainda não verificada.",
       };
     }
     if (dados.historico) dados.historicoLinhas = dados.historico.map((item) => `${item.titulo} · ${item.descricao}`);

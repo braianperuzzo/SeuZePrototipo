@@ -31,11 +31,11 @@
 
   // Pedidos de texto do profissional sobre o Pro.
   const PEDIDOS = Object.freeze([
-    ["cancelar", /\b(cancelar|cancela|sair do|desistir do) (o )?(plano|pro|assinatura)\b/],
-    ["renovar", /\b(renovar|renova) (o )?(plano|pro|assinatura)?\b/],
+    ["cancelar", /^(?:(?:eu )?(?:quero|desejo|gostaria de)|por favor|pode)?\s*(?:cancelar|cancela|sair d[oa]|desistir d[oa]) (?:(?:o|a|meu|minha) )?(?:plano|pro|assinatura)\b/],
+    ["renovar", /^(?:(?:eu )?(?:quero|desejo|gostaria de)|por favor|pode)?\s*renov(?:ar|a) (?:(?:o|a|meu|minha) )?(?:plano|pro|assinatura)\b/],
     ["indicadores", /\b(meus )?(indicadores|relatorio|desempenho|comparativo)\b/],
     ["lote", /\bagenda em lote\b|\b(aplicar|repetir) (a |minha )?agenda\b/],
-    ["apresentar", /\b(plano pro|assinar|assinatura|quero o pro|como funciona o pro)\b/],
+    ["apresentar", /\b(plano|assinar|assinatura|(?:com o|sobre o|do|o) pro)\b|\bcomo (?:eu )?(?:faco (?:para |pra )?)?contrat(?:ar|o)$/],
   ]);
 
   const PADROES = Object.freeze({
@@ -63,16 +63,33 @@
     function conferirVencimento(ctx, proId) {
       for (const item of assinaturas.atualizar(estado(ctx), ctx.agora)) {
         registrar(ctx, "pro_expiracao");
-        proMsg(ctx, item.profissionalId, `Seu Plano Pro terminou em ${dia(item.fim)}. Sua conta segue no gratuito: pedidos, agenda, ganhos e suporte continuam iguais.`);
+        if (!assinaturas.temBeneficio(estado(ctx), item.profissionalId, ctx.agora)) {
+          proMsg(ctx, item.profissionalId, `Seu Plano Pro terminou em ${dia(item.fim)}. Sua conta segue no gratuito: pedidos, agenda, ganhos e suporte continuam iguais.`);
+        }
       }
+    }
+
+    function resumo(ctx, proId) {
+      const atual = assinaturas.atual(estado(ctx), proId);
+      if (!atual) return "Você está no gratuito.";
+      if (atual.estado === "ativa") return `Seu Plano Pro está ativo até ${dia(atual.fim)}. Renovação manual.`;
+      if (atual.estado === "cancelamento_agendado") return `Cancelamento registrado. Seu Plano Pro fica ativo até ${dia(atual.fim)}.`;
+      if (atual.estado === "expirada") return `Seu Plano Pro venceu em ${dia(atual.fim)}. Você está no gratuito.`;
+      if (atual.estado === "aguardando_pagamento") {
+        const cobranca = ctx.s.financeiro?.cobrancas[atual.cobrancaId];
+        const vigencia = atual.inicioPrevisto > ctx.agora ? ` Seu período pago continua até ${dia(atual.inicioPrevisto)}.` : "";
+        if (cobranca?.estado === "falhou") return "O pagamento de teste falhou. Você pode gerar outro código." + vigencia;
+        if (!cobranca || cobranca.estado !== "pendente" || ctx.agora >= cobranca.venceEm) return "O código de teste venceu. Você pode gerar outro código." + vigencia;
+        return (cobranca.solicitadaEm != null ? "Pagamento enviado. Aguardando confirmação do provedor de teste." : "Sua assinatura aguarda o pagamento de teste.") + vigencia;
+      }
+      return "Você está no gratuito.";
     }
 
     function apresentar(ctx, proId) {
       conferirVencimento(ctx, proId);
       const situacao = assinaturas.situacao(estado(ctx), proId, ctx.agora);
-      const atual = assinaturas.atual(estado(ctx), proId);
       if (situacao === "ativa") {
-        proBotoes(ctx, proId, `Seu Plano Pro está ativo até ${dia(atual.fim)}. Renovação manual: ela não acontece sozinha.`, [
+        proBotoes(ctx, proId, resumo(ctx, proId), [
           { titulo: "Meus indicadores", comando: { tipo: "pro_plano_acao", acao: "indicadores" } },
           { titulo: "Agenda em lote", comando: { tipo: "pro_plano_acao", acao: "lote" } },
           { titulo: "Cancelar o Pro", comando: { tipo: "pro_plano_acao", acao: "cancelar" } },
@@ -80,13 +97,23 @@
         return;
       }
       if (situacao === "cancelamento_agendado") {
-        proBotoes(ctx, proId, `Seu Plano Pro foi cancelado e fica ativo até ${dia(atual.fim)}. Depois disso, a conta segue no gratuito.`, [
+        proBotoes(ctx, proId, resumo(ctx, proId), [
           { titulo: "Renovar", comando: { tipo: "pro_plano_acao", acao: "assinar" } },
         ], null);
         return;
       }
-      const linhas = assinaturas.BENEFICIOS.map((item) => `• ${item.titulo}: ${item.descricao}.`).join("\n");
-      proBotoes(ctx, proId, `O Plano Pro custa ${formatar(assinaturas.VALOR_CENTAVOS)} por mês, com renovação manual.\n${linhas}\nO gratuito continua com tudo para trabalhar: pedidos, negociação, agenda, ganhos e suporte. O Pro não muda a ordem em que você aparece. Dá para cancelar quando quiser.`, [
+      if (situacao === "aguardando_pagamento") {
+        const atual = assinaturas.atual(estado(ctx), proId);
+        const cobranca = ctx.s.financeiro?.cobrancas[atual.cobrancaId];
+        const vigente = cobranca?.estado === "pendente" && ctx.agora < cobranca.venceEm;
+        const acao = vigente ? { titulo: "Ver pagamento", comando: { tipo: "abrir_pagamento", cobrancaId: cobranca.id } }
+          : { titulo: "Gerar novo código", comando: { tipo: "pro_plano_acao", acao: "assinar" } };
+        proBotoes(ctx, proId, resumo(ctx, proId), [acao, { titulo: "Desistir da adesão", comando: { tipo: "pro_plano_acao", acao: "cancelar" } }], null);
+        return;
+      }
+      const inicio = situacao === "expirada" ? resumo(ctx, proId) + " " : "";
+      const beneficios = assinaturas.BENEFICIOS.map(item => item.titulo.toLowerCase()).join(", ");
+      proBotoes(ctx, proId, `${inicio}O Plano Pro custa ${formatar(assinaturas.VALOR_CENTAVOS)} por mês, com renovação manual. Inclui ${beneficios}.\nNo gratuito você mantém pedidos, negociação, agenda, ganhos e suporte. O Pro não muda a ordem em que você aparece nem a comissão.\nQuer gerar a cobrança de teste?`, [
         { titulo: "Assinar", comando: { tipo: "pro_plano_acao", acao: "assinar" } },
         { titulo: "Agora não", comando: { tipo: "pro_plano_acao", acao: "agora_nao" } },
       ], null, { longa: true });
@@ -106,7 +133,7 @@
         venceEm: ctx.agora + ctx.config.PRAZOS.COBRANCA_MIN * MINUTO,
       }).cobranca;
       assinatura.cobrancaId = cobranca.id;
-      registrar(ctx, "pro_adesao", cobranca.valor);
+      if (!resultado.existente) registrar(ctx, "pro_adesao", cobranca.valor);
       emitir(ctx, {
         conversa: "profissional", profissionalId: proId, tipo: "botoes",
         texto: `${assinatura.inicioPrevisto ? `Renovação a partir de ${dia(assinatura.inicioPrevisto)}` : "Adesão ao Plano Pro"}: ${formatar(cobranca.valor)}, pagamento de teste. O Pro só ativa quando o pagamento confirmar.`,
@@ -129,12 +156,20 @@
           registrar(ctx, renovacao ? "pro_renovacao" : "pro_ativacao", cobranca.valor);
           proMsg(ctx, assinatura.profissionalId, `Pagamento de teste confirmado ✅ Plano Pro ativo de ${dia(assinatura.inicio)} até ${dia(assinatura.fim)}. Recibo RC-${cobranca.id} · SEM VALOR FINANCEIRO.`);
         } else if (efeito.tipo === "pagamento_falhou") {
-          proMsg(ctx, assinatura.profissionalId, "O pagamento de teste do Pro não confirmou. Sua conta segue no gratuito; dá para tentar de novo quando quiser.");
+          apresentar(ctx, assinatura.profissionalId);
         }
       }
     }
 
     function cancelar(ctx, proId) {
+      const pendente = assinaturas.atual(estado(ctx), proId);
+      if (pendente?.estado === "aguardando_pagamento") {
+        financeiro.cancelarCobranca(financeiro.garantir(ctx.s), pendente.cobrancaId);
+        assinaturas.desistir(estado(ctx), { profissionalId: proId });
+        proMsg(ctx, proId, "Adesão pendente cancelada. " + resumo(ctx, proId));
+        return;
+      }
+      if (pendente?.estado === "cancelamento_agendado") return apresentar(ctx, proId);
       const resultado = assinaturas.cancelar(estado(ctx), { profissionalId: proId, em: ctx.agora });
       if (!resultado.ok) {
         proMsg(ctx, proId, "Você não tem Plano Pro ativo agora.");
@@ -196,6 +231,9 @@
       switch (comando.acao) {
         case "apresentar": return apresentar(ctx, proId);
         case "assinar": return assinar(ctx, proId);
+        case "renovar":
+          return ["cancelamento_agendado", "expirada"].includes(assinaturas.situacao(estado(ctx), proId, ctx.agora))
+            ? assinar(ctx, proId) : apresentar(ctx, proId);
         case "cancelar": return cancelar(ctx, proId);
         case "indicadores": return indicadores(ctx, proId);
         case "lote": return lote(ctx, proId);
@@ -217,7 +255,7 @@
       return `Perfil Pro: ${item.anosExperiencia ? `${item.anosExperiencia} anos de experiência, ` : ""}especialidades ${item.especialidades.map((id) => ctx.catalogo.especialidades[id] || id).join(", ")}; atende ${cidades}.`;
     }
 
-    return { agir, aposEvento, apresentacao, conferirVencimento, PADROES };
+    return { agir, aposEvento, apresentacao, resumo, conferirVencimento, PADROES };
   }
 
   const pro = { criar, PEDIDOS };

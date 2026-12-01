@@ -232,11 +232,17 @@ module.exports = [
       const text = await h.readText();
       await h.check("A resposta informa que o Plano Pro é para profissionais",
         /Plano Pro é para profissionais/.test(text));
-      const subscribe = await hasButton(h, "Assinar");
+      const before = await h.state();
+      h.check("A consulta explica o preço e preserva o canal de clientes",
+        before.perspectiva === "cliente" && /39,90/.test(text) && /Seu Zé \| Prestadores/.test(text));
+      h.check("Assinar só está disponível para prestadores habilitados", !(await hasButton(h, "Assinar")));
       await h.capture("orientacao_do_pro_na_conversa_cliente");
-      h.partial(subscribe
-        ? "A perspectiva cliente apresentou uma ação Assinar. Este caso registra a orientação inicial; a ativação é validada separadamente com um profissional habilitado."
-        : "Na perspectiva cliente, a resposta explica o Pro, mas não oferece Assinar. A hipótese de que a pessoa tentou aderir pelo lado errado permanece para confronto com o relato; não é confirmação de defeito no pagamento.");
+      await h.click("Abrir Profissional");
+      const after = await h.state();
+      h.check("A escolha abre o canal profissional e conserva as contas selecionadas",
+        after.perspectiva === "profissional" && ["perfilCliente", "perfilProfissional"].every(k => before.sessao.aparelho[k] === after.sessao.aparelho[k]));
+      h.check("A mudança de canal não gera cobrança nem assinatura",
+        !values(after.sessao.assinaturas?.lista).length && !values(after.sessao.financeiro?.cobrancas).length);
     }
   },
   {

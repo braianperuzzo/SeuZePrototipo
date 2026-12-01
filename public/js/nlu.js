@@ -806,7 +806,7 @@
     detalhes: /\b(me fala (mais )?(da|do|sobre)|fala mais (da|do|sobre)|quem e (a|o)|mais sobre (a|o)|conta mais (da|do|sobre)|qual (tem|e o|e a) mais experien\w*|quem tem mais experien\w*)\b/,
     perguntaServico: /^(voces|vcs|voce|tem|atende|atendem|faz|fazem|trabalham com|tem alguem (que|pra|para))\b.*\b(faz|fazem|atende|atendem|trabalham|conserta|consertam|instala|instalam|tem)\b|^(voces|voce) (fazem|faz|atendem|atende|consertam|instalam|trabalham)\b/,
     comissao: /\b(comissao|quanto (voces|o seu ze) (ganha|cobra|fica)|taxa do seu ze)\b/,
-    planoPro: /\b(plano pro|plano)\b/,
+    planoPro: /\b(plano|assinatura|assinar|(?:o|do|com o|sobre o) pro)\b/,
     perguntaConfianca: /\b(de confianca|confiavel|confiaveis|confiar|da pra confiar|sao seguros|e seguro (contratar|chamar|deixar)|como (voces )?(escolhem|selecionam|indicam|sabem)|quem (sao|e) (esses|essas|os|as) (profissionais|pessoas)|sao verificad\w*|verificam|checam|antecedentes|quem vem aqui)\b/,
     perguntaTempo: /\b(quanto tempo (demora|leva|eles levam|pra responder|para responder)|demora\w* (pra|para|a) (responder|aceitar|confirmar)|em quanto tempo|tempo de resposta|respondem rapido|eles respondem)\b/,
     perguntaPagamento: /\b(como (eu )?(pago|vou pagar|faco o pagamento|e o pagamento)|forma\w* de pagamento|pix|cartao|boleto|tem que pagar|tenho que pagar|preciso pagar|pagar alguma coisa|pago (pra|para) pedir|e gratis|e de graca|cobra (pra|para) pedir|pagamento)\b/,

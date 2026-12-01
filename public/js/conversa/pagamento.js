@@ -57,7 +57,7 @@
     const fechamento = cobranca.fechamentoId ? fin.fechamentos[cobranca.fechamentoId] : null;
     const pedido = (sessao.pedidos || []).find((item) => item.id === cobranca.objetoId) || null;
     return {
-      cobrancaId: cobranca.id, estado: cobranca.estado, valor: cobranca.valor, valorTexto: formatar(cobranca.valor),
+      cobrancaId: cobranca.id, finalidade: cobranca.finalidade, estado: cobranca.estado, solicitadaEm: cobranca.solicitadaEm, valor: cobranca.valor, valorTexto: formatar(cobranca.valor),
       linhas: fechamento ? linhas(fechamento.composicao) : [], codigo: codigoDemo(cobranca), venceEm: cobranca.venceEm,
       recibo: ["confirmada", "liquidada"].includes(cobranca.estado) ? recibo(cobranca) : null, confirmadaEm: cobranca.confirmadaEm,
       pedidoId: pedido ? pedido.id : null, profissionalId: pedido ? pedido.profissionalId : null, tentativa: cobranca.tentativa,

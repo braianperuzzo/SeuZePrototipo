@@ -209,6 +209,51 @@ test("rodadas por ambiente: restaurar apaga só a ativa; encerrar teste apaga to
   assert.equal(v4Apagada, true);
 });
 
+test("V6-04: rascunhos isolados por rodada e perfil, inclusive com armazenamento bloqueado", async (t) => {
+  for (const bloqueado of [false, true]) {
+    await t.test(bloqueado ? "somente memória" : "armazenamento disponível", async () => {
+      const anterior = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+      const local = Object.create({
+        getItem(chave) { return this[chave] ?? null; },
+        setItem(chave, valor) { this[chave] = valor; },
+        removeItem(chave) { delete this[chave]; },
+      });
+      Object.defineProperty(globalThis, "sessionStorage", { configurable: true, get() {
+        if (bloqueado) throw new Error("armazenamento bloqueado");
+        return local;
+      } });
+      try {
+        const arm = await armazenamento.criarArmazenamento({ backend: armazenamento.backendMemoria(), canal: null });
+        const relogio = { agoraMs: () => agora, estado: () => null, reiniciar() {} };
+        const app = store.criarStore({ config, relogio, armazenamento: arm, carregado: await arm.carregar() });
+        const rodada = app.sessao().rodada.runId;
+        const livre = arm.rascunhoProfissional(rodada, "prestador");
+        const carlos = arm.rascunhoProfissional(rodada, "carlos");
+        const outra = arm.rascunhoProfissional("OUTRA", "prestador");
+        const escolhas = { areas: ["eletricidade"], valorBase: "150" };
+        livre.salvar({ ...escolhas, nome: "Nome Fictício", email: "exemplo@exemplo.test", senha: "teste", confirmacao: "teste", codigo: "teste" });
+        assert.deepEqual(livre.ler(), { ...escolhas, nome: "Nome Fictício", email: "exemplo@exemplo.test" });
+        assert.deepEqual(carlos.ler(), {});
+        assert.deepEqual(outra.ler(), {});
+        if (!bloqueado) assert.deepEqual(Object.values(local).filter(v => v.startsWith("{")).map(JSON.parse), [escolhas]);
+        carlos.salvar({ valorBase: "123" });
+        outra.salvar({ valorBase: "110" });
+        livre.limpar();
+        assert.deepEqual(livre.ler(), {});
+        assert.equal(carlos.ler().valorBase, "123");
+        await app.restaurar();
+        assert.deepEqual(carlos.ler(), {});
+        assert.equal(outra.ler().valorBase, "110");
+        await app.encerrarTeste();
+        assert.deepEqual(outra.ler(), {});
+      } finally {
+        if (anterior) Object.defineProperty(globalThis, "sessionStorage", anterior);
+        else delete globalThis.sessionStorage;
+      }
+    });
+  }
+});
+
 test("A11: repetir o cenário cria rodada persistente própria com o cenário nos eventos", async () => {
   const cenarios = require("../public/js/cenarios.js");
   const agora = clock.interpretarRelogio("2026-12-02T10:00");
