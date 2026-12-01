@@ -15,7 +15,7 @@ const ofOrder = (items, id) => values(items).filter(item => item.pedidoId === id
 async function profile(h, id) {
   const name = names[id];
   if (!name) throw new Error(`Perfil de aplicativo não mapeado: ${id}`);
-  await h.control(new RegExp(`^${name},`));
+  await h.profile(name);
   await h.participant();
   await h.page.locator("#campo").fill("");
 }
@@ -25,16 +25,7 @@ async function start(h, id = "bruno") {
   if (id !== "bruno") await profile(h, id);
   await h.page.locator("#campo").fill("");
 }
-async function closeFlow(h) {
-  const f = h.page.locator("#flow");
-  if (await f.evaluate(e => e.open)) {
-    await f.getByRole("button", { name: "Fechar", exact: true }).click();
-    const confirm = h.page.locator("#flow-sair");
-    if (await confirm.isVisible()) await confirm.getByRole("button", { name: "Sair", exact: true }).click();
-    await h.page.waitForFunction(() => !document.querySelector("#flow").open);
-    await h.settle();
-  }
-}
+
 async function access(h, alias) {
   const f = h.page.locator("#flow");
   await f.getByLabel("E-mail", { exact: true }).fill(`${alias}@exemplo.test`);
@@ -72,7 +63,7 @@ async function professionalSignup(h, { pendingOnly = true } = {}) {
   await h.finishFlow("Enviar cadastro");
   await h.closeRecovery();
   h.check("Cadastro enviado para análise", (await h.state()).sessao.contas?.["conta-0003"]?.profissional?.situacao === "em_analise");
-  if (!pendingOnly) await h.control("Aprovar cadastro (simulado)");
+  if (!pendingOnly) await h.control("Aprovar cadastro");
 }
 async function waitProvider(h, predicate) {
   for (let i = 0; i < 12; i += 1) {
@@ -186,7 +177,7 @@ async function journey(h, { newCustomer = false, dispute = false, guaranteeProbe
       const c = values(s.ocorrencias).find(caso => caso.pedidoId === orderId && caso.status === "aberta");
       h.check("Contestação abre protocolo e bloqueia cobrança", Boolean(c?.bloqueios?.cobranca) && ofOrder(s.financeiro?.cobrancas, orderId).length === 0);
       await h.capture("Contestação: nada cobrado");
-      await h.control("Operação");
+      await h.control("Operação ZeTech");
       const op = h.page.locator("#tela-operacao");
       const card = op.locator(".operacao-cartao").filter({ hasText: c.protocolo });
       await h.click("Analisar", card);
@@ -451,16 +442,14 @@ module.exports = [
     await start(h);
     await h.step("Tentar começar pelo canal inicial", "Registrar exatamente onde o caminho de cadastro deixa de oferecer ação", async () => {
       await h.send("quero trabalhar com vocês");await h.capture("Carlos: tentativa inicial sem cidade");
-      if(!(await visible(h,"Abrir cadastro profissional"))&&!(await visible(h,"Fazer cadastro"))) await finding(h,"M03-entrada","Pedido de cadastro não oferece atalho direto","Abrir ou orientar claramente o cadastro correto",await lastBot(h));
+      if(!(await visible(h,"Abrir Profissional"))) await finding(h,"M03-entrada","Pedido de cadastro não oferece atalho direto","Abrir ou orientar claramente o cadastro correto",await lastBot(h));
     });
     await h.step("Informar a cidade e seguir o atalho", "Abrir Carlos e distinguir o número profissional do cliente", async () => {
       await h.send("quero trabalhar com vocês em Caxias do Sul");
-      if(await visible(h,"Abrir cadastro profissional")) await h.click("Abrir cadastro profissional");
-      else {
-        await finding(h,"M03-assistencia","Foi necessária ajuda para abrir Carlos","Atalho direto para o profissional sem conta",await lastBot(h));
-        h.note("Intervenção explícita do roteiro: selecionar Carlos nos controles para testar o formulário após registrar a fricção de entrada.");
-        await profile(h,"carlos");await h.send("quero trabalhar com vocês");
-      }
+      await h.click("Abrir Profissional");
+      h.check("O atalho abriu o canal profissional", (await h.state()).perspectiva === "profissional");
+      await profile(h, "carlos");
+      await h.send("quero trabalhar com vocês");
       await h.click("Fazer cadastro");
       h.check("Formulário identifica o perfil profissional",(await h.page.locator("#flow").innerText()).includes("(54) 9 0000-0003"));
       await h.capture("Carlos: identificação do formulário e número fictício");
@@ -498,7 +487,7 @@ module.exports = [
       const entry=f.getByRole("button",{name:/Pro|plano|assinatura/i});
       if(!(await entry.count())) await finding(h,"M04-minha-conta","Plano não aparece como ação em Minha conta","Avaliar se esta entrada deve orientar para assinatura",(await f.innerText()).slice(0,1200));
       else h.note("Há uma ação relacionada ao Pro na conta; esta exploração registra sua presença sem presumir usabilidade.");
-      await closeFlow(h);
+      await h.closeFlow();
     });
     await h.step("Perguntar pela assinatura por texto", "Exibir preço e opção de adiar sem cobrança", async () => {
       await h.send("quero assinar o plano Pro");h.check("Entrada por texto oferece Assinar",await visible(h,"Assinar"));
@@ -521,7 +510,7 @@ module.exports = [
       await h.capture("Ana: oferta descoberta pelo recurso");await h.click("Agora não");
     });
     await h.step("Abrir agenda básica", "O recurso básico não depende de mensalidade", async () => {
-      await h.send("minha agenda");await h.click("Abrir agenda");h.check("Formulário de agenda abre",await h.page.locator("#flow").isVisible());await h.capture("Ana: agenda básica disponível");await closeFlow(h);
+      await h.send("minha agenda");await h.click("Abrir agenda");h.check("Formulário de agenda abre",await h.page.locator("#flow").isVisible());await h.capture("Ana: agenda básica disponível");await h.closeFlow();
     });
   }),
 
@@ -567,13 +556,13 @@ module.exports = [
       await h.scenario("Profissional novo se cadastra");await h.send("quero trabalhar com vocês");await professionalSignup(h);await h.capture("Felipe: cadastro recebido para análise");
     });
     await h.step("Pedir um ajuste pelo painel de Operação", "Pendência fica registrada e comunicada", async () => {
-      await h.control("Operação");const card=h.page.locator("#tela-operacao .operacao-cartao").filter({hasText:"Carlos Mendes"});await h.click("Pedir ajuste",card);
+      await h.control("Operação ZeTech");const card=h.page.locator("#tela-operacao .operacao-cartao").filter({hasText:"Carlos Mendes"});await h.click("Pedir ajuste",card);
       h.check("Cadastro passa para pendência",(await h.state()).sessao.contas["conta-0003"].profissional.situacao==="pendencia");await h.capture("Felipe: ajuste solicitado");
       await profile(h,"carlos");await h.capture("Carlos: retorno da revisão");
     });
     await h.step("Habilitar no simulador e conferir comunicação", "Aprovação simulada tem estado identificável", async () => {
       h.note("A transição seguinte é decisão simulada da equipe. O ensaio não afirma que documentos reais foram verificados ou que houve revisão humana.");
-      await h.control("Operação");const card=h.page.locator("#tela-operacao .operacao-cartao").filter({hasText:"Carlos Mendes"});await h.click("Habilitar",card);
+      await h.control("Operação ZeTech");const card=h.page.locator("#tela-operacao .operacao-cartao").filter({hasText:"Carlos Mendes"});await h.click("Habilitar",card);
       h.check("Habilitação altera para aprovado",(await h.state()).sessao.contas["conta-0003"].profissional.situacao==="aprovado");await profile(h,"carlos");h.check("Profissional recebe aprovação",/aprovado/.test(await h.readText()));await h.capture("Felipe: habilitação e comunicação final");
     });
   }),
@@ -587,7 +576,7 @@ module.exports = [
       h.check("Repasse possui estado de falha",r?.estado==="falhou");await h.capture("Aline: pagamento com repasse falho");
     });
     await h.step("Reenviar pela Operação", "Transferência é confirmada mantendo a mesma obrigação", async () => {
-      await h.control("Confirmar normalmente");await h.control("Operação");await h.capture("Aline: fila financeira");
+      await h.control("Confirmar normalmente");await h.control("Operação ZeTech");await h.capture("Aline: fila financeira");
       await h.click("Reenviar repasse",h.page.locator("#tela-operacao"));
       const s=await waitProvider(h,s=>ofOrder(s.financeiro?.repasses,orderId).some(r=>r.estado==="confirmado"));
       h.check("Um repasse confirmado",ofOrder(s.financeiro?.repasses,orderId).length===1&&ofOrder(s.financeiro?.repasses,orderId)[0].estado==="confirmado");

@@ -1,5 +1,7 @@
 "use strict";
 
+const controles = require("../../SeuZeValidacaoV2/lib/demo.cjs");
+
 /*
  * Métricas de fluxo (v3, seção 13.5, repetidas na v4, seção 14.5). Percorre as
  * três jornadas da seção 5.10 da v3 na interface, a 375 x 812, contando ações
@@ -73,20 +75,8 @@ async function jornada(nome, preparar, percorrer) {
   const demo = async (rotulo) => {
     const painel = pagina.locator("#demo-painel");
     if (!(await painel.isVisible())) await pagina.locator("#barra-demo-abrir").click();
-    const seletor = painel.locator("#demo-perfil-select");
-    const opcoes = await seletor.locator("option").evaluateAll((itens) => itens.map((item) => ({ valor: item.value, texto: item.textContent })));
-    const perfil = opcoes.find((item) => item.valor && (typeof rotulo === "string" ? item.texto === rotulo || item.texto.startsWith(`${rotulo} ·`) : rotulo.test(item.texto)));
-    if (perfil) {
-      const contas = painel.locator("#demo-contas");
-      if (!(await contas.evaluate((item) => item.open))) await contas.locator("summary").click();
-      await seletor.selectOption(perfil.valor);
-      await esperar();
-      if (await painel.isVisible()) await painel.getByRole("button", { name: "Fechar controles de demonstração" }).click();
-      return;
-    }
-    const alvo = painel.getByRole("button", { name: rotulo }).first();
-    if (!(await alvo.isVisible())) await painel.locator("#demo-avancado summary").click();
-    await alvo.click();
+    if (rotulo instanceof RegExp) await controles.perfil(pagina, rotulo);
+    else await (await controles.botao(pagina, rotulo)).click();
     await esperar();
     if (await painel.isVisible()) await painel.getByRole("button", { name: "Fechar controles de demonstração" }).click();
   };
@@ -225,9 +215,9 @@ async function completa(nome, { preparar, profissional }) {
   const lado = async () => (await pagina.evaluate(() => window.SeuZe.app.perspectiva()));
   const tocar = async (rotulo, local = pagina, quem = null) => {
     const contaDe = quem || (await lado());
-    const alvo = local.getByRole("button", { name: rotulo, exact: typeof rotulo === "string" }).last();
-    const avancado = local.locator("#demo-avancado");
-    if (!(await alvo.isVisible()) && await avancado.count() && !(await avancado.evaluate((el) => el.open))) await avancado.locator("summary").click();
+    const alvo = rotulo === "Avançar para depois do serviço"
+      ? await controles.botao(pagina, rotulo)
+      : local.getByRole("button", { name: rotulo, exact: typeof rotulo === "string" }).last();
     await alvo.click();
     toques[contaDe] += 1;
     await esperar();
@@ -285,18 +275,16 @@ async function completa(nome, { preparar, profissional }) {
 }
 
 test("jornada completa da seção 5.3 com o atalho ⇄, em toques", async () => {
-  const abrirPainel = async (pagina, rotulo, esperar) => {
-    await pagina.locator("#barra-demo-abrir").click();
-    const painel = pagina.locator("#demo-painel");
-    const alvo = painel.getByRole("button", { name: rotulo }).first();
-    if (!(await alvo.isVisible())) await painel.locator("#demo-avancado summary").click();
-    await alvo.click();
+  const prepararPrincipal = async (pagina, esperar) => {
+    await controles.cenario(pagina, "Demonstração principal");
     await esperar();
+    const painel = pagina.locator("#demo-painel");
     if (await painel.isVisible()) await painel.getByRole("button", { name: "Fechar controles de demonstração" }).click();
+    await pagina.locator("#campo").fill("");
   };
   const novo = await completa("Bruno (novo) com a Joana", { preparar: async () => {}, profissional: "à Joana" });
   const recorrente = await completa("Mariana (sessão ativa) com a Lia", {
-    preparar: (pagina, esperar) => abrirPainel(pagina, /^Demonstração principal/, esperar).then(() => pagina.locator("#campo").fill("")), profissional: "à Lia",
+    preparar: prepararPrincipal, profissional: "à Lia",
   });
   assert.ok(novo <= 30 && recorrente <= 30, `toques: ${novo} e ${recorrente}`);
 });

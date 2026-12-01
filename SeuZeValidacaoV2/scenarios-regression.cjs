@@ -46,14 +46,7 @@ async function reload(h) {
   return state;
 }
 
-async function closeFlow(h) {
-  if (!(await flow(h).isVisible())) return;
-  await flow(h).getByRole("button", { name: "Fechar", exact: true }).click();
-  const confirm = h.page.locator("#flow-sair");
-  if (await confirm.isVisible()) await confirm.getByRole("button", { name: "Sair", exact: true }).click();
-  await h.page.waitForFunction(() => !document.querySelector("#flow").open);
-  await h.settle();
-}
+
 
 async function accessFields(h, email) {
   await flow(h).getByLabel("E-mail", { exact: true }).fill(email);
@@ -133,7 +126,7 @@ module.exports = [
       });
       await h.step("Aceitar os termos e fechar antes de enviar", "Preservar a ausência de conta e descartar a senha não enviada", async () => {
         await flow(h).getByLabel("Li e aceito os termos e a privacidade").check();
-        await closeFlow(h);
+        await h.closeFlow();
         await h.check("A conversa permite retomar o cadastro", /Quando quiser, toque em Fazer cadastro/.test(await h.readText()));
         await h.click("Fazer cadastro");
         await h.check("A senha não enviada não reaparece no formulário", (await flow(h).getByLabel("Senha", { exact: true }).inputValue()) === "");
@@ -179,7 +172,7 @@ module.exports = [
         }
         await h.check("Entrar fica desabilitado durante o bloqueio", await flow(h).getByRole("button", { name: "Entrar", exact: true }).isDisabled());
         await h.capture("Bloqueio após cinco tentativas incorretas");
-        await closeFlow(h);
+        await h.closeFlow();
       });
       await h.step("Esperar o prazo no relógio controlado e recuperar", "Permitir trocar a senha com o código válido e gerar outro código", async () => {
         h.note("O teste avança 16 minutos no relógio do navegador para ultrapassar o bloqueio de 15 minutos. Não utiliza o botão de desbloqueio da demonstração.");
@@ -200,7 +193,7 @@ module.exports = [
         await h.send("minha conta");
         await h.click("Abrir minha conta");
         await h.check("Minha conta abre após recarregar a sessão recuperada", await flow(h).isVisible());
-        await closeFlow(h);
+        await h.closeFlow();
       });
       await h.step("Reutilizar o código antigo e entrar com a senha nova", "Rejeitar código descartado e aceitar a credencial nova", async () => {
         await h.control("Expirar sessão agora");
@@ -212,7 +205,7 @@ module.exports = [
         await flow(h).getByLabel("Confirme a senha", { exact: true }).fill("Nuvens roxas sobre pinheiros! 2028");
         await h.finishFlow("Trocar senha e entrar");
         await h.check("Código anterior é rejeitado", /E-mail ou código incorretos/.test(await flow(h).innerText()));
-        await closeFlow(h);
+        await h.closeFlow();
         await h.send("minha conta");
         await h.click("Entrar");
         await flow(h).getByLabel("Senha", { exact: true }).fill(NEW_PASSWORD);
@@ -242,7 +235,7 @@ module.exports = [
         await h.check("Proposta enviada conserva preço e horário solicitados", proposed?.maoDeObra === 15500 && proposed.vaga?.hora === "16:00");
         await h.check("Enviar proposta não altera a base nem significa aceite", byId(state, initial.id).estado === "pending" && byId(state, initial.id).estimativa === 175 && byId(state, initial.id).vaga.hora === "14:00");
         await noCash(h, "O envio não movimenta caixa");
-        await h.control(/^Joana Prado/);
+        await h.profile(/^Joana Prado/);
         await reload(h);
         await h.capture("Proposta recebida após recarga da profissional");
         await h.click("Recusar proposta");
@@ -252,11 +245,11 @@ module.exports = [
         await h.capture("Recusa mantém as condições anteriores");
       });
       await h.step("Repetir R$ 155 às 16h e contrapropor R$ 165", "Vincular a contraproposta à revisão anterior e aguardar o cliente", async () => {
-        await h.control(/^Mariana Alves/);
+        await h.profile(/^Mariana Alves/);
         await h.send("ofereço 155 na quinta às 16h");
         await h.click("Enviar proposta");
         const before = values((await h.state()).sessao.propostas).find(item => item.pedidoId === initial.id && item.estado === "enviada");
-        await h.control(/^Joana Prado/);
+        await h.profile(/^Joana Prado/);
         await h.click("Contrapropor");
         await h.send("165");
         await h.click("Enviar proposta");
@@ -268,7 +261,7 @@ module.exports = [
         await h.capture("Contraproposta de R$165 enviada");
       });
       await h.step("Cliente aceita a revisão vigente e confirma a reserva", "Reservar o mesmo pedido por R$ 165 às 16h, sem criar outro pedido", async () => {
-        await h.control(/^Mariana Alves/);
+        await h.profile(/^Mariana Alves/);
         await reload(h);
         await h.click("Aceitar R$ 165");
         await h.click("Confirmar");
@@ -303,13 +296,13 @@ module.exports = [
         await h.check("A conversa orienta remarcar ou cancelar explicitamente", /remarque ou cancele esse serviço antes/.test(await h.readText()));
       });
       await h.step("Cliente cancela explicitamente", "Cancelar somente o pedido escolhido e comunicar liberação do horário", async () => {
-        await h.control(/^Mariana Alves/);
+        await h.profile(/^Mariana Alves/);
         await h.send("Quero cancelar");
         await h.click("Sim, cancelar");
         await h.check("O pedido reservado foi cancelado", byId(await h.state(), initial.id)?.estado === "cancelled");
         await h.check("O cliente recebe confirmação e liberação", /cancelei o pedido com a Lia e o horário foi liberado/.test(await h.readText()));
         await h.capture("Cliente recebe confirmação do cancelamento");
-        await h.control(/^Lia Nunes/);
+        await h.profile(/^Lia Nunes/);
         await h.check("A profissional recebe o cancelamento", /cancelou o atendimento/.test(await h.readText()) && /horário voltou a ficar livre/.test(await h.readText()));
         await noCash(h, "Cancelamento de serviço ainda não pago não movimenta caixa");
         await h.capture("Profissional recebe aviso de cancelamento");
@@ -320,7 +313,7 @@ module.exports = [
     id: "reg-vaga-ocupada-durante-cadastro", title: "Revalidar a vaga quando ela é ocupada durante o cadastro",
     persona: "Bruno e Lia, perfis fictícios", requirements: ["A07", "A08"],
     tags: ["vaga", "concorrencia-simulada", "cadastro", "revalidacao"],
-    preparation: "Cliente novo; o controle Ocupar o horário escolhido (simulado) representa uma ocupação externa, sem outra pessoa ou dispositivo real.",
+    preparation: "Cliente novo; o controle Ocupar o horário escolhido representa uma ocupação externa, sem outra pessoa ou dispositivo real.",
     run: async h => {
       await prepare(h, "Cliente novo com cadastro");
       await h.send(REQUEST);
@@ -328,7 +321,7 @@ module.exports = [
       const initial = latestOrder(await h.state(), BRUNO, LIA);
       await h.check("Pedido selecionado aguarda cadastro", initial?.estado === "selected");
       await h.step("Ocupar a vaga enquanto o cadastro está pendente", "Revalidar a disponibilidade antes de enviar o pedido", async () => {
-        await h.control("Ocupar o horário escolhido (simulado)");
+        await h.control("Ocupar o horário escolhido");
         await registerClient(h, "bruno.conflito@exemplo.test");
         const state = await h.state();
         const after = byId(state, initial.id);
@@ -445,7 +438,7 @@ module.exports = [
         await h.check("A falha do repasse aparece sem apagar o recebimento", values(state.sessao.financeiro.repasses)[0]?.estado === "falhou" && state.sessao.financeiro.lancamentos.filter(item => item.tipo === "pagamento_recebido").length === 1);
         await reload(h);
         await h.control("Confirmar normalmente");
-        await h.control("Operação");
+        await h.control("Operação ZeTech");
         await h.click("Reenviar repasse", h.page.locator("#tela-operacao"));
         state = await providerUntil(h, sessao => values(sessao.financeiro.repasses)[0]?.estado === "confirmado");
         await h.check("Reenvio confirma um repasse", values(state.sessao.financeiro.repasses)[0]?.estado === "confirmado" && state.sessao.financeiro.lancamentos.filter(item => item.tipo === "repasse").length === 1);
@@ -456,7 +449,7 @@ module.exports = [
         await h.send("quero pedir estorno");
         await h.click("Solicitar análise");
         await h.capture("Cliente pede análise do estorno");
-        await h.control("Operação");
+        await h.control("Operação ZeTech");
         await h.click("Aprovar devolução", h.page.locator("#tela-operacao"));
         await providerUntil(h, sessao => values(sessao.financeiro.estornos)[0]?.estado === "estornado");
         let state = await reload(h);
@@ -484,7 +477,7 @@ module.exports = [
       const original = values((await h.state()).sessao.ocorrencias).find(item => item.status === "aberta");
       await h.check("Contestação cria uma ocorrência", Boolean(original));
       await h.step("Resolver a primeira análise", "Registrar decisão e manter o protocolo rastreável", async () => {
-        await h.control("Operação");
+        await h.control("Operação ZeTech");
         const screen = h.page.locator("#tela-operacao");
         await h.click("Analisar", screen);
         await h.click("Manter valor", screen);
@@ -505,7 +498,7 @@ module.exports = [
         await h.check("Histórico registra reabertura, sem ocorrência duplicada", reopened.historico.some(item => item.acao === "reaberta") && values(state.sessao.ocorrencias).length === 1);
         await h.check("Cliente recebe confirmação com o mesmo protocolo", (await h.readText()).includes(`Reabri o caso ${original.protocolo}`));
         await h.capture("Cliente reabre o mesmo protocolo");
-        await h.control("Operação");
+        await h.control("Operação ZeTech");
         await h.check("A ocorrência reaberta retorna à Operação", (await h.page.locator("#tela-operacao").innerText()).includes(original.protocolo));
         await h.capture("Operação recebe novamente a ocorrência");
         await noCash(h, "Reabrir suporte não cria transação financeira");

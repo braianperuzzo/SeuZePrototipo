@@ -142,6 +142,7 @@
   // ---------- Renderização por acréscimo ----------
 
   const eventosMensagem = {
+    aoAbrirCanal: trocarPerspectiva,
     aoAgir: (mensagemId, acaoId) => processar(store.entrada({ tipo: "acao", mensagemId, acaoId })),
     aoAbrirLista: (mensagemId, origem) => {
       const mensagem = store.mensagem(mensagemId);
@@ -1003,6 +1004,7 @@
   }
 
   function zerar() {
+    ui.demo.fechar();
     capturaVoz?.cancelar();
     limparFilas();
     ui.folhas.fecharTudo();
@@ -1027,7 +1029,7 @@
   function restaurarDemonstracao() {
     ui.folhas.confirmar({
       titulo: "Restaurar a demonstração?",
-      texto: "Isso apaga todas as contas, pedidos e históricos guardados neste navegador e volta aos perfis de fábrica.",
+      texto: "Isso apaga as contas, pedidos e eventos da rodada atual. Você volta aos perfis iniciais e mantém o tema escolhido.",
       confirmar: "Restaurar",
       aoConfirmar: async () => {
         zerar();
@@ -1083,7 +1085,12 @@
       store.entrada({ tipo: "sistema", acao: "tema", tema: valor });
       atualizarDemo();
     },
-    cenario: (valor) => carregarCenario(valor),
+    cenario: (valor, origem) => ui.folhas.confirmar({
+      titulo: "Carregar este cenário?",
+      texto: "O cenário abre uma nova rodada com contas e pedidos próprios. Exporte os eventos da rodada atual antes de continuar se precisar deles.",
+      confirmar: "Carregar cenário",
+      aoConfirmar: () => carregarCenario(valor),
+    }, ui.demo.aberto() ? origem : document.getElementById("barra-demo-abrir")),
     atendimento: (valor) => {
       store.entrada({ tipo: "sistema", acao: "atendimento", pedidoId: valor });
       mostrarConversa();

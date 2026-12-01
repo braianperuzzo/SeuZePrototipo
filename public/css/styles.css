@@ -255,7 +255,7 @@ h1, h2, h3, p { margin: 0; }
 .avatar-ze { border-radius: 50%; object-fit: cover; background: var(--zt-verde); }
 .avatar-cabecalho { width: 40px; height: 40px; flex: none; }
 .contato-texto { min-width: 0; display: flex; flex-direction: column; }
-.contato-nome { font-size: 17px; font-weight: 500; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.contato-nome { font-size: 17px; font-weight: 500; line-height: 22px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .contato-status { font-size: 13px; color: var(--wa-secundario); line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .menu {
@@ -952,34 +952,11 @@ dialog::backdrop { background: rgba(11, 20, 26, 0.45); }
   font-weight: 600;
   color: var(--demo-texto);
 }
-.demo-contas > summary::marker { color: var(--demo-secundario); }
-.lista-cenarios { display: flex; flex-direction: column; gap: 4px; }
-.demo-cenario {
-  width: 100%;
-  min-height: 48px;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: center;
-  gap: 2px;
-  padding: 8px 12px;
-  border: 1px solid var(--demo-borda);
-  border-radius: 10px;
-  background: var(--demo-botao);
-  color: var(--demo-texto);
-  text-align: left;
+.demo-contas > summary::after {
+  content: ""; width: 7px; height: 7px; margin: 0 5px 3px auto;
+  border: solid var(--demo-secundario); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
 }
-.demo-cenario-titulo { font-weight: 600; font-size: 14px; }
-.demo-cenario-descricao { font-size: 12.5px; color: var(--demo-secundario); }
-.painel-avancado > summary {
-  min-height: 44px;
-  display: flex;
-  align-items: center;
-  cursor: pointer;
-  font-weight: 600;
-  color: var(--demo-texto);
-}
-.painel-avancado > summary::marker { color: var(--demo-secundario); }
+.demo-contas[open] > summary::after { transform: rotate(225deg); margin-bottom: -3px; }
 .demo-info { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; font-size: 12.5px; color: var(--demo-secundario); }
 
 .sem-script { padding: 24px; }
@@ -1155,3 +1132,19 @@ dialog::backdrop { background: rgba(11, 20, 26, 0.45); }
 .pagamento-desenho span.cheio { background: var(--wa-secundario); }
 .pagamento-codigo { margin: 8px 16px; padding: 8px; border-radius: 6px; background: var(--wa-campo-fundo); color: var(--wa-texto); font: 500 14px/1.4 ui-monospace, "Cascadia Mono", Consolas, monospace; word-break: break-all; text-align: center; }
 .pagamento-pagar { display: block; width: calc(100% - 32px); min-height: 48px; margin: 12px 16px 0; border: 0; border-radius: 24px; background: var(--wa-verde); color: var(--wa-botao-principal-texto); font-size: 16px; font-weight: 500; }
+
+/* Navegação da demonstração no celular e no painel lateral. */
+.painel-corpo > .demo-contas { margin: 0; border-bottom: 1px solid var(--demo-borda); padding: 4px 0; }
+#demo-avancado > .demo-contas { padding-inline-start: 12px; border-inline-start: 2px solid var(--demo-borda); }
+.demo-campo select { max-width: 100%; min-width: 0; }
+.demo-contas .painel-nota { margin-block: 8px; }
+
+.inicio-conversa { position: absolute; top: 20px; left: 50%; transform: translateX(-50%); width: max-content; max-width: 86%; padding: 12px 16px; border-radius: 10px; text-align: center; background: var(--wa-separador); color: var(--wa-separador-texto); box-shadow: var(--wa-sombra); }
+.inicio-conversa p { margin: 0 0 4px; font-weight: 600; }
+.mensagens:not(:empty) + .inicio-conversa { display: none; }
+
+@media (max-width: 410px) {
+  .cabecalho .contato { gap: 5px; padding-inline: 0; }
+  .avatar-cabecalho { width: 34px; height: 34px; }
+  .contato-nome { white-space: normal; font-size: 16px; text-overflow: clip; }
+}

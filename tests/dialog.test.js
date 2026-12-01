@@ -177,19 +177,24 @@ test("cliente novo: mensagem de referência até a confirmação em 6 ações e 
 test("boas-vindas e direcionamento distinguem os canais sem trocar a perspectiva", () => {
   const boasVindasCliente = new Conversa();
   boasVindasCliente.texto("Oi");
-  assert.match(boasVindasCliente.textos().join(" "), /Canal para contratar serviços/);
+  assert.match(boasVindasCliente.textos().join(" "), /contratar um serviço para sua casa/);
 
   const cliente = new Conversa();
   cliente.texto("quero trabalhar como profissional");
-  assert.match(cliente.textos().join(" "), /Para prestar serviços, abra Menu de Demonstração ▾ e selecione Profissional/);
+  assert.match(cliente.textos().join(" "), /Quer oferecer os seus/);
   assert.equal(cliente.sessao.aparelho.perspectiva, "cliente");
+
+  const contratante = new Conversa();
+  contratante.texto("Preciso de um eletricista");
+  assert.doesNotMatch(contratante.textos().join(" "), /Quer oferecer os seus/);
+  assert.ok(contratante.textos().length > 0);
 
   const profissional = new Conversa();
   profissional.executar({ tipo: "sistema", acao: "perspectiva", perspectiva: "profissional" });
   profissional.texto("Oi", "profissional");
-  assert.match(profissional.textos("profissional").join(" "), /Este é o canal para profissionais prestadores de serviços/);
+  assert.match(profissional.textos("profissional").join(" "), /Quer ver sua agenda ou seus ganhos/);
   profissional.texto("preciso arrumar uma torneira", "profissional");
-  assert.match(profissional.textos("profissional").join(" "), /Este canal é para prestadores.*selecione Cliente/);
+  assert.match(profissional.textos("profissional").join(" "), /Quer contratar alguém para sua casa/);
   assert.equal(profissional.sessao.aparelho.perspectiva, "profissional");
 });
 

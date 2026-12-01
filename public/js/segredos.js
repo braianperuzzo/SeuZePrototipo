@@ -50,7 +50,7 @@
       if (!String(resposta.senha || "")) return { ok: false, erro: "Digite a senha atual", campo: "senha" };
       const erro = acesso.erroSenha(resposta.novaSenha, { ...conta, ...resposta });
       if (erro) return { ok: false, erro, campo: "novaSenha" };
-      if (resposta.novaSenha !== resposta.novaConfirmacao) return { ok: false, erro: "As senhas não conferem", campo: "novaConfirmacao" };
+      if (!acesso.senhasConferem(resposta.novaSenha, resposta.novaConfirmacao)) return { ok: false, erro: "As senhas não conferem", campo: "novaConfirmacao" };
       const [verificadorAtual, credencial] = await Promise.all([
         acesso.verificadorPara(resposta.senha, conta.credencial),
         acesso.criarCredencial(resposta.novaSenha, { iteracoes }),
@@ -61,7 +61,7 @@
       if (resposta.acao === "recuperar") {
         const erro = acesso.erroSenha(resposta.novaSenha, { ...(conta || {}), ...resposta });
         if (erro) return { ok: false, erro, campo: "novaSenha" };
-        if (resposta.novaSenha !== resposta.novaConfirmacao) return { ok: false, erro: "As senhas não conferem", campo: "novaConfirmacao" };
+        if (!acesso.senhasConferem(resposta.novaSenha, resposta.novaConfirmacao)) return { ok: false, erro: "As senhas não conferem", campo: "novaConfirmacao" };
         const base = conta && conta.recuperacao ? conta.recuperacao : { sal: acesso.sal(), iteracoes: acesso.ITERACOES[acesso.VERSAO] };
         const verificadorCodigo = await acesso.verificadorPara(acesso.normalizarCodigo(resposta.codigo), base);
         const codigo = acesso.codigoRecuperacao();
@@ -78,7 +78,7 @@
     }
     const erro = acesso.erroSenha(resposta.senha, { ...(conta || {}), ...resposta });
     if (erro) return { ok: false, erro, campo: "senha" };
-    if (resposta.senha !== resposta.confirmacao) return { ok: false, erro: "As senhas não conferem", campo: "confirmacao" };
+    if (!acesso.senhasConferem(resposta.senha, resposta.confirmacao)) return { ok: false, erro: "As senhas não conferem", campo: "confirmacao" };
     const codigo = acesso.codigoRecuperacao();
     const [credencial, recuperacao] = await Promise.all([
       acesso.criarCredencial(resposta.senha, { iteracoes }),

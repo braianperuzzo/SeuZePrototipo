@@ -1,4 +1,4 @@
-# Seu Zé · Protótipo V5
+# Seu Zé · V6 em validação
 
 O Seu Zé é o protótipo navegável da ZeTech para o Startup One, do MBA em Gestão de TI da FIAP. O visitante descreve um problema de hidráulica, eletricidade ou pequenos reparos, consulta até três profissionais elegíveis e acompanha o atendimento. Cliente, profissional e Operação ZeTech consultam o mesmo pedido no navegador.
 
@@ -16,10 +16,10 @@ Acesse [localhost:8000](http://localhost:8000/). A opção `?relogio=2026-12-02T
 
 ## Percursos da demonstração
 
-1. **Cliente.** Em **Demo**, abra **Demonstração principal**, envie a mensagem preenchida e peça à Lia. As opções mostram a cidade coberta, o horário e a estimativa. Em um pedido já enviado, a mensagem “consigo 180” abre uma prévia. Confira valor, horário e condições e toque em **Enviar proposta**. Uma condição com horário só é enviada se a agenda tiver uma vaga compatível.
+1. **Cliente.** No **Menu de Demonstração**, abra **Recursos avançados**, escolha **Cenários de teste** e carregue **Demonstração principal**. Em seguida, envie a mensagem preenchida e peça à Lia. As opções mostram a cidade coberta, o horário e a estimativa. Em um pedido já enviado, a mensagem “consigo 180” abre uma prévia. Confira valor, horário e condições e toque em **Enviar proposta**. Uma condição com horário só é enviada se a agenda tiver uma vaga compatível.
 2. **Profissional.** Use **⇄** para abrir a conversa de quem recebeu o pedido. Toque em **Aceitar** e volte ao cliente para **Confirmar**. Para uma proposta, use os botões da própria mensagem. No modo **Moderado**, cada parte responde na sua perspectiva.
-3. **Pagamento de teste.** Em **Demo**, use **Avançar para depois do serviço**. Na conversa do profissional, toque em **Concluí**, confira o valor e escolha **Só mão de obra**. O cliente confere a composição, abre **Ver pagamento** e toca em **Pagar no teste**. A confirmação gera recibo, repasse simulado e opção de avaliar. Num serviço de R$ 190, são R$ 28,50 de comissão e R$ 161,50 de repasse.
-4. **Operação.** No cenário **Pós-serviço**, toque em **Tem algo errado**, guarde o protocolo e abra **Operação** no painel. A equipe pode examinar e resolver a divergência. As conversas recebem o retorno conforme a ação registrada.
+3. **Pagamento de teste.** Em **Recursos avançados**, abra **Sessão e relógio** e use **Avançar para depois do serviço**. Na conversa do profissional, toque em **Concluí**, confira o valor e escolha **Só mão de obra**. O cliente confere a composição, abre **Ver pagamento** e toca em **Pagar no teste**. A confirmação gera recibo, repasse simulado e opção de avaliar. Num serviço de R$ 190, são R$ 28,50 de comissão e R$ 161,50 de repasse.
+4. **Operação.** No cenário **Pós-serviço**, toque em **Tem algo errado**, guarde o protocolo e abra **Operação ZeTech** em **Recursos avançados**. A equipe pode examinar e resolver a divergência. As conversas recebem o retorno conforme a ação registrada.
 5. **Plano Pro.** Na conversa de um profissional habilitado, escreva “quero saber do plano Pro”. A oferta de R$ 39,90 usa cobrança de teste própria e renovação manual. A agenda em lote e os indicadores são benefícios em avaliação. O Pro não dá prioridade nas indicações.
 
 Em modo **Individual**, o simulador pode responder pela parte ausente, com origem registrada. Os controles permitem escolher recorte de avaliação, cenário e tipo de participante e exportar os eventos em CSV. A [evidência técnica](docs/status-v5.md) separa o que foi exercitado das pendências de aceite.
@@ -30,6 +30,8 @@ Em modo **Individual**, o simulador pode responder pela parte ausente, com orige
 - **Persistência.** O IndexedDB mantém registros estruturados neste navegador, incluindo o cadastro de teste. A senha fica como verificador derivado com sal. Mensagens livres, fotos e áudio ficam na aba. Se o armazenamento falhar, a interface sinaliza o modo em memória. O isolamento entre contas e perspectivas é local ao navegador.
 - **Localização.** Selecione uma cidade dos recortes RS, SC ou PR e informe o bairro. Os exemplos de CEP do catálogo local também permitem consultar o município. Um CEP fora da amostra pode ser substituído pela seleção manual. A solicitação de GPS é iniciada pelo usuário. Onde a malha local permite identificar um município, o usuário confirma o resultado. A seleção manual continua disponível.
 - **Áudio.** Grave pelo microfone ou anexe um arquivo compatível de até 60 segundos e 10 MB. Ouça antes de enviar. O caminho padrão pede uma descrição digitada. O reconhecimento no aparelho depende de recurso local habilitado, idioma disponível e consentimento. Fotos e áudios não entram no CSV.
+
+O cadastro utiliza e-mail fictício como identificador local. A recuperação usa o código entregue no cadastro. O protótipo não envia e-mail de confirmação. A lista de senhas comuns é local e limitada.
 
 ## Suítes
 
@@ -52,6 +54,7 @@ No Linux, os navegadores também precisam das bibliotecas do sistema listadas pe
 
 ## Código, decisões e publicação
 
+- [Auditoria intermediária da V6](docs/auditoria-intermediaria-v6.md)
 - [Arquitetura técnica da V5](docs/arquitetura-v5.md)
 - [Estado, aceite, evidências e continuidade](docs/status-v5.md)
 - [Especificação original da V5](docs/especificacao-v5.md)

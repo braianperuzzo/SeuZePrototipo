@@ -228,3 +228,30 @@ test("A11: repetir o cenário cria rodada persistente própria com o cenário no
   assert.ok((await arm.rodadas()).includes(primeira.rodada.runId));
   assert.equal((await arm.reler()).rodada.runId, segunda.rodada.runId);
 });
+
+test("nomes antigos de fábrica são atualizados sem substituir contas, sessões ou personalizações", () => {
+  for (const [id, antigo] of [["helena", "Helena Krause"], ["otavio", "Otávio Lemos"], ["ana", "Ana Ribeiro"], ["rita", "Rita Souto"]]) {
+    const atual = contas.contaDeFabrica(id, agora);
+    const base = armazenamento.limparConta(atual);
+    const legado = { ...atual, nome: antigo };
+    assert.deepEqual(armazenamento.limparConta(legado), base);
+    assert.deepEqual(armazenamento.limparConta(base), base);
+    assert.equal(armazenamento.limparConta({ ...legado, dadosDigitados: true }).nome, antigo);
+    assert.equal(armazenamento.limparConta({ ...legado, fabrica: false }).nome, antigo);
+    assert.equal(armazenamento.limparConta({ ...legado, nome: "Helena Souza" }).nome, "Helena Souza");
+  }
+});
+
+test("primeiro acesso identifica a rodada humana e preserva o identificador ao recarregar", async () => {
+  const relogio = { agoraMs: () => agora, realMs: () => agora, estado: () => null };
+  const arm = await armazenamento.criarArmazenamento({ backend: armazenamento.backendMemoria(), canal: null, lerV4: () => null });
+  const primeira = store.criarStore({ relogio, armazenamento: arm, carregado: await arm.carregar() });
+  const rodada = primeira.sessao().rodada;
+  assert.equal(rodada.participante, "humano");
+  assert.equal(rodada.scenarioId, "livre");
+  assert.match(rodada.runId, /^R-/);
+  assert.notEqual(store.criarStore({ relogio }).sessao().rodada.runId, rodada.runId);
+  await primeira.gravado();
+  const recarga = store.criarStore({ relogio, armazenamento: arm, carregado: await arm.carregar() });
+  assert.equal(recarga.sessao().rodada.runId, rodada.runId);
+});

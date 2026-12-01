@@ -105,23 +105,15 @@ module.exports = [
       await h.control("Moderado");
       await h.capture("inicio_cliente_sem_cadastro");
       await h.send("quero trabalhar com vocês");
-      const text = await h.readText();
-      const direct = await hasButton(h, "Abrir cadastro profissional");
-      const form = await hasButton(h, "Fazer cadastro");
-      await h.check("A conversa responde ao interesse em cadastro profissional",
-        /Para se cadastrar como profissional|4 telas rápidas|Abrir cadastro profissional|Fazer cadastro/.test(text));
+      await h.check("O cliente recebe uma ação para oferecer serviços", await hasButton(h, "Abrir Profissional"));
+      await h.check("A conversa permanece no cliente até a escolha", (await h.state()).perspectiva === "cliente");
       await h.capture("retorno_ao_pedido_de_cadastro_sem_cidade");
-      if (!direct && !form) {
-        h.partial("A resposta orienta abrir o lado Profissional, mas não apresenta um botão direto de cadastro nessa conversa. É um ponto para avaliação de usabilidade, não uma falha de cadastro comprovada por este caso.");
-      } else {
-        h.note("Foi encontrada uma ação de cadastro na conversa. A conclusão do formulário é verificada em outro cenário.");
-      }
     }
   },
   {
     id: "cadastro-descoberta-com-cidade",
     title: "Abrir o cadastro profissional informando a cidade no modo moderado",
-    persona: "Bruno inicia a conversa; o protótipo muda para Carlos, profissional fictício sem cadastro",
+    persona: "Bruno inicia a conversa e escolhe o canal profissional. Carlos é o perfil sem cadastro.",
     sourceFeedback: [
       "M02: Tafarel relatou confusão entre os canais de cliente e profissional, incluindo a identificação mostrada.",
       "M03: Braian relatou dificuldade no cadastro profissional."
@@ -130,15 +122,16 @@ module.exports = [
       await h.control("Moderado");
       await h.capture("cliente_antes_da_mudanca_de_perfil");
       await h.send("quero trabalhar com vocês em Caxias do Sul");
-      await h.check("O modo moderado oferece um atalho de cadastro quando a cidade é reconhecida",
-        await hasButton(h, "Abrir cadastro profissional"));
+      const antes = await h.state();
+      await h.check("O modo moderado oferece o canal profissional", await hasButton(h, "Abrir Profissional"));
       await h.capture("atalho_de_cadastro_com_cidade");
-      await h.click("Abrir cadastro profissional");
+      await h.click("Abrir Profissional");
       const state = await h.state();
-      await h.check("O atalho abre a perspectiva profissional de Carlos sem criar a conta",
-        state.perspectiva === "profissional"
-          && state.sessao.aparelho?.perfilProfissional === "carlos"
-          && !state.sessao.contas?.[CONTA_CARLOS]);
+      await h.check("O atalho preserva o perfil profissional selecionado",
+        state.perspectiva === "profissional" && state.sessao.aparelho.perfilProfissional === antes.sessao.aparelho.perfilProfissional);
+      await h.profile("Carlos Mendes");
+      await h.check("Carlos começa sem conta", !(await h.state()).sessao.contas?.[CONTA_CARLOS]);
+      await h.send("quero trabalhar com vocês em Caxias do Sul");
       await h.click("Fazer cadastro");
       const form = h.page.locator("#flow");
       await h.check("O formulário identifica Carlos Mendes",
@@ -146,7 +139,7 @@ module.exports = [
       await h.check("O formulário mostra o WhatsApp fictício do perfil profissional",
         (await form.innerText()).includes("(54) 9 0000-0003"));
       await h.capture("cadastro_carlos_identificacao_sem_preencher_senha");
-      h.note("A identificação mudou do cliente Bruno, final 0001, para o profissional fictício Carlos, final 0003. Este roteiro comprova a transição; não comprova que a diferença seja clara para uma pessoa usando o protótipo.");
+      h.note("O roteiro selecionou Carlos explicitamente antes do cadastro.");
     }
   },
   {
@@ -164,17 +157,10 @@ module.exports = [
         state.sessao.aparelho?.modo === "individual");
       await h.capture("inicio_no_modo_individual");
       await h.send("quero trabalhar com vocês em Caxias do Sul");
-      const text = await h.readText();
-      const direct = await hasButton(h, "Abrir cadastro profissional");
-      const form = await hasButton(h, "Fazer cadastro");
-      await h.check("A conversa responde ao pedido de cadastro no modo individual",
-        /Para se cadastrar como profissional|4 telas rápidas|Abrir cadastro profissional|Fazer cadastro/.test(text));
+      await h.check("O modo individual também oferece o canal profissional", await hasButton(h, "Abrir Profissional"));
       await h.capture("retorno_cadastro_no_modo_individual");
-      if (!direct && !form) {
-        h.partial("Mesmo com a cidade informada, não apareceu atalho de cadastro no modo individual. A pessoa precisa descobrir a troca de lado e o perfil adequado nos controles; a compreensão desse caminho precisa de avaliação humana.");
-      } else {
-        h.note("A publicação ofereceu uma ação direta de cadastro no modo individual. A evidência registra o comportamento observado sem assumir que seja igual ao modo moderado.");
-      }
+      await h.click("Abrir Profissional");
+      await h.check("O canal muda pela ação da pessoa", (await h.state()).perspectiva === "profissional");
     }
   },
   {
@@ -223,8 +209,8 @@ module.exports = [
         /Cadastro recebido, Carlos\./.test(await h.readText()));
       await h.capture("cadastro_enviado_em_analise");
 
-      h.note("A etapa seguinte aciona Aprovar cadastro (simulado). Não representa verificação documental ou aprovação real de um profissional.");
-      await h.control("Aprovar cadastro (simulado)");
+      h.note("A etapa seguinte aciona Aprovar cadastro. Não representa verificação documental ou aprovação real de um profissional.");
+      await h.control("Aprovar cadastro");
       const approved = await h.state();
       await h.check("A aprovação simulada altera o cadastro para aprovado",
         approved.sessao.contas?.[CONTA_CARLOS]?.profissional?.situacao === "aprovado");
@@ -401,7 +387,7 @@ module.exports = [
       await h.check("O atendimento termina concluído e com avaliação cinco",
         complete?.estado === "completed" && complete.avaliacao === 5);
       await h.capture("atendimento_concluido_e_avaliado");
-      await h.control("Operação");
+      await h.control("Operação ZeTech");
       await h.capture("operacao_apos_repasse_confirmado");
       h.note("Os valores conferidos são simulados: R$ 190,00 de pagamento, R$ 28,50 de comissão e R$ 161,50 de repasse. Os eventos do roteiro não representam participantes humanos nem receita real.");
     }
@@ -424,7 +410,7 @@ module.exports = [
       const caso = values(state.sessao.ocorrencias).filter(item => item.status === "aberta").at(-1);
       await h.check("A contestação cria uma ocorrência aberta", Boolean(caso));
       await h.capture("contestacao_aberta_com_protocolo");
-      await h.control("Operação");
+      await h.control("Operação ZeTech");
       const operation = h.page.locator("#tela-operacao");
       await h.check("A Operação exibe a divergência de valor",
         await operation.isVisible() && /Divergência de valor/.test(await operation.innerText()));
@@ -445,7 +431,7 @@ module.exports = [
         /Equipe ZeTech/.test(clientText) && /Está certo\?/.test(clientText)
           && clientText.includes(caso.protocolo));
       await h.capture("resolucao_entregue_ao_cliente");
-      await h.control(/^Lia Nunes/);
+      await h.profile(/^Lia Nunes/);
       const professionalText = await h.readText();
       await h.check("A profissional recebe a comunicação da equipe com o mesmo protocolo",
         /Equipe ZeTech/.test(professionalText) && professionalText.includes(caso.protocolo));

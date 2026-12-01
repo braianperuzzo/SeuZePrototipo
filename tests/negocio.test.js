@@ -310,7 +310,12 @@ test("A08: política local de senha aceita frases-senha e bloqueia valores comun
   assert.equal(acesso.erroSenha("123456789012345"), "Evite sequências previsíveis");
   assert.equal(acesso.erroSenha(" ".repeat(15)), "Evite sequências previsíveis");
   assert.equal(acesso.erroSenha("!".repeat(15)), "Evite sequências previsíveis");
-  assert.equal(acesso.erroSenha("Bruno gosta de estrelas!", { nome: "Bruno Lima" }), "Não use dados da sua conta");
+  assert.equal(acesso.erroSenha("BrunoLima20262026", { nome: "Bruno Lima" }), "Não use dados da sua conta");
+  assert.equal(acesso.erroSenha("bruno@exemplo.test", { email: "bruno@exemplo.test" }), "Não use dados da sua conta");
+  assert.equal(acesso.erroSenha("Bruno gosta de estrelas!", { nome: "Bruno Lima" }), "");
+  assert.equal(acesso.erroSenha("A mala 123456 ficou na estação"), "");
+  assert.equal(acesso.senhasConferem("café na varanda ", "café na varanda ".normalize("NFD")), true);
+  assert.equal(acesso.senhasConferem("café na varanda ", "café na varanda"), false);
   assert.equal(acesso.erroSenha("frasecompridacomletras"), "");
   assert.equal(acesso.erroSenha("café com pão de queijo!"), "");
   assert.equal(acesso.erroSenha(maximo), "");

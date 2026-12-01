@@ -164,6 +164,9 @@
     };
   }
 
+  // Os demais nomes alterados na V6-01 pertencem às personas dos roteiros.
+  const nomesDeFabricaAntigos = { helena: "Helena Krause", otavio: "Otávio Lemos", ana: "Ana Ribeiro", rita: "Rita Souto" };
+
   function limparConta(conta) {
     if (!conta || typeof conta !== "object" || !ehCodigo(conta.id) || !["cliente", "profissional"].includes(conta.tipo)) return null;
     if (!contasDemo.perfis[conta.perfilDemo] || contasDemo.contaIdDe(conta.perfilDemo) !== conta.id) return null;
@@ -186,6 +189,10 @@
       bloqueadaAte: num(conta.bloqueadaAte),
       criadaEm: num(conta.criadaEm),
     };
+    const antigo = nomesDeFabricaAntigos[conta.perfilDemo];
+    if (resultado.fabrica && !resultado.dadosDigitados && antigo && resultado.nome === antigo) {
+      resultado.nome = contasDemo.perfis[conta.perfilDemo].conta.nome;
+    }
     if (conta.tipo === "profissional") {
       const p = conta.profissional || {};
       if (!ehCodigo(p.id)) return null;

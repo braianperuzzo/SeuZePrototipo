@@ -97,6 +97,9 @@
     if (carregado.dados && carregado.dados.aparelho.relogio && relogio && relogio.restaurar) relogio.restaurar(carregado.dados.aparelho.relogio);
     let sessao = sessaoDeDados(carregado.dados);
     const tinhaDados = Boolean(carregado.dados);
+    // A primeira rodada usa a chave de armazenamento compartilhada entre abas.
+    // Seu identificador de avaliação distingue instalações e novos participantes.
+    if (!tinhaDados) sessao.rodada = eventos.novaRodada("livre", agoraReal());
     let ordem = 0;
     let fila = Promise.resolve({ ok: true });
     let falhas = 0;
