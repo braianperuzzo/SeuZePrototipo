@@ -1,0 +1,235 @@
+{
+  "sourceCommit": "cbb59deae90bee144e530270eaa9f1b21b4a7894",
+  "sources": [
+    "https://github.com/braianperuzzo/SeuZePrototipo/blob/cbb59deae90bee144e530270eaa9f1b21b4a7894/docs/especificacao-v5.md",
+    "https://github.com/braianperuzzo/SeuZePrototipo/blob/cbb59deae90bee144e530270eaa9f1b21b4a7894/docs/status-v5.md",
+    "https://github.com/braianperuzzo/SeuZePrototipo/blob/cbb59deae90bee144e530270eaa9f1b21b4a7894/docs/validacao-usabilidade.md",
+    "https://github.com/braianperuzzo/SeuZePrototipo/blob/cbb59deae90bee144e530270eaa9f1b21b4a7894/docs/roteiro-demonstracao.md"
+  ],
+  "acceptanceGates": [
+    {
+      "id": "A01",
+      "labelExact": "A01 · Contratação direta",
+      "criterionExact": "Mariana escolhe Lia, aceita R$ 190 sem negociação, prestadora aceita, cliente confirma, conclusão física, cliente aprova, paga, recebe recibo, prestadora recebe repasse e cliente avalia ou pula. Mesmos IDs, R$ 28,50 + R$ 161,50 = R$ 190; 1 comissão e 1 repasse.",
+      "referenceStatus": {
+        "labelExact": "A01 · Contratação direta",
+        "stateAtReference": "Atendido",
+        "evidenceAndLimitAtReference": "Mariana e Lia percorrem solicitação, aceite, reserva, conclusão, aprovação, pagamento, recibo e avaliação. Uma cobrança de R$ 190 gera uma comissão de R$ 28,50 e um repasse de R$ 161,50."
+      },
+      "automationAnalysis": "Automatizar as transições e vínculos, o recibo, a avaliação ou salto e a conciliação em centavos; incluir Mariana/Lia para corresponder literalmente ao portão. A jornada Bruno/Lia já executada é cobertura complementar, não substituição silenciosa da persona.",
+      "humanOrExternalLimitAnalysis": "Clareza do fluxo, compreensão da reserva, pagamento e recibo e conclusão sem ajuda exigem observação de pessoas."
+    },
+    {
+      "id": "A02",
+      "labelExact": "A02 · Negociação",
+      "criterionExact": "Oferta R$ 175 quinta 14h → cliente oferece R$ 155 às 16h → destinatário aceita ou contrapõe R$ 165 → cliente confirma a revisão correta. O envio não cancela o pedido e não significa aceite. Rejeição, proposta vencida ou busca de outro não movimentam caixa.",
+      "referenceStatus": {
+        "labelExact": "A02 · Negociação",
+        "stateAtReference": "Atendido",
+        "evidenceAndLimitAtReference": "As duas perspectivas revisam a proposta antes de enviar. Preço, centavos, horário, diagnóstico e rubricas acompanham o acordo. Os testes exercitam contraproposta, recusa, expiração, acesso, recarga e restauração da reserva anterior. Rubricas com política pendente interrompem a cobrança."
+      },
+      "automationAnalysis": "Automatizar proposta de preço e horário, revisão, contraproposta, rejeição e vencimento; conferir destinatário, reserva e caixa em cada saída.",
+      "humanOrExternalLimitAnalysis": "Entendimento de revisão/aceite e confiança na negociação exigem avaliação humana."
+    },
+    {
+      "id": "A03",
+      "labelExact": "A03 · Concorrência",
+      "criterionExact": "Dois clientes tentam intervalos sobrepostos do mesmo profissional. Só uma reserva efetiva. Duas abas aceitam revisões divergentes e apertam pagar duas vezes: nenhuma duplicata nem sobrescrita silenciosa. A conta B não lê pedido ou recibo de A.",
+      "referenceStatus": {
+        "labelExact": "A03 · Concorrência",
+        "stateAtReference": "Atendido",
+        "evidenceAndLimitAtReference": "Três jornadas com duas abas exercitam contrapropostas sobre a mesma revisão, contas distintas na mesma vaga e pagamento simultâneo. Uma revisão, uma reserva e um repasse prevalecem. As operações conferem a titularidade e conservam a perspectiva da aba."
+      },
+      "automationAnalysis": "Automatizar duas abas e duas contas, conflitos de revisão/vaga e pagamento duplicado; verificar unicidade e ausência de acesso cruzado.",
+      "humanOrExternalLimitAnalysis": "Concorrência e autorização são condições técnicas; o isolamento entre aparelhos não existe no recorte local e não deve ser prometido."
+    },
+    {
+      "id": "A04",
+      "labelExact": "A04 · Divergência",
+      "criterionExact": "Execução declarada, final maior que acordado, cliente contesta; bloquear cobrança, abrir protocolo, profissional corrige, cliente aprova nova revisão. Se o cliente não responder, permanecer pendente e oferecer suporte.",
+      "referenceStatus": {
+        "labelExact": "A04 · Divergência",
+        "stateAtReference": "Atendido",
+        "evidenceAndLimitAtReference": "Contestação bloqueia a cobrança, abre protocolo e devolve a composição revisada à aprovação do cliente. Ausência de resposta entra na fila e admite um lembrete persistente. O silêncio mantém o fechamento pendente."
+      },
+      "automationAnalysis": "Automatizar contestação de valor aumentado, bloqueio, correção e nova aprovação; simular silêncio e conferir pendência/suporte.",
+      "humanOrExternalLimitAnalysis": "Compreensão da contestação e qualidade do retorno exigem avaliação humana; operação de caso real não é validada por simulação."
+    },
+    {
+      "id": "A05",
+      "labelExact": "A05 · Provedor",
+      "criterionExact": "Forçar falha, pendência, expiração, retry e evento duplicado/fora de ordem. Somente confirmação do objeto/valor correto produz baixa. Estorno antes do repasse reconcilia zero; após repasse fica em tratamento sem recriar débito. Recarregar a cada estado.",
+      "referenceStatus": {
+        "labelExact": "A05 · Provedor",
+        "stateAtReference": "Atendido no simulador",
+        "evidenceAndLimitAtReference": "Falha, pausa, vencimento, nova tentativa, valor divergente e eventos repetidos ou fora de ordem foram exercitados. Em navegador houve recarga com pagamento pendente, falho, confirmado e liquidado, falha e reenvio de repasse, devolução anterior à transferência e conciliação posterior. Os lançamentos originais e suas reversões permanecem rastreáveis."
+      },
+      "automationAnalysis": "Automatizar estados e eventos do provedor local, idempotência, valores divergentes, estorno antes/depois do repasse e recarga em cada estado.",
+      "humanOrExternalLimitAnalysis": "Não valida PSP real, dinheiro real, tempo bancário ou garantia financeira."
+    },
+    {
+      "id": "A06",
+      "labelExact": "A06 · Pro",
+      "criterionExact": "Adesão pendente não libera extra; confirmação libera; cancelar mantém acesso até fim; vencer preserva pedidos, histórico, agenda e posição nas recomendações. Cobrança de R$ 39,90 independente de pedido. Duas confirmações não criam duas mensalidades.",
+      "referenceStatus": {
+        "labelExact": "A06 · Pro",
+        "stateAtReference": "Atendido no simulador",
+        "evidenceAndLimitAtReference": "Mensalidade de R$ 39,90 em cobrança própria, acesso após confirmação, renovação manual, cancelamento, expiração e confirmação duplicada. O navegador verificou a reserva anterior, o conflito mostrado na prévia da agenda em lote e as duas competências pagas. O teste de domínio conferiu o retorno à agenda básica após quatro semanas."
+      },
+      "automationAnalysis": "Automatizar cobrança independente, ativação, extras, renovação, cancelamento/fim de vigência, preservação da operação básica e ausência de prioridade.",
+      "humanOrExternalLimitAnalysis": "Não valida aceitação comercial, conversão paga, retenção nem disposição a pagar."
+    },
+    {
+      "id": "A07",
+      "labelExact": "A07 · Oferta e perfil",
+      "criterionExact": "Exercitar 0/1/2/3, urgente com horário restrito, inativo, rejeitado, suspenso, recém-aprovado sem nota, recusa, ausência de resposta, recontratação sem vaga e perda de elegibilidade antes da confirmação. Mesma classificação com Pro ligado/desligado.",
+      "referenceStatus": {
+        "labelExact": "A07 · Oferta e perfil",
+        "stateAtReference": "Atendido",
+        "evidenceAndLimitAtReference": "A busca exercita as três categorias em todos os municípios do catálogo, com resultados de zero a três profissionais, janela urgente, preço, ausência de resposta e recontratação. Cadastro habilitado, suspensão, prioridade inalterada pelo Pro e revalidação antes de enviar, aceitar e reservar têm cobertura."
+      },
+      "automationAnalysis": "Automatizar todas as cardinalidades de oferta e situações de habilitação, janelas e revalidação; comparar resultados com/sem Pro.",
+      "humanOrExternalLimitAnalysis": "Relevância percebida, confiança e aderência à necessidade dependem de avaliação com pessoas."
+    },
+    {
+      "id": "A08",
+      "labelExact": "A08 · Contas",
+      "criterionExact": "Nome digitado, e-mail inválido/duplicado, senhas divergentes, login incorreto, recuperação descartável, sair, lembrar, troca de pessoa, recarregar antes/depois do envio, migração interrompida/retomada. Nenhum segredo em logs, dados exportados, seeds públicas ou chat.",
+      "referenceStatus": {
+        "labelExact": "A08 · Contas",
+        "stateAtReference": "Atendido no recorte local",
+        "evidenceAndLimitAtReference": "Cadastro, duplicidade, acesso incorreto, troca de conta, sessão lembrada, saída, recuperação descartável, recargas e modo volátil. Uma transação IndexedDB foi abortada durante a migração. A origem V4 sobreviveu e a recarga seguinte concluiu a cópia. A recuperação passou em dois motores."
+      },
+      "automationAnalysis": "Automatizar validações de cadastro/acesso, recuperação descartável, persistência, troca de conta, logout e migração interrompida; inspecionar somente as exportações/logs efetivamente exercitados.",
+      "humanOrExternalLimitAnalysis": "Usabilidade do cadastro/acesso e explicação da conta local exigem avaliação humana; não é autenticação de produção."
+    },
+    {
+      "id": "A09",
+      "labelExact": "A09 · Região e mídia",
+      "criterionExact": "Cidade não coberta, bairro homônimo, permissão negada/timeout, endereço alternativo, CEP inválido/inexistente, fonte indisponível. Gravar nos dois lados, cancelar, ouvir, importar, transcrição indisponível, corrigir texto, arquivo incompatível, sem leak ao trocar usuário.",
+      "referenceStatus": {
+        "labelExact": "A09 · Região e mídia",
+        "stateAtReference": "Parcial",
+        "evidenceAndLimitAtReference": "Catálogo IBGE, bairro homônimo, CEP inválido, ausente e fora do recorte, seleção manual e GPS simulado. O Chromium gravou com microfone sintético nas duas perspectivas e aceitou WAV após recusar um arquivo incompatível. Transcrição real em pt-BR, microfone físico e diálogos de permissão no aparelho continuam sem evidência."
+      },
+      "automationAnalysis": "Automatizar catálogo, localização/erros por simulação, alternativas por texto, importação e mídia sintética. Os testes sintéticos não comprovam microfone, GPS ou transcrição reais.",
+      "humanOrExternalLimitAnalysis": "Microfone físico, diálogos de permissão, gravação e transcrição PT-BR reais, GPS e troca de dispositivos exigem os respectivos ambientes reais."
+    },
+    {
+      "id": "A10",
+      "labelExact": "A10 · Casos e reputação",
+      "criterionExact": "No-show antes da conclusão; divergência pós-serviço; retorno da equipe e reabertura. Uma nota por atendimento elegível, sem avaliação de cancelado, média e contagem corretas após nova nota. Ganho de novembro permanece em novembro se comentário chegar em dezembro.",
+      "referenceStatus": {
+        "labelExact": "A10 · Ocorrências e reputação",
+        "stateAtReference": "Atendido",
+        "evidenceAndLimitAtReference": "Falta posterior ao horário, protocolo único, retorno da equipe e reabertura. A avaliação elegível entra uma vez no cálculo. Uma contestação conserva a nota durante a análise. Na decisão a equipe registra o fundamento. A avaliação no mês seguinte preserva a competência financeira."
+      },
+      "automationAnalysis": "Automatizar ocorrência, no-show, retorno/reabertura, elegibilidade e unicidade da nota e competência financeira independente do comentário.",
+      "humanOrExternalLimitAnalysis": "Satisfação com suporte e justiça percebida da decisão não decorrem do teste automático."
+    },
+    {
+      "id": "A11",
+      "labelExact": "A11 · Evidência",
+      "criterionExact": "Restaurar cenário em ambiente isolado, repetir, exportar; separar seed/script/humano/IA; conferir denominadores e tempos, base nula, pagamentos/repasse em meses diferentes. Ações repetidas e coordenador não melhoram métricas de usuário.",
+      "referenceStatus": {
+        "labelExact": "A11 · Evidência",
+        "stateAtReference": "Atendido na verificação técnica",
+        "evidenceAndLimitAtReference": "Repetição de cenários com identificadores distintos, exportação por lista positiva, denominadores por pedido, base nula, pseudônimos, origens e competências. O teste de navegador conferiu o relógio monotônico, o tempo ativo da Operação, ajuda e abandono por dificuldade após recarga. O coordenador fixa a inclusão antes de cada rodada humana."
+      },
+      "automationAnalysis": "Automatizar runId/cenário, tipo e origem, lista positiva do CSV, denominadores, base nula e competências; separar relógio monotônico real do relógio acelerado da demonstração.",
+      "humanOrExternalLimitAnalysis": "Fichas, falas, ajuda, objeções, abandonos e tempos de pessoas só podem ser preenchidos a partir de sessões efetivas."
+    },
+    {
+      "id": "A12",
+      "labelExact": "A12 · Visual",
+      "criterionExact": "360×640, 375×812, 412px, desktop 1280×860, temas claro/escuro/auto, zoom e teclado, ficha longa, erros, recibo, painel. Anexar capturas atribuídas ao build; documentar aparelhos/motores não exercitados e não declarar aprovação neles.",
+      "referenceStatus": {
+        "labelExact": "A12 · Visual",
+        "stateAtReference": "Parcial",
+        "evidenceAndLimitAtReference": "Quatro dimensões de apresentação, temas claro, escuro e automático, contraste, teclado e foco. A Operação aceitou ação de teclado com ampliação CSS de 200%. Safari e Chrome em aparelhos físicos, zoom nativo, teclado virtual, TalkBack e VoiceOver dependem de equipamentos."
+      },
+      "automationAnalysis": "Automatizar tamanhos, temas, screenshots, foco e navegação de teclado. Comparação técnica/visual não substitui equipamentos e tecnologias assistivas reais.",
+      "humanOrExternalLimitAnalysis": "Safari/Chrome em aparelhos físicos, zoom nativo, teclado virtual, TalkBack e VoiceOver requerem os equipamentos e inspeção humana."
+    },
+    {
+      "id": "A13",
+      "labelExact": "A13 · Regressão",
+      "criterionExact": "Manter suíte existente, segurança conservadora, três jornadas até avaliação, múltiplos pedidos, categoria fora de cobertura, ausência de armazenamento, navegação relativa, tema, foco, fila e rolamento. Justificar individualmente expectativas que codificam regras V4 revogadas (PIN exposto, Caxias fora da demo, pagamento ausente).",
+      "referenceStatus": {
+        "labelExact": "A13 · Regressão",
+        "stateAtReference": "Parcial",
+        "evidenceAndLimitAtReference": "Suítes de domínio e navegador abrangem as três jornadas até avaliação, múltiplos pedidos, interpretação conservadora, armazenamento indisponível, navegação relativa, temas, fila e rolagem. A repetição ampliada em Firefox e as verificações físicas de A12 permanecem abertas."
+      },
+      "automationAnalysis": "Reexecutar suítes existentes sem reclassificar resultados antigos como novos; incluir jornadas e regressões listadas e identificar motor realmente exercitado.",
+      "humanOrExternalLimitAnalysis": "As lacunas de aparelho/assistência de A12 permanecem; executar WebKit no desktop não é testar Safari/iPhone físico."
+    },
+    {
+      "id": "A14",
+      "labelExact": "A14 · Publicação",
+      "criterionExact": "PR com instrução manual, build ID verificável gerado no pacote, inventário/manifesto e comparação pós-publicação apenas após autorização distinta. Incluir restauração da versão anterior e compatibilidade dos dados. Não publicar automaticamente.",
+      "referenceStatus": {
+        "labelExact": "A14 · Publicação",
+        "stateAtReference": "Verificado localmente",
+        "evidenceAndLimitAtReference": "Build identificável, inventário SHA-256 e retorno à versão anterior verificados em cópias separadas. A conferência da URL pública e do mapeamento real permanece para uma publicação autorizada."
+      },
+      "automationAnalysis": "Automatizar conferência de build/inventário e verificação de leitura na URL; ensaio de restauração em cópia isolada. Troca de mapeamento ou publicação não integra uma rodada de testes sem autorização específica.",
+      "humanOrExternalLimitAnalysis": "Autorizar publicação/restauração real e confirmar o mapeamento operacional são ações distintas; leitura de versão não altera o deploy."
+    }
+  ],
+  "decisions": [
+    {
+      "id": "D1",
+      "labelExact": "D1 · Base de comissão",
+      "alternativesAndRecommendationExact": "Sobre mão de obra aprovada após desconto, ou sobre total com materiais e deslocamento. O Deck só define 15% do ticket. Recomendo mão de obra líquida e reembolso discriminado fora da base, sujeito a contrato.",
+      "interimRuleExact": "Executar cenário principal só com mão de obra. Caso haja outras rubricas, guardar composição, mostrar política pendente e impedir a criação da cobrança desse caso. Não presumir taxa sobre material."
+    },
+    {
+      "id": "D2",
+      "labelExact": "D2 · Instrumento e momento",
+      "alternativesAndRecommendationExact": "Pix pós-serviço reduz atrito inicial e permite preço final; pré-autorização/sinal aumenta compromisso mas acrescenta devoluções; acerto direto reduz rastreabilidade. Recomendo Pix exclusivamente simulado após aprovação bilateral.",
+      "interimRuleExact": "Construir simulador isolado e sem dados bancários, com o caso de R$ 190. Registrar que exclusividade do Pix em operação comercial não foi aprovada."
+    },
+    {
+      "id": "D3",
+      "labelExact": "D3 · Estornos e contestação",
+      "alternativesAndRecommendationExact": "Estorno total na demonstração; parciais por rubrica exigem rateio aprovado; após repasse é necessária recuperação do valor ou crédito da plataforma. Recomendo total antes do repasse e ocorrência após.",
+      "interimRuleExact": "Mostrar caminho de solicitação e análise; não prometer indenização, prazo bancário, multa, débito ao prestador ou reembolso automático."
+    },
+    {
+      "id": "D4",
+      "labelExact": "D4 · Pro",
+      "alternativesAndRecommendationExact": "Perfil enriquecido, agenda recorrente em lote e comparativo mensal de histórico, ou pacote menor com agenda e relatório. Recomendo demonstrar um benefício ativo por vez e preservar operação básica.",
+      "interimRuleExact": "Oferta mostra preço e vigência. Pacote ainda em estudo deve estar identificado no painel. Não ativar contrato comercial ou prometer retorno."
+    },
+    {
+      "id": "D5",
+      "labelExact": "D5 · Identidade e persistência",
+      "alternativesAndRecommendationExact": "Conta local de avaliação ou backend mínimo. Recomendo local para rodadas isoladas no mesmo dispositivo; API só se duas pessoas precisarem atuar no mesmo pedido em aparelhos diferentes.",
+      "interimRuleExact": "Implementar repositório local e cenários sem infraestrutura nova. Não prometer sincronização. Persistir apenas campos fictícios informados com ciência."
+    },
+    {
+      "id": "D6",
+      "labelExact": "D6 · Localização/transcrição",
+      "alternativesAndRecommendationExact": "Catálogo local com origem verificável, mídia local e texto manual; serviço remoto por consentimento seletivo. Recomendo local; pacote de voz já instalado pode ser usado após confirmação.",
+      "interimRuleExact": "Seleção manual, gravação e alternativa digitada sempre disponíveis quando o navegador suportar. Não enviar nada a terceiros."
+    },
+    {
+      "id": "D7",
+      "labelExact": "D7 · Prazos",
+      "alternativesAndRecommendationExact": "15 min atuais para resposta; sugeridos 15 min por proposta, até 3 revisões depois da oferta inicial, cobrança de teste com 15 min e renovação Pro manual por mês civil.",
+      "interimRuleExact": "Expor como parâmetros de cenário no painel. Validade não é garantia de atendimento, prazo comercial, SLA ou previsão bancária."
+    },
+    {
+      "id": "D8",
+      "labelExact": "D8 · Protocolo acadêmico",
+      "alternativesAndRecommendationExact": "Deck 10 contratantes + 6 profissionais + 3 operação; roteiro da V4 traz 5+5 clientes e só 5 profissionais. Recomendo manter Deck, marcar humano, IA ou técnico em cada execução.",
+      "interimRuleExact": "Preparar fichas e exportação sem preencher resultados. Para apresentação, atribuir a autorização de IA ao relato do grupo; identificar a origem desse relato, preservando a distinção entre participação humana e simulada."
+    }
+  ],
+  "notes": [
+    "A10 label differs: specification Casos e reputação; status Ocorrências e reputação.",
+    "The old usability/demonstration documents still refer to V4/PINs. Specification V5 takes precedence.",
+    "Specification sample: 10 clients, 6 professionals, 3 operations. +2 exploratory clients are conversation scope, not a count stated in these four documents.",
+    "Historical status results are not a new run or current deployment proof."
+  ]
+}
