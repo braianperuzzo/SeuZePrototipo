@@ -196,6 +196,7 @@
   }
 
   function renderizarTudo() {
+    ui.telas.configurarCanal(perspectiva());
     const chave = chaveVisivel();
     chaveRenderizada = chave;
     areaMensagens.replaceChildren(avisoDemonstracao());
