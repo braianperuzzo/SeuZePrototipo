@@ -434,12 +434,20 @@ module.exports = [
       const answer=await lastBot(h);await h.capture("Daniela: pergunta sobre canais");
       h.check("Daniela identifica o navegador e pode continuar o pedido", /navegador/i.test(answer) && /pedir.*página/i.test(answer));
     });
-    await h.step("Abrir e fechar os dados por teclado", "Identificar a demonstração e retornar à conversa", async () => {
-      await button(h,"Dados de Seu Zé").focus();await h.page.keyboard.press("Enter");
-      const profileDialog=h.page.locator("#perfil");
-      h.check("Perfil comercial informa a demonstração",/demonstração|protótipo acadêmico/i.test(await profileDialog.innerText()));
+    await h.step("Abrir e fechar os dados por teclado", "Identificar os limites da simulação, a guarda e a exclusão dos dados e retornar à conversa", async () => {
+      await button(h, "Dados de Seu Zé").focus();
+      await h.page.keyboard.press("Enter");
+      const profileDialog = h.page.locator("#perfil");
+      const notice = await profileDialog.locator(".perfil-sobre").innerText();
+      h.check("O perfil explica que a contratação e a cobrança são simuladas", /(?:não há|nenhuma)[^.]*contrataç[^.]*cobranç[^.]*rea(?:l|is)/i.test(notice));
+      h.check("O perfil informa onde ficam o cadastro e os pedidos", /cadastro[^.]*pedidos[^.]*navegador/i.test(notice));
+      h.check("O perfil explica a duração das mensagens e mídias", /mensagens[^.]*fotos[^.]*áudios[^.]*aba[^.]*até[^.]*recar/i.test(notice));
+      h.check("O perfil indica o caminho para apagar os dados", /Minha conta.*Excluir meus dados/i.test(notice));
       await h.capture("Daniela: dados comerciais e limites");
-      await profileDialog.getByRole("button",{name:"Voltar à conversa",exact:true}).focus();await h.page.keyboard.press("Enter");
+      await h.page.keyboard.press("Tab");
+      h.check("Tab alcança o controle de ampliar a foto", await profileDialog.getByRole("button", { name: /Ampliar foto/ }).evaluate(el => el === document.activeElement));
+      await h.page.keyboard.press("Shift+Tab");
+      await h.page.keyboard.press("Enter");
       h.check("Diálogo permite retorno",!(await profileDialog.isVisible()));
     });
     await h.step("Escrever e enviar pelo teclado", "Campo acessível e resultado preservado", async () => {
