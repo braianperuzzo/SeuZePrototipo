@@ -1214,6 +1214,8 @@
   }
 
   const SAUDACAO_NOVO = "Oi! Eu sou o Seu Zé 👋";
+  const SAUDACAO_CLIENTE = "Oi! Sou o Seu Zé 👋 Canal para contratar serviços.";
+  const SAUDACAO_PROFISSIONAL = "Oi! Sou o Seu Zé 👋 Canal para profissionais prestadores.";
 
   function buscar(ctx, pedidoInicial, opcoesIniciais = {}) {
     let pedido = pedidoInicial;
@@ -1793,7 +1795,7 @@
   function abertura(ctx) {
     if (contaRecorrente(ctx)) {
       const servicos = [["torneira", "vazamento"], ["tomada", "chuveiro_eletrico"], ["prateleira", "porta"]].flat();
-      zeLista(ctx, `Oi, ${primeiroNomeCliente(ctx)}! Em que posso ajudar hoje?`, "Ver opções", [
+      zeLista(ctx, `Oi, ${primeiroNomeCliente(ctx)}! Este é o canal para contratar serviços residenciais. Em que posso ajudar hoje?`, "Ver opções", [
         {
           titulo: "Sua conta",
           linhas: [
@@ -1811,7 +1813,7 @@
       ], { servicos: true }, { tituloLista: "Opções" });
       return;
     }
-    zeLista(ctx, `${SAUDACAO_NOVO} Te ajudo a contratar encanador, eletricista ou pequenos reparos. Me conta o que precisa, onde e quando. Por exemplo: torneira pingando, no Centro, amanhã à tarde.`,
+    zeLista(ctx, `${SAUDACAO_CLIENTE} Me conta o que precisa, onde e quando. Exemplo: torneira pingando, no Centro, amanhã à tarde.`,
       "Ver serviços", listaServicos(ctx), { servicos: true }, { tituloLista: "Serviços" });
   }
 
@@ -2497,15 +2499,10 @@
       }
       case "cadastro_profissional": {
         const sugestao = sugestaoCadastroPro(ctx, analise);
-        const cidade = sugestao.regioes[0] ? ctx.catalogo.regioes[sugestao.regioes[0]].nome : null;
-        if (!cidade || ctx.s.aparelho.modo === "individual") {
-          ze(ctx, `${prefixo}Para se cadastrar como profissional, abra a conversa do lado Profissional.`);
-          return true;
-        }
+        const regiao = sugestao.regioes[0] && ctx.catalogo.regioes[sugestao.regioes[0]];
         const periodo = sugestao.periodos[0] === "manha" ? " de manhã" : sugestao.periodos[0] === "tarde" ? " à tarde" : "";
-        zeBotoes(ctx, `Você quer atender em ${cidade}${periodo}. Posso abrir o perfil de cadastro para você conferir esses dados.`, [
-          { titulo: "Abrir cadastro profissional", comando: { tipo: "ir_cadastro_profissional", sugestao } },
-        ]);
+        const local = regiao ? ` em ${regiao.nome}${periodo}` : "";
+        ze(ctx, `${prefixo}Para prestar serviços${local}, abra Demo ▾ e selecione Profissional no painel.`);
         return true;
       }
       case "saudacao": {
@@ -4131,22 +4128,22 @@
     const conta = contaPro(ctx);
     const proId = ctx.s.proAtivo;
     if (!conta) {
-      proBotoes(ctx, proId, `${SAUDACAO_NOVO} Aqui eu mando pedidos de clientes para profissionais cadastrados de hidráulica, eletricidade e pequenos reparos.`, [
+      proBotoes(ctx, proId, `${SAUDACAO_PROFISSIONAL} Aqui envio pedidos de clientes para profissionais cadastrados de hidráulica, eletricidade e pequenos reparos.`, [
         { titulo: "Quero me cadastrar", comando: { tipo: "pro_quero_cadastro" } },
       ], null);
       return;
     }
     const primeiro = nomeDaConta(ctx, conta.id).split(" ")[0];
     if (conta.profissional && conta.profissional.situacao === "em_analise") {
-      proMsg(ctx, proId, `Oi, ${primeiro}! Seu cadastro está em análise. Assim que for aprovado, você começa a receber pedidos.`);
+      proMsg(ctx, proId, `Oi, ${primeiro}! Este é o canal para profissionais prestadores de serviços. Seu cadastro está em análise. Assim que for aprovado, você começa a receber pedidos.`);
       return;
     }
     const aguardando = ctx.s.pedidos.filter((item) => item.profissionalId === proId && item.estado === "pending").length;
     if (aguardando) {
-      proMsg(ctx, proId, `Oi, ${primeiro}! Você tem ${aguardando} ${aguardando === 1 ? "pedido aguardando" : "pedidos aguardando"} resposta.`);
+      proMsg(ctx, proId, `Oi, ${primeiro}! Este é o canal para profissionais prestadores de serviços. Você tem ${aguardando} ${aguardando === 1 ? "pedido aguardando" : "pedidos aguardando"} resposta.`);
       return;
     }
-    proBotoes(ctx, proId, `Oi, ${primeiro}! Tudo certo por aqui. Quer ver sua agenda ou seus ganhos?`, [
+    proBotoes(ctx, proId, `Oi, ${primeiro}! Este é o canal para profissionais prestadores de serviços. Tudo certo por aqui. Quer ver sua agenda ou seus ganhos?`, [
       { titulo: "Minha agenda", comando: { tipo: "pro_agenda" } },
       { titulo: "Meus ganhos", comando: { tipo: "pro_ganhos" } },
     ], null);
@@ -4166,6 +4163,11 @@
     agoraNao: /^(agora nao|nao obrigado|depois)$/,
   };
 
+  function querContratarServico(normal) {
+    return /\b(?:quero|queria|gostaria de|preciso|precisava|procuro|busco|estou procurando|pretendo|vou)\b.{0,60}\b(?:contratar|chamar|procurar|encontrar|um profissional|um encanador|um eletricista|um servico|alguem para|uma pessoa para)\b/.test(normal)
+      || /\b(?:preciso|quero|queria|gostaria de|estou precisando)\b.{0,30}\b(?:consertar|reparar|arrumar|instalar|desentupir|montar|trocar)\b.{0,60}\b(?:chuveiro|torneira|tomada|descarga|cano|vazamento|porta|fechadura|pia|luminaria|lampada|prateleira)\b/.test(normal);
+  }
+
   function textoProfissional(ctx, texto, opcoes = {}) {
     const proId = ctx.s.proAtivo;
     if (!opcoes.semEco) eco(ctx, "profissional", texto);
@@ -4184,6 +4186,10 @@
     const primeira = !ctx.s.proIniciada;
     ctx.s.proIniciada = true;
     const conta = contaPro(ctx);
+    if (querContratarServico(normal)) {
+      proMsg(ctx, proId, "Este canal é para prestadores. Para contratar um serviço residencial, abra Demo ▾ e selecione Cliente no painel.");
+      return;
+    }
     if (analise.tipos.includes("cadastro_profissional") || (!conta && /\btrabalho com\b/.test(normal) && analise.campos.regiao)) {
       const sugestao = sugestaoCadastroPro(ctx, analise);
       if (!conta && sugestao.regioes.length) proMsg(ctx, proId, `Separei ${ctx.catalogo.regioes[sugestao.regioes[0]].nome} para você conferir no cadastro.`);
