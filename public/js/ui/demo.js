@@ -273,6 +273,7 @@
     if (painel()._avancadoAberto) caixa.open = true;
     caixa.addEventListener("toggle", () => { painel()._avancadoAberto = caixa.open; });
     caixa.appendChild(el("summary", null, "Ferramentas avançadas de teste"));
+    caixa.appendChild(grupoOperacao());
 
     caixa.appendChild(el("h4", "painel-subtitulo", "Cenários predefinidos"));
     caixa.appendChild(el("p", "painel-nota", "Carregam um ponto pronto da conversa para demonstração ou teste."));
@@ -363,7 +364,6 @@
     const atendimento = grupoAtendimento();
     if (atendimento) caixa.appendChild(atendimento);
     caixa.appendChild(grupoPerfis());
-    caixa.appendChild(grupoOperacao());
     caixa.appendChild(grupoAparencia());
     caixa.appendChild(grupoReinicio());
     caixa.appendChild(grupoAvancado());
