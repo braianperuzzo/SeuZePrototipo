@@ -40,7 +40,7 @@
       categoria: "Serviços domésticos",
     },
     profissional: {
-      nome: "Seu Zé | Profissional",
+      nome: "Seu Zé | Prestadores",
       tipo: "Atendimento ao profissional",
       descricao: "Canal para prestadores de serviços residenciais. Aqui você recebe pedidos de clientes e acompanha o atendimento.",
       categoria: "Prestadores de serviços residenciais",

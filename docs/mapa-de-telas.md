@@ -2,7 +2,7 @@
 
 Cada tela do fluxo principal, na ordem em que aparece, com uma frase de explicação. Os nomes entre parênteses identificam estados de referência das capturas.
 
-O cabeçalho e o perfil comercial identificam o canal ativo: **Seu Zé**, com a imagem original, ou **Seu Zé | Profissional**, com a imagem própria para prestadores. A troca é feita pelo painel Demo e não altera automaticamente a perspectiva.
+O cabeçalho e o perfil comercial identificam o canal ativo: **Seu Zé**, com a imagem original, ou **Seu Zé | Prestadores**, com a imagem própria para prestadores. A troca é feita pelo painel Demo e não altera automaticamente a perspectiva.
 
 ## Cliente
 
