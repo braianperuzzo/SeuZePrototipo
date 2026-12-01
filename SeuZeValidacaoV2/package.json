@@ -1,0 +1,18 @@
+{
+  "name": "seuze-validacao-tcc-v2",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Validacao do Seu Ze V5 com 21 perfis de ensaio, regressao e evidencias rastreaveis",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "test": "node run.cjs --suite tcc",
+    "test:personas": "node run.cjs --suite personas",
+    "test:regressao": "node run.cjs --suite regressao",
+    "test:base": "node run.cjs --suite base",
+    "test:desktop": "node run.cjs --suite tcc --desktop",
+    "test:firefox": "node run.cjs --suite tcc --browser firefox",
+    "test:matrix": "node run.cjs --suite tcc --matrix",
+    "check": "node verify.cjs"
+  },
+  "dependencies": { "playwright": "1.62.1" }
+}

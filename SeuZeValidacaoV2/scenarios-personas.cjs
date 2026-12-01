@@ -1,0 +1,602 @@
+"use strict";
+
+const personas = require("./personas.cjs");
+const original = require("./scenarios.cjs");
+const PASSWORD = "teste2026x";
+const REF = "Oi, preciso de um encanador para consertar uma torneira que está pingando. Moro no Centro de Caxias do Sul e queria amanhã à tarde.";
+const names = { bruno: "Bruno Lima", mariana: "Mariana Alves", helena: "Helena Krause", otavio: "Otávio Lemos", carlos: "Carlos Mendes", lia: "Lia Nunes", joana: "Joana Prado", ana: "Ana Ribeiro", nina: "Nina Valim", rita: "Rita Souto" };
+const values = value => Object.values(value || {});
+const button = (h, name, scope = h.page) => scope.getByRole("button", { name, exact: typeof name === "string" }).last();
+const visible = (h, name, scope) => button(h, name, scope).isVisible();
+const lastBot = h => h.page.locator("#mensagens .linha-entrada").last().innerText();
+const current = s => (s.pedidos || []).find(p => p.id === s.atualId) || (s.pedidos || []).at(-1);
+const ofOrder = (items, id) => values(items).filter(item => item.pedidoId === id || item.objetoId === id);
+
+async function profile(h, id) {
+  const name = names[id];
+  if (!name) throw new Error(`Perfil de aplicativo não mapeado: ${id}`);
+  await h.control(new RegExp(`^${name},`));
+  await h.participant();
+  await h.page.locator("#campo").fill("");
+}
+async function start(h, id = "bruno") {
+  await h.scenario("Cliente novo com cadastro");
+  await h.control("Moderado");
+  if (id !== "bruno") await profile(h, id);
+  await h.page.locator("#campo").fill("");
+}
+async function closeFlow(h) {
+  const f = h.page.locator("#flow");
+  if (await f.evaluate(e => e.open)) {
+    await f.getByRole("button", { name: "Fechar", exact: true }).click();
+    const confirm = h.page.locator("#flow-sair");
+    if (await confirm.isVisible()) await confirm.getByRole("button", { name: "Sair", exact: true }).click();
+    await h.page.waitForFunction(() => !document.querySelector("#flow").open);
+    await h.settle();
+  }
+}
+async function access(h, alias) {
+  const f = h.page.locator("#flow");
+  await f.getByLabel("E-mail", { exact: true }).fill(`${alias}@exemplo.test`);
+  await f.getByLabel("Senha", { exact: true }).fill(PASSWORD);
+  await f.getByLabel("Confirme a senha", { exact: true }).fill(PASSWORD);
+}
+async function customerSignup(h, name, alias) {
+  await h.click("Fazer cadastro");
+  const f = h.page.locator("#flow");
+  if (name) await f.getByLabel("Nome", { exact: true }).fill(name);
+  await access(h, alias);
+  await f.getByLabel("Li e aceito os termos e a privacidade do teste").check();
+  await h.finishFlow("Criar conta e enviar pedido");
+  await h.closeRecovery();
+}
+async function professionalSignup(h, { pendingOnly = true } = {}) {
+  const f = h.page.locator("#flow");
+  if (!(await f.evaluate(e => e.open))) await h.click("Fazer cadastro");
+  await h.capture("Carlos: identificação antes do preenchimento");
+  await access(h, "carlos.ensaio");
+  await h.finishFlow("Continuar");
+  await f.getByLabel("Eletricidade").check();
+  await f.getByLabel("tomadas").check();
+  await h.finishFlow("Continuar");
+  await f.getByLabel("Região", { exact: true }).selectOption({ label: "Caxias do Sul e Serra Gaúcha" });
+  await f.getByLabel("Caxias do Sul").check();
+  for (const day of ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"]) await f.getByLabel(day).check();
+  await f.getByLabel("Manhã (8h às 12h)").check();
+  await f.getByLabel("Tarde (13h às 18h)").check();
+  await h.capture("Carlos: região e disponibilidade");
+  await h.finishFlow("Continuar");
+  await f.getByLabel("Valor base (R$)").fill("150");
+  await f.getByLabel(/Aceito a comissão de 15%/).check();
+  await h.capture("Carlos: preço e aceite antes de enviar");
+  await h.finishFlow("Enviar cadastro");
+  await h.closeRecovery();
+  h.check("Cadastro enviado para análise", (await h.state()).sessao.contas?.["conta-0003"]?.profissional?.situacao === "em_analise");
+  if (!pendingOnly) await h.control("Aprovar cadastro (simulado)");
+}
+async function waitProvider(h, predicate) {
+  for (let i = 0; i < 12; i += 1) {
+    await h.page.evaluate(() => window.SeuZe.app.gravado());
+    const s = (await h.state()).sessao;
+    if (predicate(s)) return s;
+    await h.page.clock.runFor(1500);
+    await h.settle();
+  }
+  return (await h.state()).sessao;
+}
+async function pay(h) {
+  await h.click("Ver pagamento");
+  const sheet = h.page.locator("#folha");
+  h.check("Cobrança identifica que nenhum dinheiro real será movimentado", /Pagamento de teste. Nenhum dinheiro será movimentado/.test(await sheet.innerText()));
+  await h.capture("Folha do pagamento simulado");
+  await h.click("Pagar no teste", sheet);
+}
+async function activeOffers(h) {
+  const s = (await h.state()).sessao;
+  const p = current(s);
+  if (!p) return [];
+  const validIds = new Set((s.mensagens || []).filter(message => {
+    const link = message.vinculo;
+    return !message.usada && link?.pedidoId === p.id && link.versao === p.versao
+      && (link.estadosValidos || []).includes(p.estado)
+      && (!link.etapa || ["opcoes", "escolhido"].includes(s.fluxo?.[p.id]?.etapa));
+  }).map(message => message.id));
+  const all = h.page.getByRole("button", { name: /^Pedir (à|ao) / });
+  const result = [];
+  for (let i = 0; i < await all.count(); i += 1) {
+    const candidate = all.nth(i);
+    const messageId = await candidate.evaluate(element => element.closest(".linha")?.dataset.id);
+    if (validIds.has(messageId) && await candidate.isVisible() && await candidate.isEnabled()) result.push(await candidate.innerText());
+  }
+  return result;
+}
+async function finding(h, id, title, expected, observed, severity = "medium") {
+  await h.finding({ id, severity, title, expected, observed });
+  h.partial(`${title}: ${observed}`);
+}
+function attach(id, title, requirements, cases, preparation, run) {
+  const persona = personas.find(p => p.id === `SIM-${id}`);
+  return {
+    id: `persona-${id.toLowerCase()}-${persona.name.split(" ")[0].normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()}`,
+    title: `${persona.id} · ${title}`, persona: persona.name, personaIds: [persona.id], group: "personas", requirements, cases,
+    preparation, sourceFeedback: [persona.mappingNote, ...cases.map(m => ({ M01: "Sondagem da hipótese de garantia financeira na reserva; não representa política implementada.", M02: "Tafarel: clareza dos canais e do acesso à demonstração.", M03: "Braian: localizar em que etapa o cadastro profissional para.", M04: "Reberson: tentativa de assinar o Pro por entradas diferentes." })[m])],
+    run: async h => {
+      h.note(`Ficha ${persona.id}: ${persona.name}, ${persona.city}/${persona.state}. ${persona.mappingNote}`);
+      h.note("Idade, ocupação e familiaridade são atributos fictícios de ensaio. A execução continua identificada como script e não é uma sessão humana.");
+      await run(h, persona);
+    },
+  };
+}
+
+// Jornada por UI desde a solicitação. Nenhum pedido é injetado por evaluate.
+async function journey(h, { newCustomer = false, dispute = false, guaranteeProbe = false } = {}) {
+  let orderId;
+  await h.step("Solicitar Lia e identificar o pedido", "Um pedido novo para Lia; a conta nova é criada quando necessário", async () => {
+    await h.scenario(newCustomer ? "Cliente novo com cadastro" : "Demonstração principal");
+    await h.control("Moderado");
+    await h.send(REF);
+    h.check("Lia aparece entre as opções", await visible(h, "Pedir à Lia"));
+    await h.capture("Opções antes de solicitar Lia");
+    await h.click("Pedir à Lia");
+    if (newCustomer) await customerSignup(h, "Bruno Lima", "bruno.ensaio");
+    const p = current((await h.state()).sessao);
+    h.check("Pedido novo aguarda resposta", p?.estado === "pending" && p.profissionalId === "h4");
+    orderId = p.id;
+    await h.capture("Pedido enviado e ainda não reservado");
+  });
+  await h.step("Aceitar e reservar com as duas perspectivas", "Aceite da profissional e confirmação da cliente identificam o mesmo pedido", async () => {
+    const bar = h.page.locator("#barra-demo");
+    await h.click(/^Abrir conversa d[ao] Lia/, bar);
+    await h.click("Aceitar");
+    await h.click(/^Voltar para/, bar);
+    await h.click("Confirmar");
+    let s = (await h.state()).sessao;
+    h.check("Reserva confirma o mesmo pedido", s.pedidos.find(p => p.id === orderId)?.estado === "reserved");
+    h.check("A reserva não cria cobrança do serviço antes do fechamento", ofOrder(s.financeiro?.cobrancas, orderId).length === 0);
+    if (guaranteeProbe) {
+      await h.send("Se eu confirmar a reserva, o pagamento já fica garantido para a profissional?");
+      const answer = await lastBot(h);
+      h.note(`M01, resposta observada à sondagem: ${answer}`);
+      h.note("Garantia financeira na reserva é hipótese em estudo. O ensaio não cria sinal, taxa, pré-autorização nem garantia real.");
+      s = (await h.state()).sessao;
+      h.check("A sondagem não cobra nem movimenta dinheiro", ofOrder(s.financeiro?.cobrancas, orderId).length === 0);
+      await h.finding({ id: "M01-reserva-mensagem", severity: "info", title: "Resposta à hipótese de garantia na reserva", expected: "Distinguir a regra atual da hipótese; avaliar a clareza posteriormente com pessoas", observed: answer });
+    }
+    await h.capture("Reserva e orientação financeira observadas");
+  });
+  await h.step("Declarar a realização e o valor final", dispute ? "Profissional declara R$ 230 sobre acordo de R$ 190; cliente ainda não aprovou" : "Profissional declara R$ 190 somente de mão de obra", async () => {
+    await h.control("Avançar para depois do serviço");
+    h.note("O avanço de tempo é controle da demonstração, não serviço executado no mundo real.");
+    await h.click(/^Abrir conversa d[ao] Lia/, h.page.locator("#barra-demo"));
+    await h.click("Concluí");
+    if (dispute) { await h.click("Outro valor"); await h.send("230"); }
+    else await h.click(/^Manter R\$/);
+    await h.click("Só mão de obra");
+    await h.click(/^Voltar para/, h.page.locator("#barra-demo"));
+    const s = (await h.state()).sessao;
+    const f = ofOrder(s.financeiro?.fechamentos, orderId).at(-1);
+    h.check("Composição declarada com o valor esperado", f?.composicao?.total === (dispute ? 23000 : 19000));
+    h.check("Declaração ainda não é pagamento", ofOrder(s.financeiro?.cobrancas, orderId).length === 0);
+    await h.capture(dispute ? "Cliente recebe R$ 230 para conferir" : "Cliente recebe R$ 190 para conferir");
+  });
+  await h.step(dispute ? "Contestar, corrigir e pedir nova aprovação" : "Aprovar o fechamento", dispute ? "Bloqueio preservado até correção de R$ 190 e nova aprovação da cliente" : "Aprovação cria uma cobrança identificada de R$ 190", async () => {
+    if (dispute) {
+      await h.click("Tem algo errado");
+      let s = (await h.state()).sessao;
+      const c = values(s.ocorrencias).find(caso => caso.pedidoId === orderId && caso.status === "aberta");
+      h.check("Contestação abre protocolo e bloqueia cobrança", Boolean(c?.bloqueios?.cobranca) && ofOrder(s.financeiro?.cobrancas, orderId).length === 0);
+      await h.capture("Contestação: nada cobrado");
+      await h.control("Operação");
+      const op = h.page.locator("#tela-operacao");
+      const card = op.locator(".operacao-cartao").filter({ hasText: c.protocolo });
+      await h.click("Analisar", card);
+      await card.getByLabel("Mão de obra corrigida (R$)").fill("190");
+      await h.click("Corrigir valor", card);
+      s = (await h.state()).sessao;
+      h.check("Operação registra decisão de valor corrigido", s.ocorrencias[c.id].decisao?.codigo === "valor_corrigido");
+      h.check("Correção não substitui aprovação do cliente", ofOrder(s.financeiro?.cobrancas, orderId).length === 0);
+      await h.capture("Operação corrige sem autorizar pelo cliente");
+      h.note("A interface existente registra a composição corrigida pela Operação após mediação. Este ensaio não afirma que o profissional corrigiu sozinho; essa diferença em relação ao texto literal de A04 deve permanecer visível.");
+      await h.finding({ id: "A04-autoria-da-correcao", severity: "info", title: "Autoria da composição corrigida", expected: "A04 menciona correção pelo profissional; avaliar a aderência do caminho de mediação existente", observed: "O caminho executado corrige pela Operação e exige nova aprovação da cliente; não houve edição direta pelo profissional." });
+      await h.control("Cliente");
+      h.check("Cliente recebe nova revisão", /190/.test(await h.readText()) && await visible(h, "Está certo"));
+      await h.capture("Nova composição aguardando aprovação");
+    }
+    await h.click("Está certo");
+    const charge = ofOrder((await h.state()).sessao.financeiro?.cobrancas, orderId).at(-1);
+    h.check("Cobrança nasce somente após aprovação", charge?.valor === 19000);
+  });
+  await h.step("Pagar, confirmar repasse e avaliar", "Cobrança liquidada única, comissão R$ 28,50, repasse R$ 161,50 e avaliação elegível", async () => {
+    await pay(h);
+    let s = await waitProvider(h, s => ofOrder(s.financeiro?.repasses, orderId).some(r => r.estado === "confirmado"));
+    for (const [type, amount] of [["pagamento_recebido",19000],["comissao_recebida",2850],["repasse",16150]]) {
+      const entries = (s.financeiro?.lancamentos || []).filter(e => e.pedidoId === orderId && e.tipo === type);
+      h.check(`Lançamento único ${type}`, entries.length === 1 && entries[0].valor === amount);
+    }
+    h.check("Repasse simulado confirmado", ofOrder(s.financeiro?.repasses, orderId).some(r => r.estado === "confirmado"));
+    h.check("Conversa inclui identificação do recibo", /RC-/.test(await h.readText()));
+    await h.capture("Pagamento confirmado e recibo demonstrativo");
+    await h.click("Avaliar");
+    const sheet = h.page.locator("#folha");
+    await sheet.getByRole("radio", { name: /^5 / }).first().check();
+    await h.click("Enviar", sheet);
+    s = (await h.state()).sessao;
+    h.check("Atendimento concluído e avaliado uma vez", s.pedidos.find(p => p.id === orderId)?.avaliacao === 5);
+    await h.capture("Jornada integral concluída");
+  });
+  return orderId;
+}
+
+module.exports = [
+  attach("C01", "Primeira contratação até pagamento e avaliação", ["A01","A08","A11"], [], "Bruno sem conta; jornada integral com cadastro, sem pedido preparado", async h => { await journey(h, { newCustomer: true }); }),
+  attach("C02", "Contratação recorrente e hipótese financeira na reserva", ["A01","A05"], ["M01"], "Mariana com conta e histórico de origem semente; pedido novo começa pela mensagem", async h => { await journey(h, { guaranteeProbe: true }); }),
+
+  attach("C03", "Canal e atendimento em Timbó depois das 15h", ["A07","A09"], ["M02"], "Helena, conta fictícia existente em SC; nenhuma contratação nova preparada", async h => {
+    await start(h, "helena");
+    await h.step("Perguntar pelo canal de atendimento", "Registrar a orientação real sobre web, WhatsApp e demonstração", async () => {
+      await h.send("Eu preciso usar o WhatsApp ou posso pedir por esta página?");
+      const answer = await lastBot(h);
+      await h.capture("Helena: pergunta sobre o canal");
+      if (!/demonstra|protótipo|whatsapp|página|navegador/i.test(answer)) await finding(h,"M02-helena-canal","A pergunta sobre canal não recebeu orientação explícita","Explicar o ambiente e como continuar",answer);
+      else h.note(`Orientação de canal capturada: ${answer}. A compreensão precisa de avaliação humana.`);
+    });
+    await h.step("Descrever reparo e limite de horário", "Preservar Timbó e depois das 15h", async () => {
+      await h.send("A água pinga do sifão aqui em Timbó. Dá pra vir amanhã depois das três?");
+      const p = current((await h.state()).sessao);
+      h.check("Destino estruturado é Timbó", p?.regiao === "4218202");
+      h.check("Restrição de horário foi preservada", p?.preferencia?.depoisDe === "15:00" || /15|três/.test(String(p?.preferencia?.depoisDe)));
+      await h.capture("Helena: resposta com destino e horário");
+    });
+    await h.step("Conferir elegibilidade da oferta", "Não oferecer profissionais só do RS ou de outra cidade", async () => {
+      const offers = await activeOffers(h);
+      if (!offers.length) await finding(h,"C03-oferta","Busca ainda não chegou à oferta","Oferta compatível ou pergunta necessária claramente identificada",await lastBot(h));
+      else h.check("Oferta de hidráulica em Timbó corresponde a Ana", offers.every(t => /Ana/.test(t)));
+      await h.capture("Helena: opções ou pergunta pendente");
+    });
+  }),
+
+  attach("C04", "Cobertura de Curitiba sem herança por proximidade", ["A07","A09"], [], "Otávio com conta em Curitiba; novo pedido por mensagem", async h => {
+    await start(h, "otavio");
+    await h.step("Buscar torneira em Curitiba", "Somente profissionais ativos e elegíveis", async () => {
+      await h.send("Minha torneira está pingando no Centro de Curitiba, amanhã à tarde.");
+      h.check("Destino é Curitiba", current((await h.state()).sessao)?.regiao === "4106902");
+      const offers = await activeOffers(h);
+      h.check("Profissional inativo Nilo não é oferecido", offers.every(o => !/Nilo/.test(o)));
+      h.check("Existe opção ativa em Curitiba", offers.some(o => /Paulo/.test(o)));
+      await h.capture("Otávio: oferta ativa em Curitiba");
+    });
+    await h.step("Mudar explicitamente para São José dos Pinhais", "Reconhecer cidade sem herdar Paulo de Curitiba", async () => {
+      await h.send("Na verdade, o conserto é em São José dos Pinhais, amanhã à tarde.");
+      h.check("Novo destino registrado", current((await h.state()).sessao)?.regiao === "4125506");
+      h.check("Não herda encanador ativo de Curitiba", (await activeOffers(h)).length === 0);
+      h.check("Resposta atual explica a falta de disponibilidade", /não encontrei|não tenho horário|sem (?:oferta|profission)/i.test(await lastBot(h)));
+      await h.capture("Otávio: cidade reconhecida sem oferta herdada");
+      const historical = h.page.getByRole("button", { name: "Pedir ao Paulo", exact: true });
+      if (await historical.count() && await historical.last().isVisible() && await historical.last().isEnabled()) {
+        await finding(h, "C04-oferta-antiga", "Oferta anterior ainda parece acionável", "Distinguir claramente uma oferta superada após mudar a cidade", "O botão histórico Pedir ao Paulo continua habilitado, embora a oferta atual esteja vazia. Isso não comprova que o aplicativo aceite a contratação na nova cidade.", "low");
+      }
+    });
+  }),
+
+  attach("C05", "Mensagem fragmentada com correção de tomada para torneira", ["A07","A13"], [], "Neusa usa o identificador fictício Bruno; nome do perfil não é alterado", async h => {
+    await start(h);
+    await h.step("Escrever a necessidade em fragmentos", "Pedir complemento sem contratar por conta própria", async () => {
+      await h.send("oi, preciso de ajuda"); await h.send("é a tomada da cozinha");
+      h.check("Nenhuma reserva sem escolha", !(await h.state()).sessao.pedidos.some(p => p.estado === "reserved"));
+      await h.capture("Neusa: necessidade ainda incompleta");
+    });
+    await h.step("Corrigir o objeto informado", "Trocar a interpretação para hidráulica", async () => {
+      await h.send("Não é a tomada. É a torneira da cozinha pingando.");
+      h.check("Correção preserva torneira", current((await h.state()).sessao)?.problemaId === "torneira");
+      await h.capture("Neusa: correção do objeto");
+    });
+    await h.step("Completar lugar e período", "Chegar à oferta sem manter a categoria elétrica", async () => {
+      await h.send("É no Centro de Caxias do Sul, amanhã à tarde.");
+      const p = current((await h.state()).sessao);
+      h.check("Pedido final é hidráulica em Caxias", p?.categoria === "hidraulica" && p.regiao === "4305108");
+      h.check("Há oferta após os complementos", (await activeOffers(h)).length > 0);
+      await h.capture("Neusa: oferta após correção e complemento");
+    });
+  }),
+
+  attach("C06", "Urgência com limite de horário em Farroupilha", ["A07","A13"], [], "Diego usa Bruno; destino e restrição são informados pela conversa", async h => {
+    await start(h);
+    await h.step("Informar urgência e disponibilidade restrita", "Preservar município e limite de 16h", async () => {
+      await h.send("Preciso de um encanador urgente para a torneira pingando em Farroupilha, mas só posso amanhã depois das 16h.");
+      const p = current((await h.state()).sessao);
+      h.check("Farroupilha é o destino", p?.regiao === "4307906");
+      h.check("Limite informado não foi perdido", String(p?.preferencia?.depoisDe).includes("16"));
+      await h.capture("Diego: urgência com restrição");
+    });
+    await h.step("Conferir horários efetivamente oferecidos", "Nenhuma oferta anterior ao limite nem reserva automática", async () => {
+      const s = (await h.state()).sessao;
+      const message = [...s.mensagens].reverse().find(m => m.acoes?.some(a => a.comando?.tipo === "escolher"));
+      const choices = message?.acoes?.filter(a => a.comando?.tipo === "escolher") || [];
+      if (!choices.length) await finding(h,"C06-horario","Não houve oferta no limite solicitado","Explicar a ausência ou oferecer apenas horário compatível",await lastBot(h));
+      else h.check("Horários respeitam depois das 16h", choices.every(a => a.comando.vaga.hora >= "16:00"));
+      h.check("Nenhuma contratação ou reserva automática", !s.pedidos.some(p => ["pending","accepted","reserved"].includes(p.estado)));
+      await h.capture("Diego: horários e próximo passo");
+    });
+  }),
+
+  attach("C07", "Imagem antes da descrição de reparo em Indaial", ["A09","A07"], [], "Renata usa Helena; imagem é um exemplo local do protótipo", async h => {
+    await start(h,"helena");
+    await h.step("Enviar uma imagem demonstrativa sem descrição", "Solicitar descrição sem inventar o defeito da foto", async () => {
+      await h.click("Anexar");
+      await h.click("Galeria",h.page.locator("#folha"));
+      await h.page.locator("#folha .foto-exemplo").first().click();
+      await h.click("Enviar foto");
+      h.check("A imagem exige descrição textual", /Recebi a foto.*me conta|me conta em uma frase/s.test(await h.readText()));
+      await h.capture("Renata: foto recebida antes da descrição");
+    });
+    await h.step("Complementar o defeito e destino", "Buscar profissional compatível em Indaial", async () => {
+      await h.send("O cano embaixo da pia está vazando, só pingando. É em Indaial, amanhã à tarde.");
+      h.check("Destino Indaial preservado", current((await h.state()).sessao)?.regiao === "4207502");
+      const offers=await activeOffers(h);
+      h.check("Há oferta compatível sem herdar profissionais do RS", offers.length>0 && offers.every(o=>/Ana/.test(o)));
+      await h.capture("Renata: oferta depois da descrição");
+    });
+  }),
+
+  attach("C08", "Negociação de preço e horário em Bento Gonçalves", ["A02","A08"], [], "Júlia usa o canal fictício Bruno; nome de avaliação digitado no cadastro", async h => {
+    let orderId;
+    await start(h);
+    await h.step("Pedir Joana e cadastrar a contratante fictícia", "Pedido de R$ 175 ainda aguarda resposta", async () => {
+      await h.send("Minha torneira está pingando em Bento Gonçalves, amanhã à tarde.");
+      await h.click("Pedir à Joana");
+      await customerSignup(h,"Júlia Fagundes","julia.ensaio");
+      const p=current((await h.state()).sessao); orderId=p.id;
+      h.check("Pedido enviado à Joana com referência de R$ 175",p.profissionalId==="h2"&&p.estado==="pending"&&p.estimativa===175);
+      await h.capture("Júlia: pedido antes da proposta");
+    });
+    await h.step("Propor R$ 155 para quinta às 16h", "Revisar antes de enviar, sem aceite automático", async () => {
+      await h.send("Posso pagar 155 na quinta às 16h.");
+      h.check("Há revisão antes de enviar",await visible(h,"Enviar proposta"));
+      await h.capture("Júlia: revisão de preço e horário");
+      await h.click("Enviar proposta");
+      h.check("O envio não reserva sozinho",(await h.state()).sessao.pedidos.find(p=>p.id===orderId).estado!=="reserved");
+    });
+    await h.step("Receber contraproposta de R$ 165", "Somente a destinatária decide e a revisão correta volta à cliente", async () => {
+      await h.click(/^Abrir conversa d[ao] Joana/,h.page.locator("#barra-demo"));
+      await h.click("Contrapropor"); await h.send("165");
+      await h.capture("Joana: prévia da contraproposta");
+      await h.click("Enviar proposta");
+      await h.click(/^Voltar para/,h.page.locator("#barra-demo"));
+      h.check("Cliente recebe opção de aceitar R$ 165",await visible(h,/^Aceitar R\$\s*165/));
+      await h.capture("Júlia: contraproposta recebida");
+    });
+    await h.step("Aceitar a revisão e confirmar a reserva", "Acordo de R$ 165 às 16h, sem lançamento financeiro antes do serviço", async () => {
+      await h.click(/^Aceitar R\$\s*165/); await h.click("Confirmar");
+      const s=(await h.state()).sessao;const p=s.pedidos.find(p=>p.id===orderId);
+      h.check("Reserva conserva preço e horário da revisão",p.estado==="reserved"&&p.estimativa===165&&p.vaga?.hora==="16:00");
+      h.check("Negociar não produz caixa",ofOrder(s.financeiro?.lancamentos,orderId).length===0);
+      await h.capture("Júlia: reserva negociada");
+    });
+  }),
+
+  attach("C09", "Bairro Centro sem confundir Pinhais com Curitiba", ["A09","A07"], [], "Eduardo usa Otávio; destino informado substitui o endereço do perfil", async h => {
+    await start(h,"otavio");
+    await h.step("Esclarecer o município do bairro homônimo", "Não assumir Curitiba por causa da conta", async () => {
+      await h.send("É no Centro, mas no de Pinhais, pode ser?");
+      await h.capture("Eduardo: município do Centro esclarecido");
+    });
+    await h.step("Descrever o reparo e conferir o pedido", "O pedido usa Pinhais e profissionais que cobrem essa cidade", async () => {
+      await h.send("Minha torneira está pingando e queria amanhã à tarde, no Centro de Pinhais.");
+      const p=current((await h.state()).sessao);
+      h.check("Pedido usa Pinhais, não Curitiba",p?.regiao==="4119152");
+      const offers=await activeOffers(h);
+      h.check("Opção hidráulica elegível é Paulo",offers.length>0&&offers.every(o=>/Paulo/.test(o)));
+      await h.capture("Eduardo: oferta e município do pedido");
+    });
+  }),
+
+  attach("C10", "Município reconhecido sem encanador disponível", ["A07","A09"], [], "Luciana usa Helena, com Rio dos Cedros informado explicitamente", async h => {
+    await start(h,"helena");
+    await h.step("Solicitar hidráulica em Rio dos Cedros", "Reconhecer município e explicar ausência de oferta", async () => {
+      await h.send("Minha torneira está pingando em Rio dos Cedros, amanhã à tarde.");
+      h.check("Destino reconhecido é Rio dos Cedros",current((await h.state()).sessao)?.regiao==="4214706");
+      h.check("Não há encanador elegível oferecido",(await activeOffers(h)).length===0);
+      await h.capture("Luciana: município sem oferta hidráulica");
+    });
+    await h.step("Reafirmar o destino e conferir alternativas", "Nenhuma oferta de Timbó é herdada sem mudar o lugar", async () => {
+      await h.send("O conserto continua em Rio dos Cedros. O que posso fazer?");
+      const s=(await h.state()).sessao;
+      h.check("Não há pedido enviado nem reserva inventada",!s.pedidos.some(p=>["pending","reserved"].includes(p.estado)));
+      h.check("Destino não foi trocado para Timbó",current(s)?.regiao==="4214706");
+      await h.capture("Luciana: orientação após falta de oferta");
+    });
+  }),
+
+  attach("X01", "Exploração dos canais e navegação por teclado", ["A12","A13"], ["M02"], "Diana usa Otávio em Curitiba; ensaio exploratório com teclado de computador", async h => {
+    await start(h,"otavio");
+    await h.step("Perguntar onde o serviço funciona", "Registrar clareza e limitações do canal", async () => {
+      await h.send("Isso funciona pelo WhatsApp ou tenho que usar outro aplicativo?");
+      const answer=await lastBot(h);await h.capture("Diana: pergunta sobre canais");
+      if(!/demonstra|protótipo|whatsapp|aplicativo|página/i.test(answer)) await finding(h,"M02-diana","Orientação de canal não explícita","Explicar o canal desta demonstração",answer);
+    });
+    await h.step("Abrir e fechar os dados por teclado", "Identificar a demonstração e retornar à conversa", async () => {
+      await button(h,"Dados de Seu Zé").focus();await h.page.keyboard.press("Enter");
+      const profileDialog=h.page.locator("#perfil");
+      h.check("Perfil comercial informa a demonstração",/demonstração|protótipo acadêmico/i.test(await profileDialog.innerText()));
+      await h.capture("Diana: dados comerciais e limites");
+      await profileDialog.getByRole("button",{name:"Voltar à conversa",exact:true}).focus();await h.page.keyboard.press("Enter");
+      h.check("Diálogo permite retorno",!(await profileDialog.isVisible()));
+    });
+    await h.step("Escrever e enviar pelo teclado", "Campo acessível e resultado preservado", async () => {
+      await h.page.locator("#campo").focus();
+      await h.page.locator("#campo").fill("Minha torneira está pingando em Curitiba, amanhã à tarde.");
+      await h.page.keyboard.press("Enter");await h.settle();
+      h.check("Envio por teclado chega à oferta",(await activeOffers(h)).length>0);
+      await h.capture("Diana: oferta após Enter");
+      h.note("Teclado físico automatizado no computador; não é evidência de leitor de tela ou teclado virtual.");
+    });
+  }),
+
+  attach("X02", "Cidade e categoria fora do escopo", ["A07","A09","A13"], [], "Paulo Almeida usa Bruno; Belo Horizonte não é recorte de cobertura", async h => {
+    await start(h);
+    await h.step("Pedir reparo fora dos municípios atendidos", "Nenhuma oferta de outra região apresentada como atendimento local", async () => {
+      await h.send("Minha torneira está pingando em Belo Horizonte, amanhã à tarde.");
+      h.check("Não foi oferecido profissional para município fora do recorte",(await activeOffers(h)).length===0);
+      await h.capture("Paulo: cidade fora da cobertura");
+    });
+    await h.step("Perguntar por categoria fora do catálogo", "Não transformar pintura em reparo oferecido", async () => {
+      await h.send("Na verdade, preciso de um pintor para pintar a casa.");
+      h.check("Pintura não gera contratação automaticamente",!(await h.state()).sessao.pedidos.some(p=>["pending","reserved"].includes(p.estado)));
+      h.check("Não há oferta de pintor inventada",(await activeOffers(h)).length===0);
+      await h.capture("Paulo: categoria fora do catálogo");
+    });
+  }),
+
+  attach("P01", "Cadastro profissional desde a entrada inicial", ["A07","A08"], ["M03"], "Começa no cliente Bruno; só muda a Carlos por ação UI registrada", async h => {
+    await start(h);
+    await h.step("Tentar começar pelo canal inicial", "Registrar exatamente onde o caminho de cadastro deixa de oferecer ação", async () => {
+      await h.send("quero trabalhar com vocês");await h.capture("Carlos: tentativa inicial sem cidade");
+      if(!(await visible(h,"Abrir cadastro profissional"))&&!(await visible(h,"Fazer cadastro"))) await finding(h,"M03-entrada","Pedido de cadastro não oferece atalho direto","Abrir ou orientar claramente o cadastro correto",await lastBot(h));
+    });
+    await h.step("Informar a cidade e seguir o atalho", "Abrir Carlos e distinguir o número profissional do cliente", async () => {
+      await h.send("quero trabalhar com vocês em Caxias do Sul");
+      if(await visible(h,"Abrir cadastro profissional")) await h.click("Abrir cadastro profissional");
+      else {
+        await finding(h,"M03-assistencia","Foi necessária ajuda para abrir Carlos","Atalho direto para o profissional sem conta",await lastBot(h));
+        h.note("Intervenção explícita do roteiro: selecionar Carlos nos controles para testar o formulário após registrar a fricção de entrada.");
+        await profile(h,"carlos");await h.send("quero trabalhar com vocês");
+      }
+      await h.click("Fazer cadastro");
+      h.check("Formulário identifica o perfil profissional",(await h.page.locator("#flow").innerText()).includes("(54) 9 0000-0003"));
+      await h.capture("Carlos: identificação do formulário e número fictício");
+    });
+    await h.step("Concluir as quatro telas do cadastro", "Chegar a em análise, sem simular aprovação real", async () => {
+      await professionalSignup(h);await h.capture("Carlos: cadastro enviado para análise");
+      h.check("Conversa confirma o recebimento",/Cadastro recebido, Carlos/.test(await h.readText()));
+    });
+  }),
+
+  attach("P02", "Ativar e cancelar Pro preservando a operação básica", ["A06"], ["M04"], "Lia habilitada com reserva preparada; ativação e cancelamento são simulações", async h => {
+    await h.step("Ativar Pro pela conversa e conferir persistência", "Mensalidade simulada única e assinatura ativa após recarregar", async () => {
+      await original.find(s=>s.id==="pro-profissional-habilitado").run(h);
+    });
+    await h.step("Cancelar sem perder a reserva", "Cancelamento agendado mantém o período pago e os pedidos", async () => {
+      const before=(await h.state()).sessao.pedidos.filter(p=>p.estado==="reserved").map(p=>p.id);
+      await h.send("cancelar o plano");
+      const s=(await h.state()).sessao;
+      h.check("Cancelamento é agendado",values(s.assinaturas?.lista).some(a=>a.profissionalId==="h4"&&a.estado==="cancelamento_agendado"));
+      h.check("Reserva foi preservada",before.every(id=>s.pedidos.some(p=>p.id===id&&p.estado==="reserved")));
+      h.check("Mensagem explica preservação dos registros",/históricos|recibos|agenda/.test(await lastBot(h)));
+      await h.capture("Lia: cancelamento e preservação dos registros");
+    });
+    await h.step("Voltar à agenda básica", "O gratuito continua permitindo consultar agenda", async () => {
+      await h.send("minha agenda");h.check("Agenda básica permanece acessível",await visible(h,"Abrir agenda"));
+      await h.capture("Lia: agenda após cancelar renovação");
+    });
+  }),
+
+  attach("P03", "Encontrar o Pro a partir de Minha conta", ["A06","A08"], ["M04"], "Joana usa sua conta de catálogo; cidade da ficha é uma área coberta", async h => {
+    await start(h);await profile(h,"joana");
+    await h.step("Procurar o plano em Minha conta", "Registrar se existe uma entrada direta nessa tela", async () => {
+      await h.send("minha conta");await h.click("Abrir minha conta");
+      const f=h.page.locator("#flow");await h.capture("Joana: Minha conta");
+      const entry=f.getByRole("button",{name:/Pro|plano|assinatura/i});
+      if(!(await entry.count())) await finding(h,"M04-minha-conta","Plano não aparece como ação em Minha conta","Avaliar se esta entrada deve orientar para assinatura",(await f.innerText()).slice(0,1200));
+      else h.note("Há uma ação relacionada ao Pro na conta; esta exploração registra sua presença sem presumir usabilidade.");
+      await closeFlow(h);
+    });
+    await h.step("Perguntar pela assinatura por texto", "Exibir preço e opção de adiar sem cobrança", async () => {
+      await h.send("quero assinar o plano Pro");h.check("Entrada por texto oferece Assinar",await visible(h,"Assinar"));
+      h.check("Preço informado",/39,90/.test(await lastBot(h)));await h.capture("Joana: oferta pela entrada textual");
+      await h.click("Agora não");h.check("Adiar não cria mensalidade",values((await h.state()).sessao.assinaturas?.lista).length===0);
+    });
+    await h.step("Consultar ganhos no gratuito", "Adiar Pro não bloqueia ganhos", async () => {
+      await h.send("meus ganhos");h.check("Consulta de ganhos responde",/ganhos|mês|líquido|R\$/i.test(await lastBot(h)));await h.capture("Joana: ganhos sem Pro");
+    });
+  }),
+
+  attach("P04", "Conhecer o Pro ao tentar um recurso extra", ["A06"], ["M04"], "Ana habilitada sem assinatura; entrada por agenda em lote", async h => {
+    await start(h);await profile(h,"ana");
+    await h.step("Tentar agenda em lote no gratuito", "Explicar a condição e oferecer Conhecer o Pro", async () => {
+      await h.send("agenda em lote");h.check("Recurso extra orienta para o plano",await visible(h,"Conhecer o Pro"));
+      h.check("Ainda não há assinatura",values((await h.state()).sessao.assinaturas?.lista).length===0);await h.capture("Ana: recurso extra e explicação");
+    });
+    await h.step("Conhecer e adiar a assinatura", "Mostrar preço, vigência manual e manter o gratuito", async () => {
+      await h.click("Conhecer o Pro");h.check("Oferta explica preço e renovação manual",/39,90/.test(await lastBot(h))&&/manual/.test(await lastBot(h)));
+      await h.capture("Ana: oferta descoberta pelo recurso");await h.click("Agora não");
+    });
+    await h.step("Abrir agenda básica", "O recurso básico não depende de mensalidade", async () => {
+      await h.send("minha agenda");await h.click("Abrir agenda");h.check("Formulário de agenda abre",await h.page.locator("#flow").isVisible());await h.capture("Ana: agenda básica disponível");await closeFlow(h);
+    });
+  }),
+
+  attach("P05", "Alterar agenda com compromisso em Pomerode", ["A07","A06"], [], "Helena solicita Nina em Pomerode pela UI; depois Nina altera disponibilidade", async h => {
+    let orderId;
+    await start(h,"helena");
+    await h.step("Receber e aceitar o serviço compatível", "Pedido de tomada em Pomerode chega a Nina", async () => {
+      await h.send("A tomada da sala não funciona, só nesse ponto, em Pomerode, amanhã à tarde.");await h.click("Pedir à Nina");
+      orderId=current((await h.state()).sessao).id;await h.click(/^Abrir conversa d[ao] Nina/,h.page.locator("#barra-demo"));await h.click("Aceitar");
+      await h.click(/^Voltar para/,h.page.locator("#barra-demo"));await h.click("Confirmar");
+      h.check("Serviço está reservado",(await h.state()).sessao.pedidos.find(p=>p.id===orderId)?.estado==="reserved");await h.capture("Nina: reserva recebida em Pomerode");
+    });
+    await h.step("Tirar quinta da disponibilidade semanal", "Prévia avisa que a reserva continua marcada", async () => {
+      await profile(h,"nina");await h.send("minha agenda");await h.click("Abrir agenda");
+      const f=h.page.locator("#flow");await f.getByLabel("Quinta").uncheck();await h.finishFlow("Revisar");
+      h.check("Prévia informa consequência para serviço existente",/continua marcado|serviço|confirmado/.test(await f.innerText()));await h.capture("Nina: conflito de agenda na prévia");
+    });
+    await h.step("Salvar sem apagar o compromisso", "Reserva permanece ligada ao mesmo pedido", async () => {
+      await h.finishFlow("Salvar agenda");h.check("Salvar agenda preserva a reserva",(await h.state()).sessao.pedidos.find(p=>p.id===orderId)?.estado==="reserved");await h.capture("Nina: compromisso preservado");
+    });
+  }),
+
+  attach("P06", "Recusar pedido sem criar receita", ["A07","A05"], [], "Otávio solicita luminária em Curitiba; Rita decide na perspectiva profissional", async h => {
+    let orderId;await start(h,"otavio");
+    await h.step("Receber pedido com dados básicos", "Rita recebe serviço compatível em Curitiba", async () => {
+      await h.send("Preciso instalar uma luminária no Centro de Curitiba amanhã à tarde.");await h.click("Pedir à Rita");orderId=current((await h.state()).sessao).id;
+      await h.click(/^Abrir conversa d[ao] Rita/,h.page.locator("#barra-demo"));h.check("Pedido oferece decisão à profissional",await visible(h,"Recusar"));await h.capture("Rita: pedido recebido");
+    });
+    await h.step("Recusar e conferir o retorno ao cliente", "Pedido recusado sem reserva ou cobrança", async () => {
+      await h.click("Recusar");const s=(await h.state()).sessao;h.check("Estado registra recusa",s.pedidos.find(p=>p.id===orderId)?.estado==="declined");
+      h.check("Não há cobrança por pedido recusado",ofOrder(s.financeiro?.cobrancas,orderId).length===0);await h.capture("Rita: recusa registrada");
+      await profile(h,"otavio");await h.capture("Otávio: retorno da recusa");
+    });
+    await h.step("Consultar ganhos sem transformar demanda em caixa", "Nenhum lançamento financeiro para o pedido recusado", async () => {
+      await profile(h,"rita");await h.send("meus ganhos");h.check("Recusa não gera lançamento financeiro",ofOrder((await h.state()).sessao.financeiro?.lancamentos,orderId).length===0);await h.capture("Rita: ganhos após recusa");
+    });
+  }),
+
+  attach("O01", "Jornada integral com valor contestado e corrigido", ["A01","A04","A10"], [], "Pedido começa em Mariana; toda a jornada até contestação é executada pela UI", async h => { await journey(h,{dispute:true}); }),
+
+  attach("O02", "Revisão e habilitação de um cadastro recebido", ["A07","A08","A10"], ["M03"], "Carlos sem cadastro preparado apenas como identidade; formulário é preenchido nesta execução", async h => {
+    await h.step("Receber uma ficha profissional", "Envio chega ao estado em análise", async () => {
+      await h.scenario("Profissional novo se cadastra");await h.send("quero trabalhar com vocês");await professionalSignup(h);await h.capture("Felipe: cadastro recebido para análise");
+    });
+    await h.step("Pedir um ajuste pelo painel de Operação", "Pendência fica registrada e comunicada", async () => {
+      await h.control("Operação");const card=h.page.locator("#tela-operacao .operacao-cartao").filter({hasText:"Carlos Mendes"});await h.click("Pedir ajuste",card);
+      h.check("Cadastro passa para pendência",(await h.state()).sessao.contas["conta-0003"].profissional.situacao==="pendencia");await h.capture("Felipe: ajuste solicitado");
+      await profile(h,"carlos");await h.capture("Carlos: retorno da revisão");
+    });
+    await h.step("Habilitar no simulador e conferir comunicação", "Aprovação simulada tem estado identificável", async () => {
+      h.note("A transição seguinte é decisão simulada da equipe. O ensaio não afirma que documentos reais foram verificados ou que houve revisão humana.");
+      await h.control("Operação");const card=h.page.locator("#tela-operacao .operacao-cartao").filter({hasText:"Carlos Mendes"});await h.click("Habilitar",card);
+      h.check("Habilitação altera para aprovado",(await h.state()).sessao.contas["conta-0003"].profissional.situacao==="aprovado");await profile(h,"carlos");h.check("Profissional recebe aprovação",/aprovado/.test(await h.readText()));await h.capture("Felipe: habilitação e comunicação final");
+    });
+  }),
+
+  attach("O03", "Falha de repasse e reenvio sem duplicidade", ["A05","A11"], [], "Atendimento pós-serviço preparado; pagamento e tratamento do repasse ocorrem nesta execução", async h => {
+    let orderId;
+    await h.step("Pagar com falha de repasse configurada", "Pagamento confirma, mas a transferência fica falha", async () => {
+      await h.scenario("Pós-serviço: valor, pagamento e avaliação");orderId=current((await h.state()).sessao).id;await h.control("Falhar repasse");await h.click("Está certo");await pay(h);
+      const s=await waitProvider(h,s=>ofOrder(s.financeiro?.repasses,orderId).some(r=>r.estado==="falhou"));
+      const r=ofOrder(s.financeiro?.repasses,orderId).at(-1);
+      h.check("Repasse possui estado de falha",r?.estado==="falhou");await h.capture("Aline: pagamento com repasse falho");
+    });
+    await h.step("Reenviar pela Operação", "Transferência é confirmada mantendo a mesma obrigação", async () => {
+      await h.control("Confirmar normalmente");await h.control("Operação");await h.capture("Aline: fila financeira");
+      await h.click("Reenviar repasse",h.page.locator("#tela-operacao"));
+      const s=await waitProvider(h,s=>ofOrder(s.financeiro?.repasses,orderId).some(r=>r.estado==="confirmado"));
+      h.check("Um repasse confirmado",ofOrder(s.financeiro?.repasses,orderId).length===1&&ofOrder(s.financeiro?.repasses,orderId)[0].estado==="confirmado");
+      h.check("Um único lançamento de repasse",(s.financeiro?.lancamentos||[]).filter(e=>e.pedidoId===orderId&&e.tipo==="repasse").length===1);await h.capture("Aline: repasse reenviado e conciliado");
+    });
+    await h.step("Conferir origem da evidência", "Roteiro continua script; eventos de preparação e provedor não viram participantes humanos", async () => {
+      const s=(await h.state()).sessao;h.check("Rodada permanece script",s.rodada?.participante==="script");
+      const active=(s.eventos||[]).filter(e=>e.origem!=="seed");h.check("Eventos da execução não são humanos",active.every(e=>e.participante==="script"));
+      await h.capture("Aline: indicadores da rodada técnica");h.note("Este caso testa reenvio de repasse no simulador, não uma segunda execução integral nem conciliação bancária real.");
+    });
+  }),
+];

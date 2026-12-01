@@ -1,0 +1,15 @@
+{
+  "name": "seuze-automacao-v5",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Roteiros externos de teste e evidencias do prototipo Seu Ze V5",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "test": "node run.cjs",
+    "test:desktop": "node run.cjs --desktop",
+    "test:firefox": "node run.cjs --browser firefox",
+    "test:matrix": "node run.cjs --matrix",
+    "check": "node --check run.cjs && node --check scenarios.cjs && node --check lib/browser.cjs && node --test tests/report.test.cjs"
+  },
+  "dependencies": { "playwright": "1.62.1" }
+}
