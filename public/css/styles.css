@@ -447,6 +447,9 @@ h1, h2, h3, p { margin: 0; }
 .botao-icone { display: inline-flex; }
 .botao-icone .icone { width: 20px; height: 20px; }
 .usada .botao-resposta { color: var(--wa-usada); }
+.botao-resposta:disabled { cursor: default; }
+.acao-indisponivel { margin-inline-start: .5em; font-weight: 400; font-size: .75rem; }
+.botao-resposta:has(.acao-indisponivel) { color: var(--wa-separador-texto); }
 .usada .botao-resposta.escolhida { color: var(--wa-verde); font-weight: 600; }
 .marca-escolha { display: inline-flex; }
 .marca-escolha .icone { width: 18px; height: 18px; }
@@ -815,8 +818,7 @@ dialog::backdrop { background: rgba(11, 20, 26, 0.45); }
 .perfil-linha { display: flex; align-items: center; gap: 14px; margin-top: 14px; color: var(--wa-secundario); }
 .perfil-linha-icone { display: inline-flex; color: var(--wa-secundario); }
 .perfil-subtitulo { display: flex; justify-content: space-between; font-size: 14px; font-weight: 500; color: var(--wa-secundario); margin-bottom: 8px; }
-.perfil-sobre { background: var(--zt-sobre-fundo); color: var(--zt-sobre-texto); }
-.perfil-sobre .perfil-subtitulo { color: var(--zt-sobre-texto); }
+.perfil-sobre p { font-size: .875rem; line-height: 1.5; }
 .perfil-sobre p + p { margin-top: 8px; }
 .perfil-contagem { font-weight: 400; }
 .perfil-fotos { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
@@ -1139,11 +1141,19 @@ dialog::backdrop { background: rgba(11, 20, 26, 0.45); }
 .demo-campo select { max-width: 100%; min-width: 0; }
 .demo-contas .painel-nota { margin-block: 8px; }
 
-.inicio-conversa { position: absolute; top: 20px; left: 50%; transform: translateX(-50%); width: max-content; max-width: 86%; padding: 12px 16px; border-radius: 10px; text-align: center; background: var(--wa-separador); color: var(--wa-separador-texto); box-shadow: var(--wa-sombra); }
-.inicio-conversa p { margin: 0 0 4px; font-weight: 600; }
-.inicio-prestadores { display: block; margin: 4px auto 0; }
-.inicio-prestadores[hidden] { display: none; }
-.mensagens:not(:empty) + .inicio-conversa { display: none; }
+.inicio-conversa {
+  align-self: center;
+  max-width: min(92%, 46ch);
+  margin: 4px 0 8px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  background: var(--wa-separador);
+  color: var(--wa-separador-texto);
+  font-size: .8125rem;
+  line-height: 1.4;
+  text-align: center;
+  text-wrap: balance;
+}
 
 @media (max-width: 410px) {
   .cabecalho .contato { gap: 5px; padding-inline: 0; }

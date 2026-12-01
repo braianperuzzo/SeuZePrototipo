@@ -92,15 +92,17 @@ test("avisos institucionais concentrados na abertura e no perfil", () => {
     if (arquivo === "js/ui/telas.js") {
       const aviso = /sobre\.appendChild\(el\("p", null, "([^"]+)"\)\);/;
       const trecho = codigo.match(aviso)?.[1] || "";
-      assert.match(trecho, /demonstração acadêmica/i);
+      assert.doesNotMatch(trecho, /acad[eê]mic/i);
       assert.match(trecho, /Não há contratações nem cobranças reais/);
-      assert.match(trecho, /dados ficam neste navegador/);
+      assert.match(trecho, /cadastro e os registros dos pedidos ficam neste navegador/);
+      assert.match(codigo, /Minha conta e escolha Excluir meus dados/);
       codigo = codigo.replace(aviso, "");
     }
     return [...codigo.matchAll(/(["'`])((?:\\.|(?!\1)[^\\])*)\1/g)].map((item) => item[2]).join("\n");
   }).join("\n");
-  assert.match(html, /class="inicio-conversa">[\s\S]*?<small>Demonstração\. Use dados inventados\. Nenhuma cobrança é real\.<\/small>/);
-  assert.doesNotMatch(`${html}\n${textos}`, /prot[oó]tipo|acad[eê]mic|dados fict[ií]cios|ambiente de avaliação|privacidade do teste|termos do teste/i);
+  const aviso = '<p class="inicio-conversa">Ambiente de teste. Use dados fictícios. Nenhuma cobrança é real.</p>';
+  assert.ok(html.includes(aviso));
+  assert.doesNotMatch(`${html.replace(aviso, "")}\n${textos}`, /prot[oó]tipo|acad[eê]mic|dados fict[ií]cios|ambiente de avaliação|privacidade do teste|termos do teste/i);
 });
 
 // v4 (7.2): avisos de simulação só onde a seção 7.1 manda; nunca dentro das mensagens.

@@ -248,10 +248,12 @@ module.exports = [
 
   attach("C04", "Cobertura de Curitiba sem herança por proximidade", ["A07","A09"], [], "Otávio com conta em Curitiba; novo pedido por mensagem", async h => {
     await start(h, "otavio");
+    let pedidoId;
     await h.step("Buscar torneira em Curitiba", "Somente profissionais ativos e elegíveis", async () => {
       await h.send("Minha torneira está pingando no Centro de Curitiba, amanhã à tarde.");
       h.check("Destino é Curitiba", current((await h.state()).sessao)?.regiao === "4106902");
       const offers = await activeOffers(h);
+      pedidoId = current((await h.state()).sessao).id;
       h.check("Profissional inativo Nilo não é oferecido", offers.every(o => !/Nilo/.test(o)));
       h.check("Existe opção ativa em Curitiba", offers.some(o => /Paulo/.test(o)));
       await h.capture("Otávio: oferta ativa em Curitiba");
@@ -262,10 +264,36 @@ module.exports = [
       h.check("Não herda encanador ativo de Curitiba", (await activeOffers(h)).length === 0);
       h.check("Resposta atual explica a falta de disponibilidade", /não encontrei|não tenho horário|sem (?:oferta|profission)/i.test(await lastBot(h)));
       await h.capture("Otávio: cidade reconhecida sem oferta herdada");
-      const historical = h.page.getByRole("button", { name: "Pedir ao Paulo", exact: true });
+      const historical = h.page.getByRole("button", { name: /^Pedir ao Paulo/ });
       if (await historical.count() && await historical.last().isVisible() && await historical.last().isEnabled()) {
         await finding(h, "C04-oferta-antiga", "Oferta anterior ainda parece acionável", "Distinguir claramente uma oferta superada após mudar a cidade", "O botão histórico Pedir ao Paulo continua habilitado, embora a oferta atual esteja vazia. Isso não comprova que o aplicativo aceite a contratação na nova cidade.", "low");
       }
+      for (const momento of ["após a correção", "após a recarga"]) {
+        if (momento === "após a recarga") {
+          await h.page.evaluate(() => SeuZe.app.gravado());
+          await h.page.reload();
+          await h.page.waitForFunction(() => window.SeuZe?.app);
+          await h.settle();
+        }
+        h.check(`Oferta histórica preservada e indisponível ${momento}`, await historical.count() === 1 && await historical.isDisabled());
+        h.check(`Identifica a indisponibilidade sem depender da cor ${momento}`, /indisponível/i.test(await historical.innerText()));
+        await historical.evaluate(b => b.focus());
+        h.check(`O controle antigo não recebe foco ${momento}`, await historical.evaluate(b => document.activeElement !== b));
+        const bloqueio = await historical.evaluate(b => {
+          const s = SeuZe.app.sessao();
+          const entrada = { tipo: "acao", mensagemId: b.closest(".linha").dataset.id, acaoId: b.dataset.acaoId };
+          const negocio = estado => JSON.stringify([estado.pedidos, estado.agenda, estado.propostas, estado.financeiro, estado.aparelho.pendentes]);
+          const r = SeuZe.dialog.responder(s, entrada, { agora: s.mensagens.at(-1).em });
+          return r.saidas.some(m => /não está mais disponível/.test(m.texto)) && negocio(s) === negocio(r.sessao) && !r.provedor.length;
+        });
+        h.check(`O domínio recusa a ação sem mudar pedidos, reservas, propostas ou financeiro ${momento}`, bloqueio);
+        const pedido = current((await h.state()).sessao);
+        h.check(`Busca atual preservada ${momento}`, pedido.id === pedidoId && pedido.regiao === "4125506" && pedido.estado === "draft" && !pedido.vaga);
+      }
+      await h.send("Na verdade, o conserto é em Curitiba, amanhã à tarde.");
+      h.check("Otávio pode seguir pela oferta atual", await historical.last().isEnabled() && await historical.first().isDisabled());
+      await h.click("Pedir ao Paulo");
+      h.check("Somente a nova oferta envia o pedido em Curitiba", current((await h.state()).sessao).id === pedidoId && current((await h.state()).sessao).estado === "pending");
     });
   }),
 

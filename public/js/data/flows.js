@@ -166,7 +166,7 @@
           { tipo: "TextBody", fonte: "pedidoSelecionado.linhas" },
           { tipo: "RadioButtonsGroup", nome: "texto", rotulo: "O que você quer fazer?", fonte: "pedidoSelecionado.acoes", obrigatorio: true },
         ],
-        rodape: { rotulo: "Enviar ao chat", acao: { tipo: "complete", resposta: { acao: "texto" }, campos: ["texto"] } },
+        rodape: { rotulo: "Enviar ao chat", acao: { tipo: "complete", resposta: { acao: "texto" }, campos: ["texto"], dados: ["vinculoPedido"] } },
       },
       {
         id: "historico", titulo: "Histórico",

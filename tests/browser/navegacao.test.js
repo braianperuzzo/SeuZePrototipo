@@ -657,7 +657,8 @@ for (const largura of [375, 1280]) {
         if (capturas) await pagina.screenshot({ path: join(capturas, `cadastro-${largura}-${etapa}.png`) });
       }
       if (largura === 375) {
-        await tocar(pagina, "Quero oferecer serviços");
+        await digitar(pagina, "Sou eletricista e quero oferecer meus serviços");
+        await tocar(pagina, "Abrir Profissional");
       } else {
         await controleDemo(pagina, /^Mariana Alves/);
         await tocar(pagina, "Voltar para as conversas");
@@ -959,6 +960,17 @@ async function abrirSegundaAba(pagina, contexto) {
   return outra;
 }
 
+async function acionarControlesConcorrentes(abas, nome) {
+  // Fixa os dois alvos antes da primeira gravação. O segundo evento pode chegar
+  // depois de o BroadcastChannel redesenhar o botão que a pessoa tinha à frente.
+  const controles = await Promise.all(abas.map(async (aba) => {
+    const controle = await botao(aba, nome).last().elementHandle();
+    assert.ok(controle && await controle.isVisible() && await controle.isEnabled());
+    return controle;
+  }));
+  await Promise.all(controles.map((controle) => controle.dispatchEvent("click")));
+}
+
 test("A03: duas abas revisam a mesma proposta e só a primeira confirmação substitui a base", async () => {
   await abrir(async (pagina, contexto) => {
     await cenario(pagina, "Profissional com pedido recebido");
@@ -969,7 +981,7 @@ test("A03: duas abas revisam a mesma proposta e só a primeira confirmação sub
     const outra = await abrirSegundaAba(pagina, contexto);
     await digitar(pagina, "ofereço 160");
     await digitar(outra, "ofereço 165");
-    await Promise.all([pagina, outra].map((aba) => botao(aba, "Enviar proposta").last().click()));
+    await acionarControlesConcorrentes([pagina, outra], "Enviar proposta");
     await Promise.all([esperarRespostas(pagina), esperarRespostas(outra)]);
     await recarregar(pagina);
     const propostas = await pagina.evaluate(() => Object.values(window.SeuZe.app.sessao().propostas));
@@ -988,7 +1000,7 @@ test("A03: duas contas escolhem a mesma vaga em abas diferentes e só uma conseg
     const texto = "Minha torneira da cozinha está pingando, amanhã à tarde, no Centro de Caxias do Sul";
     await digitar(pagina, texto);
     await digitar(outra, texto);
-    await Promise.all([pagina, outra].map((aba) => botao(aba, "Pedir à Lia").last().click()));
+    await acionarControlesConcorrentes([pagina, outra], "Pedir à Lia");
     await Promise.all([esperarRespostas(pagina), esperarRespostas(outra)]);
     await recarregar(pagina);
     assert.equal(await pagina.evaluate(() => window.SeuZe.app.sessao().aparelho.perfilCliente), "mariana");
@@ -1064,9 +1076,9 @@ test("perfil comercial e lista de conversas com a prévia do pedido", async () =
     await cenario(pagina, "Retomada depois de recarregar");
     await botao(pagina, "Dados de Seu Zé").click();
     const perfil = pagina.locator("#perfil");
-    await verTextoEm(perfil, "Seus dados ficam neste navegador.");
-    await verTextoEm(perfil, "Mensagens, fotos, áudios e pontos de referência não são guardados.");
-    assert.match(await perfil.locator(".perfil-sobre").innerText(), /demonstração acadêmica.*Não há contratações nem cobranças reais/);
+    await verTextoEm(perfil, "O cadastro e os registros dos pedidos ficam neste navegador.");
+    await verTextoEm(perfil, "As mensagens, fotos, áudios e pontos de referência ficam na aba até a recarga.");
+    assert.match(await perfil.locator(".perfil-sobre").innerText(), /Não há contratações nem cobranças reais/);
     const avatar = perfil.locator(".avatar-perfil");
     assert.match(await avatar.getAttribute("src"), /seu-ze-512\.webp$/);
     assert.doesNotMatch(await perfil.innerText(), /@|https?:/);
@@ -1086,9 +1098,10 @@ test("remove avisos acadêmicos e mantém informação essencial de privacidade"
     assert.doesNotMatch(await pagina.title(), /acad[eê]mic|prot[oó]tipo/i);
     const descricao = await pagina.locator('meta[name="description"]').getAttribute("content");
     assert.doesNotMatch(descricao, /acad[eê]mic|prot[oó]tipo|dados fict[ií]cios/i);
-    assert.doesNotMatch(await pagina.locator("body").innerText(), /acad[eê]mic|prot[oó]tipo|dados fict[ií]cios|ambiente de avaliação/i);
+    assert.match(await pagina.locator(".inicio-conversa").innerText(), /Use dados fictícios/);
+    assert.doesNotMatch((await pagina.locator("body").innerText()).replace(await pagina.locator(".inicio-conversa").innerText(), ""), /acad[eê]mic|prot[oó]tipo|dados fict[ií]cios|ambiente de avaliação/i);
     await botao(pagina, "Dados de Seu Zé").click();
-    assert.match(await pagina.locator("#perfil .perfil-sobre").innerText(), /Seus dados ficam neste navegador/);
+    assert.match(await pagina.locator("#perfil .perfil-sobre").innerText(), /registros dos pedidos ficam neste navegador/);
     await pagina.locator("#perfil").getByRole("button", { name: "Voltar à conversa" }).click();
     await digitar(pagina, REFERENCIA);
     assert.equal(await pagina.locator("#mensagens .nota-simulado").count(), 0);
@@ -2105,4 +2118,46 @@ test("A05: recarga entre confirmação e liquidação e devolução antes do rep
     assert.equal(fin.lancamentos.filter((l) => l.tipo === "repasse").length, 0);
     assert.equal(fin.lancamentos.reduce((total, l) => total + l.valor, 0), 0);
   }, { http: true, busca: QUARTA });
+});
+
+test("V6-07: aviso e perfil comercial dos dois canais, nos dois temas e nas quatro larguras", async () => {
+  for (const esquema of ["light", "dark"]) {
+    await abrir(async (pagina) => {
+      for (const canal of ["Seu Zé", "Seu Zé | Prestadores"]) {
+        if (canal !== "Seu Zé") {
+          await tocar(pagina, "Voltar para as conversas");
+          await tocar(pagina, canal);
+        }
+        for (const largura of [320, 375, 412, 1280]) {
+          await pagina.setViewportSize({ width: largura, height: largura === 1280 ? 860 : 812 });
+          const aviso = pagina.locator(".inicio-conversa");
+          assert.equal(await aviso.count(), 1);
+          await aviso.scrollIntoViewIfNeeded();
+          assert.equal(await aviso.innerText(), "Ambiente de teste. Use dados fictícios. Nenhuma cobrança é real.");
+          const visual = await aviso.evaluate(el => {
+            const caixa = el.getBoundingClientRect();
+            const area = el.parentElement.getBoundingClientRect();
+            const seguinte = el.nextElementSibling?.getBoundingClientRect();
+            const estilo = getComputedStyle(el);
+            function luminancia(rgb) {
+              const canais = rgb.match(/\d+/g).slice(0, 3).map(n => Number(n) / 255)
+                .map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+              return canais[0] * .2126 + canais[1] * .7152 + canais[2] * .0722;
+            }
+            const cores = [estilo.color, estilo.backgroundColor].map(luminancia).sort((a, b) => a - b);
+            return { centro: Math.abs((caixa.left + caixa.right) - (area.left + area.right)),
+              contraste: (cores[1] + .05) / (cores[0] + .05), cabe: el.scrollWidth === el.clientWidth && caixa.width < area.width,
+              semSobreposicao: !seguinte || caixa.bottom <= seguinte.top };
+          });
+          assert.ok(visual.centro < 18 && visual.contraste >= 4.5 && visual.cabe && visual.semSobreposicao, JSON.stringify(visual));
+          await pagina.getByRole("button", { name: `Dados de ${canal}`, exact: true }).click();
+          const sobre = pagina.locator("#perfil .perfil-sobre");
+          assert.match(await sobre.innerText(), /Excluir meus dados/);
+          assert.ok(await sobre.evaluate(el => getComputedStyle(el).backgroundColor === getComputedStyle(el.previousElementSibling).backgroundColor && el.scrollWidth === el.clientWidth));
+          assert.equal(await pagina.evaluate(() => document.documentElement.scrollWidth), largura);
+          await pagina.locator("#perfil").getByRole("button", { name: "Voltar à conversa" }).click();
+        }
+      }
+    }, { esquema });
+  }
 });

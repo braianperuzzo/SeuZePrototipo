@@ -64,6 +64,7 @@
 
   function criarSessao() {
     return {
+      interfaceId: globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2),
       seq: 0,
       tokenSeq: 0,
       mensagens: [],
@@ -295,7 +296,7 @@
 
   function emitir(ctx, base) {
     ctx.s.seq += 1;
-    const id = `m${ctx.s.seq}`;
+    const id = `m${ctx.s.interfaceId}-${ctx.s.seq}`;
     const conversa = base.conversa || "cliente";
     const mensagem = {
       id,
@@ -315,6 +316,7 @@
       ...base,
     };
     if (mensagem.autor !== "ze" && !mensagem.status) mensagem.status = "enviada";
+    if (mensagem.vinculo?.fila) mensagem.vinculo = { fila: JSON.stringify(ctx.s.fila) };
     mensagem.acoes = (base.acoes || []).map((acao, indice) => ({ id: `${id}a${indice + 1}`, ...acao }));
     if (mensagem.lista) {
       let indice = 0;
@@ -383,7 +385,7 @@
 
   function novoToken(ctx, prefixo = "t") {
     ctx.s.tokenSeq += 1;
-    return `${prefixo}${ctx.s.tokenSeq}`;
+    return `${prefixo}${ctx.s.interfaceId}-${ctx.s.tokenSeq}`;
   }
 
   // Executa algo na conversa do cliente dono do pedido (pode ser outro perfil de cliente).
@@ -440,6 +442,10 @@
     else if (anterior && anterior !== pedido) final = model.criarPedido(pedido.id, { ...pedido, atualizadoEm: ctx.agora });
     if (anterior && (!["pending", "accepted", "countered"].includes(final.estado) || anterior.profissionalId !== final.profissionalId)) {
       propostasV5.encerrar(ctx.s, final.id, ctx.agora);
+    }
+    const oferta = ctx.s.fluxo[pedido.id]?.oferta;
+    if (oferta && anterior?.versao === oferta.versao && final.versao !== oferta.versao && ctx.s.contas[final.clienteId]) {
+      final = model.criarPedido(final.id, { ...final, ofertasAnteriores: [...(anterior.ofertasAnteriores || []), oferta] });
     }
     ctx.s.pedidos = ctx.s.pedidos.map((item) => (item.id === final.id ? final : item));
     return final;
@@ -589,7 +595,7 @@
   }
 
   function temCampoMaterial(campos) {
-    return Boolean(campos.regiao || campos.categoria || campos.urgencia || Object.keys(campos.preferencia || {}).length);
+    return Boolean(campos.regiao || campos.categoria || campos.problemaId || campos.urgencia || Object.keys(campos.preferencia || {}).length);
   }
 
   // ---------- Guarda de sessão e comandos pendentes (seção 6.5) ----------
@@ -648,6 +654,7 @@
     }
     ctx.s.aparelho.pendentes[contaId] = {
       comando: { ...comando }, contaId, pedidoId: pedido ? pedido.id : null, versaoPedido: pedido ? pedido.versao : null,
+      estadoPedido: pedido?.estado || null,
       criadoEm: ctx.agora, proposito: resultado.motivo === "sem_conta" ? (conversa === "cliente" ? "cadastro_cliente" : "cadastro_profissional") : "acesso",
       operacao,
     };
@@ -672,9 +679,16 @@
   function abrirFlow(ctx, conversa, flowId, texto, botao, dadosIniciais, vinculo = null, extra = {}) {
     const perfil = conversa === "cliente" ? perfilCliente(ctx) : ctx.s.proMontado;
     const proposito = `${flowId}:${perfil}`;
+    const pendente = ctx.s.aparelho.pendentes[contasDemo.contaIdDe(perfil)];
+    if (!vinculo && pendente?.proposito === flowId && pendente.pedidoId) {
+      const pedido = pedidoPorId(ctx, pendente.pedidoId);
+      if (pedido) vinculo = vinculoPedido(pedido, [pedido.estado]);
+    }
     const token = novoToken(ctx, "f");
     ctx.s.flowTokens[proposito] = token;
-    ctx.s.flowsAbertos[token] = { flowId, perfil, conversa, proposito, criadoEm: ctx.agora, pedidoId: vinculo ? vinculo.pedidoId : null, versao: vinculo ? vinculo.versao : null, acessoPorEmail: extra.acessoPorEmail === true };
+    const retomaPendente = pendente?.proposito === flowId;
+    if (retomaPendente) pendente.flowToken = token;
+    ctx.s.flowsAbertos[token] = { flowId, perfil, conversa, proposito, criadoEm: ctx.agora, vinculo, retomaPendente, acessoPorEmail: extra.acessoPorEmail === true };
     return emitir(ctx, {
       conversa,
       profissionalId: conversa === "profissional" ? ctx.s.proAtivo : null,
@@ -1134,7 +1148,7 @@
 
   function nomeCampos(campos) {
     const nomes = [];
-    const mapa = { dia: "o dia", periodo: "o período", horario: "o horário", depoisDe: "o horário", antesDe: "o horário", regiao: "a região", categoria: "o serviço", tipo: "o tipo de serviço", urgencia: "a urgência", profissionalId: "o profissional" };
+    const mapa = { dia: "o dia", periodo: "o período", horario: "o horário", depoisDe: "o horário", antesDe: "o horário", regiao: "a região", categoria: "o serviço", problemaId: "o serviço", tipo: "o tipo de serviço", urgencia: "a urgência", profissionalId: "o profissional" };
     for (const campo of campos) {
       const nomeCampo = mapa[campo];
       if (nomeCampo && !nomes.includes(nomeCampo)) nomes.push(nomeCampo);
@@ -1197,8 +1211,10 @@
     return linhas.join("\n");
   }
 
-  function mensagemOpcoes(ctx, pedido, opcoes, cabecalho) {
-    registrarEvento(ctx, "oferta_exibida", pedido, { papel: "cliente" });
+  function mensagemOpcoes(ctx, pedido, opcoes, cabecalho, retomando = false) {
+    fluxo(ctx, pedido).oferta = { versao: pedido.versao, regiao: pedido.regiao, em: ctx.agora,
+      opcoes: opcoes.map(({ vaga, estimativa }) => ({ vaga, estimativa })) };
+    if (!retomando) registrarEvento(ctx, "oferta_exibida", pedido, { papel: "cliente" });
     const botoes = opcoes.map((opcao) => ({
       titulo: botaoPedir(ctx, pessoa(ctx, opcao.profissionalId), opcoes),
       comando: { tipo: "escolher", profissionalId: opcao.profissionalId, vaga: opcao.vaga, estimativa: opcao.estimativa },
@@ -1212,6 +1228,20 @@
   const SAUDACAO_CLIENTE = "Oi! Sou o Seu Zé 👋 Posso ajudar a contratar um serviço para sua casa.";
   const SAUDACAO_PROFISSIONAL = "Oi! Sou o Seu Zé 👋 Aqui você oferece serviços e acompanha seus pedidos.";
 
+  function mesmaOpcao(opcao, comando) {
+    return opcao.profissionalId === comando.profissionalId && opcao.vaga.inicio === comando.vaga?.inicio && opcao.estimativa === comando.estimativa;
+  }
+
+  function atualizarOpcoes(ctx, pedido, opcoes) {
+    fluxo(ctx, pedido).opcoes = opcoes;
+    for (const mensagem of ctx.s.mensagens) {
+      if (mensagem.usada || mensagem.vinculo?.pedidoId !== pedido.id || mensagem.vinculo.versao !== pedido.versao) continue;
+      for (const acao of mensagem.acoes) {
+        if (acao.comando.tipo === "escolher" && !opcoes.some((o) => mesmaOpcao(o, acao.comando))) acao.substituida = true;
+      }
+    }
+  }
+
   function buscar(ctx, pedidoInicial, opcoesIniciais = {}) {
     let pedido = pedidoInicial;
     let opcoes = opcoesIniciais;
@@ -1219,7 +1249,7 @@
       lembrarEmergencia(ctx);
       return;
     }
-    const ajuste = ajustarForaDoHorario(ctx, pedido);
+    const ajuste = !opcoes.retomada && ajustarForaDoHorario(ctx, pedido);
     if (ajuste) {
       pedido = pedidoPorId(ctx, pedido.id);
       opcoes = { ...opcoes, prefixo: `${opcoes.prefixo || ""}${ajuste}` };
@@ -1243,12 +1273,12 @@
       }
       estado.alternativas = [];
     }
-    estado.opcoes = resultado;
+    atualizarOpcoes(ctx, pedido, resultado);
     estado.etapa = "opcoes";
     const prefixo = opcoes.prefixo || "";
     if (!resultado.length) {
       estado.etapa = "sem_opcoes";
-      registrarEvento(ctx, "sem_oferta", pedido, { papel: "cliente" });
+      if (!opcoes.retomada) registrarEvento(ctx, "sem_oferta", pedido, { papel: "cliente" });
       const quando = quandoTexto(ctx, pedido);
       const alternativas = agenda.alternativas(pedido, contextoAgenda(ctx, { excluir: [...estado.excluir] }));
       const inicio = `${prefixo}${opcoes.intro ? `${opcoes.intro} ` : ""}Não encontrei ninguém livre ${quando}${pedido.regiao ? ` ${lugarDe(ctx, pedido)}` : ""}.`;
@@ -1281,7 +1311,7 @@
       const intro = textoOpcoes(ctx, pedido, resultado, null).split("\n")[0].replace(CADASTROS_HABILITADOS, "");
       cabecalho = `${prefixo}${intro}`;
     } else if (prefixo) cabecalho = `${prefixo}${cabecalho}`;
-    mensagemOpcoes(ctx, pedido, resultado, cabecalho);
+    mensagemOpcoes(ctx, pedido, resultado, cabecalho, opcoes.retomada);
   }
 
   // Detalhes de um profissional, a pedido do cliente (até 6 linhas, com o botão de pedir).
@@ -1318,10 +1348,15 @@
       return;
     }
     const contexto = contextoAgenda(ctx, { excetoPedidoId: pedido.id });
-    if (!agenda.vagaLivre(opcao.vaga, contexto, pedido)) {
-      const item = pessoa(ctx, opcao.profissionalId);
-      buscar(ctx, pedido, { intro: `O horário ${daONome(item)} ${agenda.descreverVaga(opcao.vaga, ctx.agora)} acabou de ser ocupado.` });
+    const item = pessoa(ctx, opcao.profissionalId);
+    if (!item || item.precoReferencia !== opcao.estimativa || !agenda.vagaLivre(opcao.vaga, contexto, pedido)) {
+      zeBotoes(ctx, "Essa oferta mudou. Quer consultar os horários disponíveis?", [
+        { titulo: "Ver outras opções", comando: { tipo: "ver_outras" } },
+      ], vinculoPedido(pedido, [pedido.estado]));
       return;
+    }
+    if (pedido.estado === "selected" && (pedido.profissionalId !== opcao.profissionalId || pedido.vaga?.inicio !== opcao.vaga.inicio)) {
+      pedido = salvar(ctx, model.verOutras(pedido));
     }
     const escolhido = pedido.estado === "selected" ? pedido : model.escolher(pedido, opcao.profissionalId, opcao.vaga, opcao.estimativa);
     if (escolhido === pedido && pedido.estado !== "selected") {
@@ -1330,7 +1365,6 @@
     }
     const salvo = salvar(ctx, escolhido, "cliente");
     fluxo(ctx, salvo).etapa = "escolhido";
-    const item = pessoa(ctx, opcao.profissionalId);
     ctx.s.ultimoProfissional = item.id;
     const comando = { tipo: "escolher", pedidoId: salvo.id, profissionalId: opcao.profissionalId, vaga: opcao.vaga, estimativa: opcao.estimativa };
     if (!exigir(ctx, "enviar_pedido", comando, salvo, { para: paraONome(item) })) return;
@@ -1353,8 +1387,7 @@
       return true;
     }
     if (!opcao) return false;
-    const base = pedido.estado === "selected" ? salvar(ctx, model.verOutras(pedido)) : pedido;
-    escolher(ctx, base, opcao);
+    escolher(ctx, pedido, opcao);
     return true;
   }
 
@@ -1597,8 +1630,7 @@
       return;
     }
     if (!agenda.vagaLivre(pedido.vaga, contextoAgenda(ctx, { excetoPedidoId: pedido.id }), pedido)) {
-      if (pedido.reservaAnterior) manterReservaAnterior(ctx, pedido, "sistema");
-      else horarioOcupadoDuranteFlow(ctx, "cliente", pedido, pedido.vaga, "");
+      horarioOcupadoDuranteFlow(ctx, "cliente", pedido, pedido.vaga, "");
       return;
     }
     const reservado = model.confirmar(pedido);
@@ -1616,13 +1648,7 @@
     }
     if (!exigir(ctx, "aceitar_contraproposta", { tipo: "aceitar_proposta", pedidoId: pedido.id }, pedido)) return;
     if (!agenda.vagaLivre(pedido.vagaProposta, contextoAgenda(ctx, { excetoPedidoId: pedido.id }), pedido)) {
-      const item = pessoa(ctx, pedido.profissionalId);
-      if (pedido.reservaAnterior) {
-        manterReservaAnterior(ctx, pedido, "sistema");
-        return;
-      }
-      const depois = salvar(ctx, model.verOutras(pedido), "sistema");
-      buscar(ctx, depois, { intro: `O horário que ${oNome(item)} propôs acabou de ser ocupado.` });
+      ze(ctx, `O horário proposto está indisponível.${pedido.reservaAnterior ? " Sua reserva anterior continua confirmada." : ""} Peça outro horário para continuar.`);
       return;
     }
     const proposta = propostasV5.vigente(ctx.s, pedido.id);
@@ -3030,7 +3056,7 @@
       }
       case "requer_confirmacao": {
         const token = novoToken(ctx);
-        ctx.s.confirmacao = { tipo: "alterar", token, pedidoId: pedido.id, versao: pedido.versao, patch, campos: resultado.campos };
+        ctx.s.confirmacao = { tipo: "alterar", token, pedidoId: pedido.id, versao: pedido.versao, estado: pedido.estado, patch, campos: resultado.campos };
         const texto = model.soHorario(resultado.campos)
           ? "Quer pedir o novo horário? O horário atual fica confirmado até você confirmar a mudança."
           : `Mudar isso cancela a confirmação atual com ${oNome(item)} e preciso pedir de novo. Quer continuar?`;
@@ -3109,7 +3135,7 @@
   function pedirCancelamento(ctx, pedido) {
     if (enviadoAoProfissional(pedido)) {
       const token = novoToken(ctx);
-      ctx.s.confirmacao = { tipo: "cancelar", token, pedidoId: pedido.id, versao: pedido.versao };
+      ctx.s.confirmacao = { tipo: "cancelar", token, pedidoId: pedido.id, versao: pedido.versao, estado: pedido.estado };
       const item = pessoa(ctx, pedido.profissionalId);
       const texto = pedido.estado === "reserved"
         ? `Quer mesmo cancelar o atendimento com ${oNome(item)}, ${agenda.descreverVaga(pedido.vaga, ctx.agora)}?`
@@ -3157,7 +3183,7 @@
     const item = pessoa(ctx, pedido.profissionalId);
     if (pedido.estado === "reserved") {
       const token = novoToken(ctx);
-      ctx.s.confirmacao = { tipo: "trocar", token, pedidoId: pedido.id, versao: pedido.versao };
+      ctx.s.confirmacao = { tipo: "trocar", token, pedidoId: pedido.id, versao: pedido.versao, estado: pedido.estado };
       zeBotoes(ctx, `Mudar isso cancela a confirmação atual com ${oNome(item)} e preciso pedir de novo. Quer continuar?`, [
         { titulo: "Sim, mudar", comando: { tipo: "confirmacao", aceitar: true } },
         { titulo: "Manter como está", comando: { tipo: "confirmacao", aceitar: false } },
@@ -3277,7 +3303,7 @@
     const pedido = atual(ctx);
     if (pedido && pedido.estado === "draft" && pedidoComDados(pedido)) {
       const token = novoToken(ctx);
-      ctx.s.confirmacao = { tipo: "novo", token, pedidoId: pedido.id, versao: pedido.versao, campos: analise.campos };
+      ctx.s.confirmacao = { tipo: "novo", token, pedidoId: pedido.id, versao: pedido.versao, estado: pedido.estado, campos: analise.campos };
       zeBotoes(ctx, "É um pedido novo ou quer mudar o atual?", [
         { titulo: "Pedido novo", comando: { tipo: "confirmacao", aceitar: true } },
         { titulo: "Mudar o atual", comando: { tipo: "confirmacao", aceitar: false } },
@@ -3315,7 +3341,7 @@
       return;
     }
     const pedido = pedidoPorId(ctx, confirmacao.pedidoId);
-    if (!pedido || pedido.versao !== confirmacao.versao) {
+    if (!pedido || pedido.clienteId !== contaIdCliente(ctx) || pedido.versao !== confirmacao.versao || pedido.estado !== confirmacao.estado) {
       ze(ctx, `${VENCIDA} ${fraseStatus(ctx)}`);
       return;
     }
@@ -3326,7 +3352,9 @@
         return;
       case "alterar":
         if (aceitar) {
-          if (!exigir(ctx, "remarcar", { tipo: "alterar_reservado", pedidoId: pedido.id, versao: pedido.versao, patch: { regiao: confirmacao.patch.regiao || null, urgencia: confirmacao.patch.urgencia || null, categoria: confirmacao.patch.categoria || null, preferencia: confirmacao.patch.preferencia || {} } }, pedido)) return;
+          const patch = Object.fromEntries(Object.entries(confirmacao.patch).filter(([campo]) =>
+            ["regiao", "urgencia", "categoria", "problemaId", "tipo", "preferencia"].includes(campo)));
+          if (!exigir(ctx, "remarcar", { tipo: "alterar_reservado", pedidoId: pedido.id, versao: pedido.versao, patch }, pedido)) return;
           aplicarAlteracaoReservada(ctx, confirmacao);
         } else ze(ctx, `Tudo bem, mantive como está. ${fraseStatus(ctx)}`);
         return;
@@ -3395,7 +3423,8 @@
   // ---------- Comandos do cliente (botões, listas e comandos pendentes) ----------
 
   function comandoCliente(ctx, comando, silencioso = false) {
-    if (comando.pedidoId && pedidoPorId(ctx, comando.pedidoId) && pedidoPorId(ctx, comando.pedidoId).clienteId === contaIdCliente(ctx)) {
+    if (comando.pedidoId) {
+      if (pedidoPorId(ctx, comando.pedidoId)?.clienteId !== contaIdCliente(ctx)) return;
       ctx.s.atualId = comando.pedidoId;
     }
     const pedido = atual(ctx);
@@ -3507,9 +3536,7 @@
       }
       case "escolher": {
         if (!pedido) return;
-        let base = pedido;
-        if (base.estado === "selected" && (base.profissionalId !== comando.profissionalId || base.vaga.inicio !== comando.vaga.inicio)) base = salvar(ctx, model.verOutras(base));
-        escolher(ctx, base, comando);
+        escolher(ctx, pedido, comando);
         return;
       }
       case "continuar_pedido":
@@ -3809,11 +3836,14 @@
       const estado = mensagem.perfil && mensagem.perfil !== sessao.perfilMontado ? (sessao.conversas[mensagem.perfil] || {}) : sessao;
       return Boolean(estado.emergencia);
     }
-    if (vinculo.servicos || vinculo.fila) return true;
+    if (vinculo.servicos) return true;
+    if (vinculo.fila) return vinculo.fila === JSON.stringify(sessao.fila);
     const pedido = sessao.pedidos.find((item) => item.id === vinculo.pedidoId);
     if (!pedido) return false;
     if (pedido.versao !== vinculo.versao) return false;
-    if (!vinculo.estadosValidos.includes(pedido.estado)) return false;
+    if (!vinculo.estadosValidos?.includes(pedido.estado)) return false;
+    if (mensagem.conversa === "cliente" && pedido.clienteId !== contasDemo.contaIdDe(mensagem.perfil)) return false;
+    if (mensagem.conversa === "profissional" && pedido.profissionalId !== mensagem.profissionalId) return false;
     if (vinculo.etapa) {
       const etapa = sessao.fluxo[pedido.id] && sessao.fluxo[pedido.id].etapa;
       const etapasOpcoes = ["opcoes", "escolhido"];
@@ -3823,6 +3853,70 @@
     return true;
   }
 
+  function flowVigente(sessao, token, aberto) {
+    if (!aberto || sessao.flowTokens[aberto.proposito] !== token) return false;
+    const pendente = sessao.aparelho.pendentes[contasDemo.contaIdDe(aberto.perfil)];
+    if (aberto.retomaPendente || pendente?.proposito === aberto.flowId) return pendente?.flowToken === token;
+    return true;
+  }
+
+  function acaoDisponivel(ctx, mensagem, acao) {
+    if (!acao || acao.substituida || mensagem.usada || mensagem.historica || !acaoValida(ctx.s, mensagem)) return false;
+    const comando = acao.comando;
+    const aberto = mensagem.flow && ctx.s.flowsAbertos[mensagem.flow.token];
+    if (mensagem.flow && !flowVigente(ctx.s, mensagem.flow.token, aberto)) return false;
+    const pedido = pedidoPorId(ctx, mensagem.vinculo?.pedidoId || comando.pedidoId);
+    if (comando.tipo === "cancelar_pedido") return Boolean(pedido && pedido.versao === comando.versao && pedido.clienteId === contasDemo.contaIdDe(mensagem.perfil) && model.ativoOuReservado(pedido));
+    if (!pedido) return true;
+    const vigente = propostasV5.vigente(ctx.s, pedido.id);
+    const propostaId = comando.propostaId || mensagem.propostaId;
+    if (propostaId && (vigente?.id !== propostaId || vigente.validaAte <= ctx.agora)) return false;
+    if (comando.tipo === "propor_valor_texto" && (vigente?.id || null) !== (comando.propostaBaseId || null)) return false;
+    if (comando.tipo === "pro_contraproposta" && (vigente?.id || null) !== (comando.propostaId || null)) return false;
+    const livre = (vaga) => agenda.vagaLivre(vaga, contextoAgenda(ctx, { excetoPedidoId: pedido.id }), pedido);
+    switch (comando.tipo) {
+      case "abrir_flow":
+        return !aberto?.vinculo || pedido.estado !== "selected" || livre(pedido.vaga);
+      case "escolher": {
+        const opcoes = ctx.s.fluxo[pedido.id]?.opcoes || [];
+        if (!opcoes.some((o) => mesmaOpcao(o, comando))) return false;
+        if (pessoa(ctx, comando.profissionalId)?.precoReferencia !== comando.estimativa) return false;
+        return livre(comando.vaga);
+      }
+      case "confirmar":
+        return !vigente && livre(pedido.vaga);
+      case "pro_aceitar":
+        if (vigente && (vigente.finalidade !== "horario" || vigente.autorPapel !== "cliente")) return false;
+        return livre(pedido.vaga);
+      case "continuar_pedido":
+        return livre(pedido.vaga);
+      case "aceitar_proposta":
+        return livre(pedido.vagaProposta);
+      case "pro_propor":
+        return livre(comando.vaga);
+      case "pro_proposta":
+      case "proposta_cliente":
+        return !(comando.aceitar || comando.acao === "aceitar") || livre(vigente?.vaga || pedido.vaga);
+      case "propor_valor_texto":
+      case "pro_contraproposta":
+        return !comando.vaga || livre(comando.vaga);
+      case "aprovar_valor":
+      case "contestar_valor":
+        return ctx.s.financeiro?.fechamentos[comando.fechamentoId]?.estado === "declarado";
+    }
+    return true;
+  }
+
+  // A interface consulta as mesmas regras do toque sem montar conversas ou gravar o banco.
+  function consultarAcoes(sessao, contexto) {
+    const ctx = { s: sessao, agora: contexto.agora, config: contexto.config || configPadrao,
+      catalogo: contexto.catalogo || catalogoPadrao, base: contexto.profissionais || profissionaisPadrao.lista };
+    atualizarLista(ctx);
+    return (mensagem, acao) => (mensagem.conversa === "cliente"
+      ? mensagem.perfil === sessao.aparelho.perfilCliente
+      : mensagem.profissionalId === contasDemo.profissionalIdDe(sessao.aparelho.perfilProfissional)) && acaoDisponivel(ctx, mensagem, acao);
+  }
+
   function acao(ctx, entrada) {
     const indice = ctx.s.mensagens.findIndex((item) => item.id === entrada.mensagemId);
     if (indice < 0) return;
@@ -3830,19 +3924,19 @@
     const escolhida = mensagem.acoes.find((item) => item.id === entrada.acaoId);
     if (!escolhida || mensagem.usada) return;
     if (mensagem.conversa === "cliente" && mensagem.perfil !== perfilCliente(ctx)) return;
+    if (mensagem.conversa === "profissional" && mensagem.profissionalId !== ctx.s.proAtivo) return;
     if (["pro_plano", "pro_plano_acao"].includes(escolhida.comando.tipo)
         && (ctx.s.aparelho.perspectiva !== "profissional" || mensagem.profissionalId !== ctx.s.proAtivo)) return;
     if (["abrir_localizacao", "abrir_flow", "abrir_pagamento"].includes(escolhida.comando.tipo)) return;
-    const valida = acaoValida(ctx.s, mensagem);
-    ctx.s.mensagens[indice] = { ...mensagem, usada: true, escolhida: valida ? escolhida.id : null, vencida: !valida };
-    ctx.saidas.push({ atualizacao: true, id: mensagem.id });
     const conversa = mensagem.conversa;
-    if (!valida) {
-      eco(ctx, conversa, escolhida.titulo, { resposta: mensagem.id });
-      if (conversa === "profissional") proMsg(ctx, mensagem.profissionalId, VENCIDA_PRO);
-      else ze(ctx, `${VENCIDA} ${fraseStatus(ctx)}`);
+    if (!acaoDisponivel(ctx, mensagem, escolhida)) {
+      const expirada = ctx.s.propostas?.[escolhida.comando.propostaId]?.estado === "expirada";
+      falarNaConversa(ctx, conversa, expirada ? "Essa proposta venceu. Consulte as condições atuais do pedido." :
+        "Essa opção não está mais disponível. Veja a mensagem mais recente ou peça novas opções.");
       return;
     }
+    ctx.s.mensagens[indice] = { ...mensagem, usada: true, escolhida: escolhida.id };
+    ctx.saidas.push({ atualizacao: true, id: mensagem.id });
     eco(ctx, conversa, escolhida.titulo, { resposta: mensagem.id, descricaoResposta: escolhida.descricao || null });
     if (conversa === "profissional") comandoProfissional(ctx, escolhida.comando, mensagem);
     else {
@@ -4501,7 +4595,7 @@
       const botoes = [];
       if (vaga) botoes.push({ titulo: `Pedir às ${vaga.hora}`, comando: { tipo: "escolher", profissionalId: item.id, vaga, estimativa: depois.estimativa || item.precoReferencia } });
       botoes.push({ titulo: "Ver outras opções", comando: { tipo: "ver_outras" } });
-      estado.opcoes = vaga ? [{ profissionalId: item.id, vaga, estimativa: item.precoReferencia, motivo: "Mesmo profissional, novo horário." }] : [];
+      atualizarOpcoes(ctx, depois, vaga ? [{ profissionalId: item.id, vaga, estimativa: item.precoReferencia, motivo: "Mesmo profissional, novo horário." }] : []);
       zeBotoes(ctx, `${capitalizar(oNome(item))} mudou a agenda e esse horário saiu.${vaga ? ` ${capitalizar(ela(item))} tem ${agenda.descreverVaga(vaga, ctx.agora)}, ou posso mostrar outras opções.` : " Posso mostrar outras opções."}`,
         botoes, vinculoPedido(depois, ["draft", "declined"], { etapa: "opcoes" }));
     });
@@ -4546,14 +4640,19 @@
     const pedido = pendente.pedidoId ? pedidoPorId(ctx, pendente.pedidoId) : null;
     if (pendente.pedidoId) {
       const esperado = ESTADOS_DO_COMANDO[comando.tipo];
-      if (!pedido || (pendente.versaoPedido !== null && pedido.versao !== pendente.versaoPedido) || (esperado && !esperado.includes(pedido.estado))) {
+      const dono = conversa === "cliente" ? pedido?.clienteId === contaId : pedido?.profissionalId === ctx.s.proAtivo;
+      if (!dono || !pedido || pedido.versao !== pendente.versaoPedido || (pendente.estadoPedido && pendente.estadoPedido !== pedido.estado) || (esperado && !esperado.includes(pedido.estado))) {
         falarNaConversa(ctx, conversa, `${opcoes.prefixo || ""}Enquanto você entrava, o pedido mudou. ${conversa === "cliente" ? fraseStatus(ctx) : "Veja a mensagem mais recente do pedido."}`.trim());
         return;
       }
       const vaga = comando.tipo === "escolher" ? comando.vaga : comando.tipo === "aceitar_proposta" ? pedido.vagaProposta : ["confirmar", "pro_aceitar"].includes(comando.tipo) ? pedido.vaga : null;
+      if (comando.tipo === "escolher" && (pedido.estado !== "selected" || pedido.profissionalId !== comando.profissionalId ||
+          pedido.vaga?.inicio !== vaga?.inicio || pessoa(ctx, comando.profissionalId)?.precoReferencia !== comando.estimativa)) {
+        falarNaConversa(ctx, conversa, "Essa oferta mudou. Peça novas opções para continuar.");
+        return;
+      }
       if (vaga && !agenda.vagaLivre(vaga, contextoAgenda(ctx, { excetoPedidoId: pedido.id }), pedido)) {
-        if (pedido.reservaAnterior) manterReservaAnterior(ctx, pedido, "sistema");
-        else horarioOcupadoDuranteFlow(ctx, conversa, pedido, vaga, opcoes.prefixo || "");
+        horarioOcupadoDuranteFlow(ctx, conversa, pedido, vaga, opcoes.prefixo || "");
         return;
       }
     }
@@ -4567,24 +4666,31 @@
   }
 
   function horarioOcupadoDuranteFlow(ctx, conversa, pedido, vaga, prefixo) {
+    if (pedido.reservaAnterior) {
+      falarNaConversa(ctx, conversa, `${prefixo}O novo horário está indisponível. A reserva anterior continua confirmada. Consulte o pedido para combinar outro horário.`.trim());
+      return;
+    }
     const item = pessoa(ctx, vaga.profissionalId);
     if (conversa === "profissional") {
       proMsg(ctx, ctx.s.proAtivo, `${prefixo}Enquanto você entrava, o horário ${agenda.descreverVaga(vaga, ctx.agora)} foi ocupado na sua agenda. Use Outro horário para propor um novo.`.trim());
       return;
     }
-    let base = pedido;
-    if (["selected", "countered"].includes(base.estado)) base = salvar(ctx, model.verOutras(base));
-    const proxima = agenda.proximaVagaDepois(item, vaga, contextoAgenda(ctx, { excetoPedidoId: base.id }));
+    const base = pedido;
+    const contexto = contextoAgenda(ctx, { excetoPedidoId: pedido.id });
+    const candidata = item && ["selected", "draft", "declined"].includes(pedido.estado) && agenda.proximaVagaDepois(item, vaga, contexto);
+    const proxima = agenda.vagaLivre(candidata, contexto, pedido) ? candidata : null;
     const estado = fluxo(ctx, base);
     estado.etapa = "opcoes";
     const botoes = [];
+    const opcoes = [];
     if (proxima) {
-      estado.opcoes = [{ profissionalId: item.id, vaga: proxima, estimativa: base.estimativa || item.precoReferencia, motivo: "Mesmo profissional, próximo horário livre." }];
+      opcoes.push({ profissionalId: item.id, vaga: proxima, estimativa: base.estimativa || item.precoReferencia, motivo: "Mesmo profissional, próximo horário livre." });
       botoes.push({ titulo: `Pedir às ${proxima.hora}`, comando: { tipo: "escolher", profissionalId: item.id, vaga: proxima, estimativa: base.estimativa || item.precoReferencia } });
     }
     botoes.push({ titulo: "Ver outras opções", comando: { tipo: "ver_outras" } });
-    zeBotoes(ctx, `${prefixo}Enquanto você entrava, o horário das ${vaga.hora} ${daONome(item)} foi ocupado.${proxima ? ` ${capitalizar(ela(item))} tem ${proxima.hora} ${clock.descreverDia(proxima.dia, ctx.agora).split(",")[0]}. Quer?` : " Posso mostrar outras opções."}`,
-      botoes, vinculoPedido(base, ["draft", "declined"], { etapa: "opcoes" }));
+    atualizarOpcoes(ctx, base, opcoes);
+    zeBotoes(ctx, `${prefixo}Enquanto você entrava, o horário das ${vaga.hora}${item ? ` ${daONome(item)}` : ""} foi ocupado.${proxima ? ` ${capitalizar(ela(item))} tem ${proxima.hora} ${clock.descreverDia(proxima.dia, ctx.agora).split(",")[0]}. Quer?` : " Posso mostrar outras opções."}`,
+      botoes, vinculoPedido(base, [base.estado], { etapa: "opcoes" }));
   }
 
   function erroFlow(texto, campo = null) {
@@ -4599,6 +4705,8 @@
   function concluirFlow(ctx, entrada) {
     const resultado = concluirFlowInterno(ctx, entrada);
     if (resultado && resultado.ok && resultado.aplicado) {
+      const proposito = ctx.s.flowsAbertos[entrada.flowToken].proposito;
+      if (ctx.s.flowTokens[proposito] === entrada.flowToken) delete ctx.s.flowTokens[proposito];
       const indice = ctx.s.mensagens.findIndex((mensagem) => mensagem.tipo === "flow" && mensagem.flow && mensagem.flow.token === entrada.flowToken);
       if (indice >= 0 && !ctx.s.mensagens[indice].usada) {
         const mensagem = ctx.s.mensagens[indice];
@@ -4616,12 +4724,16 @@
     const conversa = aberto.conversa;
     const perfilAtivo = conversa === "cliente" ? perfilCliente(ctx) : ctx.s.proMontado;
     // 1. Token mais recente para o propósito.
-    if (ctx.s.flowTokens[aberto.proposito] !== token) {
+    if (!flowVigente(ctx.s, token, aberto)) {
       falarNaConversa(ctx, conversa, FLOW_ANTIGO);
       return { ok: true, fechar: true, aplicado: false };
     }
     // 2. A conta ligada ao Flow é a do perfil ativo.
     if (aberto.perfil !== perfilAtivo) {
+      return { ok: true, fechar: true, aplicado: false };
+    }
+    if (aberto.vinculo && !acaoValida(ctx.s, { vinculo: aberto.vinculo, conversa, perfil: aberto.perfil, profissionalId: ctx.s.proAtivo })) {
+      falarNaConversa(ctx, conversa, "O pedido mudou. Veja as opções atuais na conversa.");
       return { ok: true, fechar: true, aplicado: false };
     }
     const definicao = definicoesFlows.porId(aberto.flowId);
@@ -4648,7 +4760,7 @@
         const regiao = regiaoDe(ctx, resposta.regiao);
         respostaDeFlow(ctx, "cliente", "Cadastro enviado ✓", `${resposta.nome} · ${regiao ? regiao.nome : ""}`);
         const primeiro = resposta.nome.split(" ")[0];
-        const pedido = atual(ctx);
+        const pedido = aberto.vinculo && pedidoPorId(ctx, aberto.vinculo.pedidoId);
         if (pedido && !pedido.regiao && resposta.regiao) salvar(ctx, model.alterar(pedido, { regiao: resposta.regiao }).pedido);
         executarPendente(ctx, "cliente", contaId, {
           saudacao: primeiro, prefixo: `Pronto, ${primeiro}. `,
@@ -4725,8 +4837,25 @@
     switch (resposta.acao) {
       case "senha":
         return concluirTrocaSenha(ctx, "cliente", aberto, resposta, contaId);
-      case "texto":
-        return { ok: true, fechar: true, aplicado: false, texto: String(resposta.texto || "").slice(0, 120) };
+      case "texto": {
+        const vinculo = resposta.vinculoPedido;
+        const pedido = pedidoPorId(ctx, vinculo?.pedidoId);
+        const item = pedido && pessoa(ctx, pedido.profissionalId);
+        const opcao = item && retomada.acoesDoPedido(pedido, nome(item)).find((a) => a.tipo === resposta.texto);
+        const mensagem = { conversa: "cliente", perfil: aberto.perfil, vinculo: { ...vinculo, estadosValidos: [vinculo?.estado] } };
+        if (!opcao || !acaoDisponivel(ctx, mensagem, { comando: { tipo: opcao.tipo } })) {
+          ze(ctx, "O pedido mudou. Abra Minha conta para ver as ações disponíveis.");
+          return { ok: true, fechar: true, aplicado: false };
+        }
+        delete ctx.s.flowTokens[aberto.proposito];
+        ctx.s.atualId = pedido.id;
+        eco(ctx, "cliente", opcao.texto);
+        if (opcao.tipo === "remarcar") {
+          fluxo(ctx, pedido).aguardandoAlteracao = true;
+          ze(ctx, "Para quando você quer mudar?");
+        } else comandoCliente(ctx, { tipo: opcao.tipo, pedidoId: pedido.id });
+        return { ok: true, fechar: true, aplicado: true };
+      }
       case "dados":
         if (!exigir(ctx, "editar_dados", { tipo: "minha_conta" }, null)) return { ok: true, fechar: true };
         ctx.s.contas = contas.atualizar(ctx.s.contas, contaId, { nome: resposta.nome, regiao: resposta.regiao, dadosDigitados: true });
@@ -4866,7 +4995,8 @@
   // Dados das telas dinâmicas (data_exchange simulado), sempre filtrados pela conta do Flow.
   function dadosFlow(ctx, entrada) {
     const aberto = ctx.s.flowsAbertos[entrada.flowToken];
-    if (!aberto) return { ok: false };
+    if (!flowVigente(ctx.s, entrada.flowToken, aberto) ||
+        aberto.perfil !== (aberto.conversa === "cliente" ? perfilCliente(ctx) : ctx.s.proMontado)) return { ok: false, erro: FLOW_ANTIGO };
     if (entrada.acao === "email_cadastro" && aberto.flowId === "cadastro_profissional") {
       if (aberto.perfil !== ctx.s.proMontado || ctx.s.flowTokens[aberto.proposito] !== entrada.flowToken) {
         return { ok: false, erro: "Reabra o cadastro pela conversa para continuar." };
@@ -4891,11 +5021,8 @@
     const dados = retomada.dadosDaConta(ctx.s, conta, { agora: ctx.agora, config: ctx.config, profissionais: ctx.lista, catalogo: ctx.catalogo });
     const digitado = ctx.s.digitados[conta.id];
     if (dados.dados) {
-      // 9.4: depois de recarregar, o que foi digitado não volta; a tela diz isso em vez de inventar.
-      const aviso = digitado
-        ? "Nome, e-mail e ponto de referência ficam só nesta aba e somem ao recarregar."
-        : conta.dadosDigitados ? "Nome e e-mail ficam guardados neste navegador; o ponto de referência some ao recarregar a página."
-          : "Nome, e-mail e ponto de referência ficam só nesta aba.";
+      const aviso = conta.convidado ? "Sua conta de convidado fica só nesta aba." :
+        "O nome e o e-mail fazem parte do cadastro neste navegador. O ponto de referência some ao recarregar a página.";
       dados.dados = {
         ...dados.dados, nome: nomeDaConta(ctx, conta.id), email: conta.email || "", referencia: digitado ? digitado.referencia : "",
         whatsapp: contasDemo.whatsappFicticio(conta.perfilDemo), aviso,
@@ -4928,7 +5055,7 @@
     if (!semAviso) avisoSistema(ctx, conversa, "As mensagens não ficam guardadas neste navegador. Retomei seus pedidos.");
     if (plano.modo === "precisa_acesso") {
       const quantos = plano.itens.length;
-      ctx.s.aparelho.pendentes[conta.id] = { comando: { tipo: "retomar" }, contaId: conta.id, pedidoId: null, versaoPedido: null, criadoEm: ctx.agora, proposito: "acesso", operacao: "ver_historico" };
+      if (!pendenteDe(ctx, conta.id)) ctx.s.aparelho.pendentes[conta.id] = { comando: { tipo: "retomar" }, contaId: conta.id, pedidoId: null, versaoPedido: null, criadoEm: ctx.agora, proposito: "acesso", operacao: "ver_historico" };
       abrirAcesso(ctx, conversa, `Você tem ${quantos === 1 ? "1 pedido" : `${quantos} pedidos`} em andamento. Confirme que é você para ver.`, contas.estadoSessao(conta, ctx.agoraReal, ctx.config, ctx.abaId));
       return;
     }
@@ -4947,6 +5074,23 @@
   function retomarPedidoCliente(ctx, pedido, tipo) {
     ctx.s.atualId = pedido.id;
     ctx.s.iniciada = true;
+    for (const oferta of pedido.ofertasAnteriores || []) {
+      if (ctx.s.mensagens.some((m) => m.vinculo?.pedidoId === pedido.id && m.vinculo.versao === oferta.versao && (m.opcoes || m.historica))) continue;
+      const botoes = oferta.opcoes.map(({ vaga, estimativa }) => {
+        const item = pessoa(ctx, vaga.profissionalId);
+        return { titulo: item ? botaoPedir(ctx, item, [{ profissionalId: item.id }]) : "Prestador removido",
+          comando: { tipo: "escolher", profissionalId: vaga.profissionalId, vaga, estimativa } };
+      });
+      const horarios = oferta.opcoes.map(({ vaga, estimativa }) => `${clock.rotuloDia(vaga.dia, ctx.agora)} às ${vaga.hora} · ${moeda(estimativa)}`);
+      zeBotoes(ctx, `Oferta anterior em ${regiaoDe(ctx, oferta.regiao).nome}\n${horarios.join("\n")}`, botoes,
+        { pedidoId: pedido.id, versao: oferta.versao, estadosValidos: [] }, { historica: true });
+    }
+    if (tipo === "busca") {
+      const etapa = proximaEtapa(ctx, pedido);
+      if (etapa === "buscar") buscar(ctx, pedido, { retomada: true });
+      else perguntar(ctx, pedido, etapa);
+      return;
+    }
     if (neg().retomar(ctx, pedido, "cliente") || pag().retomar(ctx, pedido)) return;
     const item = pessoa(ctx, pedido.profissionalId);
     switch (tipo) {
@@ -5067,6 +5211,15 @@
   }
 
   function localizacao(ctx, entrada) {
+    if (entrada.mensagemId) {
+      const origem = ctx.s.mensagens.find((m) => m.id === entrada.mensagemId);
+      if (!origem || origem.tipo !== "pedido_localizacao" || origem.perfil !== perfilCliente(ctx) ||
+          origem.conversa !== entrada.conversa || !acaoDisponivel(ctx, origem, origem.acoes[0])) {
+        ze(ctx, "Esse pedido de localização mudou. Use a mensagem mais recente.");
+        return;
+      }
+      ctx.s.atualId = origem.vinculo.pedidoId;
+    }
     if (entrada.conversa === "profissional") {
       eco(ctx, "profissional", "", { tipo: "localizacao", local: { titulo: "Localização atual", subtitulo: entrada.precisao ? `Precisão de cerca de ${entrada.precisao} m` : "" } });
       proMsg(ctx, ctx.s.proAtivo, "Sua localização não é usada por aqui: os pedidos chegam pelas cidades que você atende.");
@@ -5786,7 +5939,7 @@
 
   const dialog = {
     LIMITES, VENCIDA, VENCIDA_PRO, FLOW_ANTIGO, TEXTOS_EMERGENCIA, SEGUNDA_EMERGENCIA, NOME_CURTO,
-    FALHA, criarSessao, responder, respostaDeFalha, acaoValida, estadoDemo, estadoOperacao, violacoesNivelA,
+    FALHA, criarSessao, responder, respostaDeFalha, acaoValida, consultarAcoes, estadoDemo, estadoOperacao, violacoesNivelA,
     fraseStatusSessao: (sessao, contexto) => fraseStatus(criarCtx(sessao, contexto)),
   };
 

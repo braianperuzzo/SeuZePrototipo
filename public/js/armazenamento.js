@@ -112,6 +112,14 @@
       profissionalId: cod(pedido.profissionalId),
       versao: ehInteiro(pedido.versao) && pedido.versao > 0 ? pedido.versao : 1,
       estado: pedido.estado,
+      ofertasAnteriores: (Array.isArray(pedido.ofertasAnteriores) ? pedido.ofertasAnteriores : []).flatMap((oferta) => {
+        if (!oferta || !catalogo.regioes[oferta.regiao] || !ehInteiro(oferta.versao) || !ehNumero(oferta.em)) return [];
+        const opcoes = (Array.isArray(oferta.opcoes) ? oferta.opcoes : []).slice(0, 3).flatMap((item) => {
+          const vaga = limparVaga(item?.vaga);
+          return vaga && ehNumero(item.estimativa) ? [{ vaga, estimativa: item.estimativa }] : [];
+        });
+        return opcoes.length ? [{ versao: oferta.versao, regiao: oferta.regiao, em: oferta.em, opcoes }] : [];
+      }),
       problemaId: pedido.problemaId || null,
       categoria: pedido.categoria || null,
       detalhes: codigos(pedido.detalhes, detalheValido, 8),
@@ -247,9 +255,18 @@
 
   function limparPendente(pendente) {
     if (!pendente || typeof pendente !== "object" || !pendente.comando || !ehCodigo(pendente.comando.tipo)) return null;
+    const comando = limparValor(pendente.comando);
+    const campo = { alterar_reservado: "patch", alterar_campos: "campos" }[comando.tipo];
+    const preferencia = campo && pendente.comando[campo]?.preferencia;
+    if (preferencia && comando[campo]) {
+      comando[campo].preferencia = Object.fromEntries(Object.entries(limparQuando(preferencia))
+        .filter(([nome]) => Object.hasOwn(preferencia, nome)));
+    }
     return {
-      comando: limparValor(pendente.comando), contaId: cod(pendente.contaId), pedidoId: cod(pendente.pedidoId),
+      comando, contaId: cod(pendente.contaId), pedidoId: cod(pendente.pedidoId),
       versaoPedido: ehInteiro(pendente.versaoPedido) ? pendente.versaoPedido : null, criadoEm: ehNumero(pendente.criadoEm) ? pendente.criadoEm : 0,
+      estadoPedido: entre(pendente.estadoPedido, ESTADOS, null),
+      flowToken: cod(pendente.flowToken),
       proposito: cod(pendente.proposito), operacao: cod(pendente.operacao),
     };
   }

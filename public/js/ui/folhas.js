@@ -76,7 +76,7 @@
   }
 
   // Lista interativa: seções, linhas com título e descrição, seleção única e botão Enviar.
-  function abrirLista(mensagem, aoEnviar, origem) {
+  function abrirLista(mensagem, aoEnviar, origem, disponivel) {
     const dialogo = folha();
     const { caixa, corpo } = estruturaFolha(dialogo, mensagem.lista.titulo || mensagem.lista.rotulo);
     const grupo = el("div", "lista-opcoes");
@@ -101,6 +101,8 @@
         radio.type = "radio";
         radio.name = nome;
         radio.value = acao.id;
+        radio.disabled = !disponivel(mensagem, acao);
+        if (radio.disabled) textos.appendChild(el("small", null, "Indisponível"));
         radio.addEventListener("change", () => {
           escolhida = acao.id;
           enviar.disabled = false;
@@ -120,7 +122,7 @@
       dialogo._origem = null;
       dialogo.close();
     });
-    abrir(dialogo, caixa, origem, grupo.querySelector("input"));
+    abrir(dialogo, caixa, origem, grupo.querySelector("input:enabled"));
   }
 
   function itemGrade(rotulo, icone, cor, aoTocar) {

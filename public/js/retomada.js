@@ -46,7 +46,8 @@
     }
     const itens = [];
     for (const pedido of lista) {
-      if (tipos[pedido.estado]) itens.push({ pedidoId: pedido.id, tipo: tipos[pedido.estado] });
+      if (dados.tipo === "cliente" && pedido.estado === "draft" && pedido.ofertasAnteriores?.length) itens.push({ pedidoId: pedido.id, tipo: "busca" });
+      else if (tipos[pedido.estado]) itens.push({ pedidoId: pedido.id, tipo: tipos[pedido.estado] });
       else if (dados.tipo === "cliente" && pedido.estado === "completed") {
         const cobranca = sessao.financeiro && financeiro.cobrancaVigente(sessao.financeiro, pedido.id);
         const faltaPagamento = cobranca && ["pendente", "expirada", "falhou", "cancelada"].includes(cobranca.estado);
@@ -93,12 +94,12 @@
   // Ações possíveis de um pedido em andamento, como mensagem que volta ao chat.
   function acoesDoPedido(pedido, primeiroNome) {
     const acoes = [];
-    if (pedido.estado === "accepted") acoes.push({ titulo: "Confirmar", texto: "Pode confirmar" });
-    if (pedido.estado === "countered") acoes.push({ titulo: "Aceitar horário", texto: "Serve o novo horário" });
+    if (pedido.estado === "accepted") acoes.push({ tipo: "confirmar", titulo: "Confirmar", texto: "Pode confirmar" });
+    if (pedido.estado === "countered") acoes.push({ tipo: "aceitar_proposta", titulo: "Aceitar horário", texto: "Serve o novo horário" });
     if (["pending", "countered", "accepted", "reserved", "selected"].includes(pedido.estado)) {
-      acoes.push({ titulo: "Cancelar", texto: `Quero cancelar o pedido com ${primeiroNome}` });
+      acoes.push({ tipo: "cancelar", titulo: "Cancelar", texto: `Quero cancelar o pedido com ${primeiroNome}` });
     }
-    if (pedido.estado === "reserved") acoes.push({ titulo: "Remarcar", texto: "Quero remarcar" });
+    if (pedido.estado === "reserved") acoes.push({ tipo: "remarcar", titulo: "Remarcar", texto: "Quero remarcar" });
     return acoes;
   }
 
@@ -116,7 +117,7 @@
       const emAndamento = pedidos.filter((pedido) => model.ativoOuReservado(pedido) && pedido.estado !== "draft").map((pedido) => {
         const profissional = nomeProfissional(lista, pedido.profissionalId, pedido.profissionalRemovido);
         return {
-          id: pedido.id,
+          id: pedido.id, versao: pedido.versao, estado: pedido.estado,
           titulo: `${titulo(catalogo, pedido)} · ${profissional}`,
           descricao: `${quando(pedido, agora)} · ${ESTADO[pedido.estado]}`,
           linhas: [
@@ -176,7 +177,7 @@
     };
   }
 
-  const retomada = { planejar, dadosDaConta };
+  const retomada = { planejar, dadosDaConta, acoesDoPedido };
   SeuZe.retomada = retomada;
   if (typeof module === "object" && module.exports) module.exports = retomada;
 })(globalThis);
