@@ -168,10 +168,6 @@
       ultimoTexto = el("div", "resposta-flow-detalhe", mensagem.detalhe);
       conteudo.appendChild(ultimoTexto);
     }
-    if (mensagem.simulado) {
-      ultimoTexto = el("div", "nota-simulado", "Resposta simulada pelo painel Demo");
-      conteudo.appendChild(ultimoTexto);
-    }
     if (mensagem.rodape) {
       ultimoTexto = el("div", "template-rodape", mensagem.rodape);
       conteudo.appendChild(ultimoTexto);
