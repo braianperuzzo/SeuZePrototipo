@@ -27,6 +27,7 @@
   let assinaturaCorpo = "";
 
   const SESSAO = { ativa: "sessão ativa", expirada: "sessão expirada", encerrada: "sessão encerrada", bloqueada: "acesso bloqueado", sem_conta: "sem conta", nova: "sessão ativa ao abrir", outra_aba: "sessão em outra aba" };
+  const SESSAO_VISIVEL = new Set(["expirada", "encerrada", "bloqueada", "outra_aba"]);
   const AREAS = [["", "Todas as áreas"], ["hidraulica", "Hidráulica"], ["eletricidade", "Eletricidade"], ["reparos", "Pequenos reparos"]];
 
   function painel() {
@@ -82,13 +83,10 @@
   // ---------- Grupos ----------
 
   function grupoAtendimento() {
-    const caixa = grupo("Atendimento atual");
     const atual = estado.atendimento;
-    if (!atual) {
-      caixa.appendChild(el("p", "painel-nota", estado.perspectiva === "cliente"
-        ? "Nenhum atendimento deste cliente ainda. Envie um pedido na conversa e ele aparece aqui."
-        : "Nenhum pedido para este profissional ainda. Envie um pedido como cliente e ele aparece aqui."));
-    } else {
+    if (!atual && !estado.atendimentos.length) return null;
+    const caixa = grupo("Atendimento atual");
+    if (atual) {
       const cartao = el("div", "cartao-atendimento");
       cartao.appendChild(el("p", "cartao-atendimento-titulo", `${atual.clienteNome} pediu ${paraO(atual.profissionalGenero)} ${atual.profissionalNome}`));
       cartao.appendChild(el("p", "cartao-atendimento-detalhe", `${atual.servico}${atual.quando ? `, ${atual.quando}` : ""} · ${atual.situacao}`));
@@ -103,11 +101,11 @@
       botoes.appendChild(botao("Avançar para depois do serviço", "avancar", { valor: atual.id, desabilitado: !atual.podeAvancar }));
       cartao.appendChild(botoes);
       if (estado.perspectiva === "cliente" && estado.modo === "individual") {
-        cartao.appendChild(el("span", "demo-explica", "Modo individual: a outra parte responde sozinha, por regras simples. Você responde pelo seu perfil."));
+        cartao.appendChild(el("span", "demo-explica", "Modo individual: a outra parte responde sozinha."));
       } else if (estado.perspectiva === "cliente" && !atual.podeSimular) {
-        cartao.appendChild(el("span", "demo-explica", atual.estado === "reserved" ? "Simular a conclusão fica disponível depois do horário do serviço." : "Simular fica disponível enquanto o pedido espera a resposta do profissional."));
+        cartao.appendChild(el("span", "demo-explica", atual.estado === "reserved" ? "A conclusão abre depois do horário do serviço." : "Disponível enquanto o pedido aguarda resposta."));
       }
-      if (!atual.podeAvancar) cartao.appendChild(el("span", "demo-explica", "Avançar fica disponível depois da confirmação do cliente."));
+      if (!atual.podeAvancar) cartao.appendChild(el("span", "demo-explica", "Avançar abre depois da confirmação do cliente."));
       caixa.appendChild(cartao);
     }
     if (estado.atendimentos.length > 1 || (estado.atendimentos.length && !atual)) {
@@ -135,19 +133,24 @@
     return caixa;
   }
 
+  function detalhePerfil(perfil) {
+    return SESSAO_VISIVEL.has(perfil.sessao) ? `${perfil.descricao} · ${SESSAO[perfil.sessao]}` : perfil.descricao;
+  }
+
   function botaoPerfil(perfil) {
     const ativo = perfil.id === (perfil.tipo === "cliente" ? estado.perfilCliente : estado.perfilProfissional) && estado.perspectiva === perfil.tipo;
     const item = el("button", "demo-perfil");
     item.type = "button";
     item.setAttribute("aria-pressed", String(ativo));
     const textos = el("span", "demo-perfil-textos");
+    const detalhe = detalhePerfil(perfil);
     textos.appendChild(el("span", "demo-perfil-nome", perfil.nomeAtual || perfil.nome));
-    textos.appendChild(el("span", "demo-perfil-detalhe", `${perfil.descricao} · ${SESSAO[perfil.sessao] || ""}`));
+    textos.appendChild(el("span", "demo-perfil-detalhe", detalhe));
     item.appendChild(textos);
     // V5: nenhuma senha aparece aqui; só se a conta tem senha própria.
     const marcaAcesso = perfil.senhaPropria ? "com senha" : "";
     if (marcaAcesso) item.appendChild(el("span", "demo-perfil-pin", marcaAcesso));
-    item.setAttribute("aria-label", `${perfil.nomeAtual || perfil.nome}, ${perfil.descricao}, ${SESSAO[perfil.sessao] || ""}${marcaAcesso ? `, ${marcaAcesso}` : ""}`);
+    item.setAttribute("aria-label", `${perfil.nomeAtual || perfil.nome}, ${detalhe}${marcaAcesso ? `, ${marcaAcesso}` : ""}`);
     item.addEventListener("click", () => executar("perfil", perfil.id, item));
     const linha = el("li");
     linha.appendChild(item);
@@ -162,30 +165,31 @@
       && (!filtro.area || perfil.categoria === filtro.area || !perfil.categoria)
       && (!termo || (perfil.nomeAtual || perfil.nome).normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().includes(termo)));
     for (const perfil of visiveis) lista.appendChild(botaoPerfil(perfil));
-    if (!visiveis.length) lista.appendChild(el("li", "painel-nota", "Nenhum profissional com esse filtro."));
+    if (!visiveis.length) lista.appendChild(el("li", "painel-nota", "Nenhum profissional encontrado."));
     return lista;
   }
 
   function grupoPerfis() {
-    const caixa = grupo("Perspectiva e conta");
+    const caixa = grupo("Testar como");
+    caixa.appendChild(el("p", "painel-nota", "Escolha o papel e o perfil para testar a conversa."));
     const segmentos = el("div", "demo-segmentos");
     segmentos.setAttribute("role", "group");
-    segmentos.setAttribute("aria-label", "Perspectiva");
+    segmentos.setAttribute("aria-label", "Papel na conversa");
     segmentos.appendChild(botao("Cliente", "cliente", { pressionado: estado.perspectiva === "cliente" }));
     segmentos.appendChild(botao("Profissional", "profissional", { pressionado: estado.perspectiva === "profissional" }));
-    segmentos.appendChild(botao("Operação", "operacao", { pressionado: estado.perspectiva === "operacao" }));
     caixa.appendChild(segmentos);
-    caixa.appendChild(el("h4", "painel-subtitulo", "Quem está usando: clientes"));
+    caixa.appendChild(el("h4", "painel-subtitulo", "Clientes"));
     const clientes = el("ul", "lista-perfis");
     for (const perfil of estado.perfis.filter((item) => item.tipo === "cliente")) clientes.appendChild(botaoPerfil(perfil));
     caixa.appendChild(clientes);
-    caixa.appendChild(el("h4", "painel-subtitulo", "Quem está usando: profissionais"));
+    caixa.appendChild(el("h4", "painel-subtitulo", "Profissionais"));
     const filtros = el("div", "demo-filtros");
     const busca = el("label", "demo-campo");
     busca.appendChild(el("span", null, "Buscar por nome"));
     const entrada = el("input");
     entrada.type = "search";
     entrada.id = "demo-busca-profissional";
+    entrada.placeholder = "Digite um nome";
     entrada.autocomplete = "off";
     entrada.value = filtro.busca;
     entrada.setAttribute("aria-controls", "demo-lista-profissionais");
@@ -223,6 +227,15 @@
     return caixa;
   }
 
+  function grupoOperacao() {
+    const caixa = grupo("Operação ZeTech");
+    caixa.appendChild(el("p", "painel-nota", "Painel da equipe para cadastros, ocorrências e repasses."));
+    const segmentos = el("div", "demo-segmentos um");
+    segmentos.appendChild(botao("Operação", "operacao", { pressionado: estado.perspectiva === "operacao" }));
+    caixa.appendChild(segmentos);
+    return caixa;
+  }
+
   function grupoAparencia() {
     const caixa = grupo("Aparência");
     const segmentos = el("div", "demo-segmentos tres");
@@ -235,6 +248,16 @@
     return caixa;
   }
 
+  function grupoReinicio() {
+    const caixa = grupo("Reiniciar teste");
+    caixa.appendChild(el("p", "painel-nota", "Restaurar volta aos perfis iniciais. Encerrar apaga tudo neste navegador."));
+    const botoes = el("div", "demo-segmentos");
+    botoes.appendChild(botao("Restaurar demonstração", "restaurar"));
+    botoes.appendChild(botao("Encerrar teste", "encerrar_teste"));
+    caixa.appendChild(botoes);
+    return caixa;
+  }
+
   function botaoCenario(cenario) {
     const item = el("button", "demo-cenario");
     item.type = "button";
@@ -244,14 +267,54 @@
     return item;
   }
 
-  /*
-   * Rodada de avaliação (V5): modo, ambiente (D8), tipo de participante e
-   * exportação dos eventos em CSV (sem mensagens, voz, imagem, e-mail, senha
-   * ou localização precisa).
-   */
-  function grupoRodada() {
-    const caixa = grupo("Rodada de avaliação");
+  function grupoAvancado() {
+    const caixa = el("details", "painel-grupo painel-avancado");
+    caixa.id = "demo-avancado";
+    if (painel()._avancadoAberto) caixa.open = true;
+    caixa.addEventListener("toggle", () => { painel()._avancadoAberto = caixa.open; });
+    caixa.appendChild(el("summary", null, "Ferramentas avançadas de teste"));
+
+    caixa.appendChild(el("h4", "painel-subtitulo", "Cenários predefinidos"));
+    caixa.appendChild(el("p", "painel-nota", "Carregam um ponto pronto da conversa para demonstração ou teste."));
+    const principais = el("div", "lista-cenarios");
+    for (const cenario of SeuZe.cenarios.principais) principais.appendChild(botaoCenario(cenario));
+    caixa.appendChild(principais);
+    caixa.appendChild(el("h4", "painel-subtitulo", "Mais cenários"));
+    const mais = el("div", "lista-cenarios");
+    for (const cenario of SeuZe.cenarios.mais) mais.appendChild(botaoCenario(cenario));
+    caixa.appendChild(mais);
+
+    // No grupo Avançado, o que não vale no estado atual fica oculto (6.4).
+    const sessao = [];
+    if (estado.sessaoAtiva === "ativa") sessao.push(botao("Expirar sessão agora", "expirar"));
+    sessao.push(botao("Avançar 24 h", "avancar24"));
+    if (estado.bloqueada) sessao.push(botao("Desbloquear acesso", "desbloquear"));
+    // Perfil de fábrica, que não tem senha própria: o coordenador restaura o acesso (D5).
+    if (estado.sessaoAtiva !== "ativa" && estado.sessaoAtiva !== "sem_conta" && estado.semSenhaPropria) sessao.push(botao("Restaurar acesso", "restaurar_acesso"));
+    caixa.appendChild(el("h4", "painel-subtitulo", "Sessão e relógio"));
+    const linhaSessao = el("div", "painel-botoes");
+    sessao.forEach((item) => linhaSessao.appendChild(item));
+    caixa.appendChild(linhaSessao);
+
+    caixa.appendChild(el("h4", "painel-subtitulo", "Provedor de teste"));
+    const modosProvedor = el("div", "painel-botoes");
+    for (const [valor, titulo] of [["automatico", "Confirmar normalmente"], ["pausado", "Pausar confirmações"], ["falhar_pagamento", "Falhar pagamento"], ["falhar_repasse", "Falhar repasse"]]) {
+      modosProvedor.appendChild(botao(titulo, "provedor", { valor, pressionado: (estado.rodada?.provedor || "automatico") === valor }));
+    }
+    caixa.appendChild(modosProvedor);
+
+    const profissionais = [];
+    if (estado.podeAprovar) profissionais.push(botao("Aprovar cadastro (simulado)", "aprovar"));
+    if (estado.podeOcupar) profissionais.push(botao("Ocupar o horário escolhido (simulado)", "ocupar"));
+    if (profissionais.length) {
+      caixa.appendChild(el("h4", "painel-subtitulo", "Profissionais"));
+      const linha = el("div", "painel-botoes");
+      profissionais.forEach((item) => linha.appendChild(item));
+      caixa.appendChild(linha);
+    }
+
     const rodada = estado.rodada || {};
+    caixa.appendChild(el("h4", "painel-subtitulo", "Rodada e evidências (CSV)"));
     caixa.appendChild(el("p", "painel-nota", `Rodada ${rodada.runId || "R0001"} · ${rodada.eventos || 0} eventos registrados`));
     caixa.appendChild(el("h4", "painel-subtitulo", "Modo"));
     const modos = el("div", "demo-segmentos");
@@ -259,8 +322,8 @@
     modos.appendChild(botao("Moderado", "modo", { valor: "moderado", pressionado: estado.modo !== "individual" }));
     caixa.appendChild(modos);
     caixa.appendChild(el("p", "painel-nota", estado.modo === "individual"
-      ? "Individual: você usa um lado e a outra parte responde sozinha, por regras simples."
-      : "Moderado: cada lado (cliente, profissional e operação) é controlado por uma pessoa. O provedor simula as confirmações de pagamento."));
+      ? "Individual: você usa um lado e a outra parte responde sozinha."
+      : "Moderado: você controla cada lado da conversa manualmente."));
     caixa.appendChild(el("h4", "painel-subtitulo", "Ambiente"));
     const ambientes = el("div", "demo-segmentos");
     for (const [id, rotulo] of [["RS", "RS · Braian"], ["SC", "SC · Tafarel"], ["PR", "PR · Victor"]]) {
@@ -273,68 +336,17 @@
       participantes.appendChild(botao(rotulo, "participante", { valor: id, pressionado: (rodada.participante || "humano") === id }));
     }
     caixa.appendChild(participantes);
-    const linha = el("div", "painel-botoes");
+    const linhaObs = el("div", "painel-botoes");
     for (const [valor, rotulo] of [["assistencia", "Registrar ajuda"], ["objecao", "Registrar objeção"], ["abandono-dificuldade", "Abandono por dificuldade"], ["abandono-tempo", "Abandono por tempo"], ["abandono-outro", "Abandono por outro motivo"]]) {
-      linha.appendChild(botao(rotulo, "observacao", { valor }));
+      linhaObs.appendChild(botao(rotulo, "observacao", { valor }));
     }
-    linha.appendChild(botao("Exportar eventos (CSV)", "exportar"));
-    caixa.appendChild(linha);
-    return caixa;
-  }
+    linhaObs.appendChild(botao("Exportar eventos (CSV)", "exportar"));
+    caixa.appendChild(linhaObs);
 
-  function grupoCenarios() {
-    const caixa = grupo("Cenários");
-    caixa.appendChild(el("p", "painel-nota", "Cada cenário abre uma nova rodada neste navegador."));
-    const lista = el("div", "lista-cenarios");
-    for (const cenario of SeuZe.cenarios.principais) lista.appendChild(botaoCenario(cenario));
-    caixa.appendChild(lista);
-    return caixa;
-  }
-
-  function grupoAvancado() {
-    const caixa = el("details", "painel-grupo painel-avancado");
-    caixa.id = "demo-avancado";
-    if (painel()._avancadoAberto) caixa.open = true;
-    caixa.addEventListener("toggle", () => { painel()._avancadoAberto = caixa.open; });
-    caixa.appendChild(el("summary", null, "Mostrar opções de teste"));
-    // No grupo Avançado, o que não vale no estado atual fica oculto (6.4).
-    const sessao = [];
-    if (estado.sessaoAtiva === "ativa") sessao.push(botao("Expirar sessão agora", "expirar"));
-    sessao.push(botao("Avançar 24 h", "avancar24"));
-    if (estado.bloqueada) sessao.push(botao("Desbloquear acesso", "desbloquear"));
-    // Perfil de fábrica, que não tem senha própria: o coordenador restaura o acesso (D5).
-    if (estado.sessaoAtiva !== "ativa" && estado.sessaoAtiva !== "sem_conta" && estado.semSenhaPropria) sessao.push(botao("Restaurar acesso", "restaurar_acesso"));
-    caixa.appendChild(el("h4", "painel-subtitulo", "Sessão"));
-    const linhaSessao = el("div", "painel-botoes");
-    sessao.forEach((item) => linhaSessao.appendChild(item));
-    caixa.appendChild(linhaSessao);
-    caixa.appendChild(el("h4", "painel-subtitulo", "Provedor de teste"));
-    const modos = el("div", "painel-botoes");
-    for (const [valor, titulo] of [["automatico", "Confirmar normalmente"], ["pausado", "Pausar confirmações"], ["falhar_pagamento", "Falhar pagamento"], ["falhar_repasse", "Falhar repasse"]]) {
-      modos.appendChild(botao(titulo, "provedor", { valor, pressionado: (estado.rodada?.provedor || "automatico") === valor }));
-    }
-    caixa.appendChild(modos);
-    const profissionais = [];
-    if (estado.podeAprovar) profissionais.push(botao("Aprovar cadastro (simulado)", "aprovar"));
-    if (estado.podeOcupar) profissionais.push(botao("Ocupar o horário escolhido (simulado)", "ocupar"));
-    if (profissionais.length) {
-      caixa.appendChild(el("h4", "painel-subtitulo", "Profissionais"));
-      const linha = el("div", "painel-botoes");
-      profissionais.forEach((item) => linha.appendChild(item));
-      caixa.appendChild(linha);
-    }
-    caixa.appendChild(el("h4", "painel-subtitulo", "Mais cenários"));
-    const mais = el("div", "lista-cenarios");
-    for (const cenario of SeuZe.cenarios.mais) mais.appendChild(botaoCenario(cenario));
-    caixa.appendChild(mais);
-    caixa.appendChild(el("h4", "painel-subtitulo", "Dados"));
+    caixa.appendChild(el("h4", "painel-subtitulo", "Interface e informações"));
     const dados = el("div", "painel-botoes");
     dados.appendChild(botao("Reiniciar interface", "reiniciar"));
-    dados.appendChild(botao("Encerrar teste", "encerrar_teste"));
-    dados.appendChild(botao("Restaurar demonstração", "restaurar"));
     caixa.appendChild(dados);
-    caixa.appendChild(el("p", "painel-nota", "Encerrar teste apaga tudo, inclusive o tema, e volta ao início: use entre participantes."));
-    caixa.appendChild(el("h4", "painel-subtitulo", "Informações"));
     const info = el("div", "demo-info");
     if (estado.relogio) info.appendChild(el("span", null, `Relógio simulado: ${estado.relogio}`));
     info.appendChild(el("span", null, `Versão ${estado.versao}`));
@@ -348,11 +360,12 @@
 
   function corpo() {
     const caixa = el("div", "painel-corpo");
-    caixa.appendChild(grupoAtendimento());
+    const atendimento = grupoAtendimento();
+    if (atendimento) caixa.appendChild(atendimento);
     caixa.appendChild(grupoPerfis());
+    caixa.appendChild(grupoOperacao());
     caixa.appendChild(grupoAparencia());
-    caixa.appendChild(grupoCenarios());
-    caixa.appendChild(grupoRodada());
+    caixa.appendChild(grupoReinicio());
     caixa.appendChild(grupoAvancado());
     return caixa;
   }
@@ -375,8 +388,9 @@
 
   // Só refaz o corpo quando algo que ele mostra mudou, para não roubar o foco nem a rolagem.
   function assinatura() {
-    return JSON.stringify([estado.perspectiva, estado.perfilCliente, estado.perfilProfissional, estado.tema, estado.atendimento,
+    return JSON.stringify([estado.perspectiva, estado.perfilCliente, estado.perfilProfissional, estado.tema, estado.modo, estado.atendimento,
       estado.atendimentos.map((item) => [item.id, item.situacao]), estado.perfis.map((perfil) => [perfil.id, perfil.sessao, perfil.descricao, perfil.senhaPropria, perfil.nomeAtual]),
+      estado.rodada?.ambiente, estado.rodada?.participante, estado.rodada?.provedor, estado.rodada?.eventos,
       estado.sessaoAtiva, estado.bloqueada, estado.podeAprovar, estado.podeOcupar, estado.relogio, estado.versao]);
   }
 

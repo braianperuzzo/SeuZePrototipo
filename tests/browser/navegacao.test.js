@@ -649,9 +649,8 @@ test("modo individual: o profissional ausente responde sozinho; o CSV sai sem da
   await abrir(async (pagina) => {
     await cenario(pagina, "Demonstração principal");
     await pagina.locator("#campo").fill("");
-    await abrirPainel(pagina);
-    await painel(pagina).getByRole("button", { name: "Individual", exact: true }).click();
-    await painel(pagina).getByRole("button", { name: "SC · Tafarel", exact: true }).click();
+    await (await botaoNoPainel(pagina, "Individual")).click();
+    await (await botaoNoPainel(pagina, "SC · Tafarel")).click();
     assert.equal(await painel(pagina).getByRole("button", { name: /^Simular resposta/ }).count(), 0, "sem o botão de simular em duplicidade");
     await fecharPainel(pagina);
     await digitar(pagina, REFERENCIA);
@@ -661,9 +660,9 @@ test("modo individual: o profissional ausente responde sozinho; o CSV sai sem da
     await esperarRespostas(pagina);
     await verTexto(pagina, /Posso confirmar\?/);
     assert.equal(await estadoDoPedido(pagina), "accepted", "o cliente ativo ainda confirma");
-    await abrirPainel(pagina);
+    const exportar = await botaoNoPainel(pagina, "Exportar eventos (CSV)");
     const download = pagina.waitForEvent("download");
-    await painel(pagina).getByRole("button", { name: "Exportar eventos (CSV)" }).click();
+    await exportar.click();
     const arquivo = await download;
     const caminho = await arquivo.path();
     const csv = require("node:fs").readFileSync(caminho, "utf8");
@@ -1446,10 +1445,33 @@ test("controles compactos acessíveis pelo teclado: Demo abre, foco entra no pai
     assert.equal(await demo.getAttribute("aria-expanded"), "true");
     assert.ok(await pagina.evaluate(() => document.querySelector("#demo-painel").contains(document.activeElement)), "foco dentro do painel");
     assert.equal(await painel(pagina).getAttribute("aria-labelledby"), "demo-painel-titulo");
-    for (const rotulo of ["Cliente", "Profissional", "Claro", "Escuro", "Automático"]) {
+    for (const rotulo of ["Cliente", "Profissional", "Operação", "Claro", "Escuro", "Automático"]) {
       assert.ok(["true", "false"].includes(await painel(pagina).getByRole("button", { name: rotulo, exact: true }).getAttribute("aria-pressed")), `${rotulo} com estado`);
     }
+    for (const rotulo of ["Restaurar demonstração", "Encerrar teste"]) {
+      assert.ok(await painel(pagina).getByRole("button", { name: rotulo, exact: true }).isVisible(), `${rotulo} visível`);
+    }
     assert.ok(await painel(pagina).getByLabel("Buscar por nome").isVisible());
+    const avancado = painel(pagina).locator("#demo-avancado");
+    assert.equal(await avancado.evaluate((el) => el.open), false, "ferramentas avançadas recolhidas por padrão");
+    assert.equal(await painel(pagina).getByRole("button", { name: /^Demonstração principal/ }).isVisible(), false, "cenários recolhidos por padrão");
+    assert.equal(await painel(pagina).getByRole("button", { name: "Avançar 24 h", exact: true }).isVisible(), false, "relógio recolhido por padrão");
+    assert.equal(await painel(pagina).getByRole("button", { name: "Exportar eventos (CSV)", exact: true }).isVisible(), false, "exportação recolhida por padrão");
+    await avancado.locator("summary").focus();
+    await pagina.keyboard.press("Enter");
+    assert.equal(await avancado.evaluate((el) => el.open), true, "ferramentas avançadas abrem pelo teclado");
+    assert.ok(await painel(pagina).getByRole("button", { name: /^Demonstração principal/ }).isVisible());
+    assert.ok(await painel(pagina).getByRole("button", { name: "Exportar eventos (CSV)", exact: true }).isVisible());
+    await painel(pagina).getByRole("button", { name: "Profissional", exact: true }).focus();
+    await pagina.keyboard.press("Enter");
+    assert.equal(await pagina.evaluate(() => window.SeuZe.app.perspectiva()), "profissional");
+    await painel(pagina).getByRole("button", { name: "Operação", exact: true }).focus();
+    await pagina.keyboard.press("Enter");
+    assert.equal(await pagina.evaluate(() => window.SeuZe.app.perspectiva()), "operacao");
+    assert.ok(await pagina.locator("#tela-operacao").isVisible());
+    await painel(pagina).getByRole("button", { name: "Cliente", exact: true }).focus();
+    await pagina.keyboard.press("Enter");
+    assert.equal(await pagina.evaluate(() => window.SeuZe.app.perspectiva()), "cliente");
     await pagina.keyboard.press("Escape");
     await painel(pagina).waitFor({ state: "hidden" });
     assert.equal(await painel(pagina).isVisible(), false);

@@ -939,13 +939,14 @@ dialog::backdrop { background: rgba(11, 20, 26, 0.45); }
   color: var(--demo-texto);
   font-size: 14px;
 }
-.demo-filtros { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.demo-filtros { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px; }
 .demo-filtros .demo-campo { margin-top: 0; }
 .demo-segmentos { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.demo-segmentos.um { grid-template-columns: 1fr; }
 .demo-segmentos.tres { grid-template-columns: 1fr 1fr 1fr; }
 .demo-segmentos .demo-botao[aria-pressed="true"] { background: var(--demo-ativo-fundo); border-color: var(--demo-ativo-borda); color: var(--demo-ativo-texto); font-weight: 600; }
 .lista-perfis { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
-.lista-perfis.rolavel { max-height: 232px; overflow-y: auto; }
+.lista-perfis.rolavel { max-height: 176px; overflow-y: auto; }
 .demo-perfil {
   width: 100%;
   min-height: 44px;
@@ -992,7 +993,7 @@ dialog::backdrop { background: rgba(11, 20, 26, 0.45); }
   color: var(--demo-texto);
 }
 .painel-avancado > summary::marker { color: var(--demo-secundario); }
-.demo-info { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--demo-secundario); }
+.demo-info { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; font-size: 12.5px; color: var(--demo-secundario); }
 .demo-aviso-fixo { font-weight: 600; color: var(--demo-texto); }
 
 /* Aviso de primeira abertura, no topo da conversa, no estilo dos avisos de sistema (7.1). */
