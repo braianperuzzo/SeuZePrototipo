@@ -93,6 +93,8 @@
     const conversa = document.getElementById("tela-conversa");
     const titulo = conversa && conversa.querySelector("h1");
     if (nome) nome.textContent = canal.nome;
+    document.getElementById("inicio-canal").textContent = canalAtual === "cliente"
+      ? "Que serviço você precisa em casa?" : "Quer oferecer serviços ou acompanhar seus pedidos?";
     if (contato) contato.setAttribute("aria-label", `Dados de ${canal.nome}`);
     if (conversa) conversa.setAttribute("aria-label", `Conversa com ${canal.nome}`);
     if (titulo) titulo.textContent = `Conversa com ${canal.nome}`;
@@ -198,7 +200,7 @@
 
     const sobre = bloco("perfil-sobre");
     sobre.appendChild(el("h3", "perfil-subtitulo", "Sobre esta conta"));
-    sobre.appendChild(el("p", null, "Seus dados ficam neste navegador. Mensagens, fotos, áudios e pontos de referência não são guardados. Use Excluir meus dados em Minha conta para apagar o que foi salvo."));
+    sobre.appendChild(el("p", null, "O Seu Zé é uma demonstração acadêmica da ZeTech. Não há contratações nem cobranças reais. Seus dados ficam neste navegador. Mensagens, fotos, áudios e pontos de referência não são guardados. Use Excluir meus dados em Minha conta para apagar o que foi salvo."));
     caixa.appendChild(sobre);
 
     const midia = bloco("perfil-midia");

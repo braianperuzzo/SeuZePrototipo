@@ -27,6 +27,7 @@
     });
     dialogo.addEventListener("close", () => {
       if (dialogo.open) return;
+      if (dialogo.querySelector(".dialogo-codigo")) dialogo.replaceChildren();
       const alvo = dialogo._origem;
       dialogo._origem = null;
       if (typeof dialogo._aoFechar === "function") {
@@ -518,7 +519,7 @@
   }
 
   function fecharTudo() {
-    for (const dialogo of document.querySelectorAll("dialog[open]")) {
+    for (const dialogo of document.querySelectorAll("dialog[open]:not(#demo-painel)")) {
       dialogo._aoFechar = null;
       dialogo._origem = null;
       dialogo.close();
@@ -527,7 +528,7 @@
 
   function iniciar(campo) {
     campoPadrao = campo;
-    for (const dialogo of document.querySelectorAll("dialog")) prepararDialogo(dialogo);
+    for (const dialogo of document.querySelectorAll("dialog:not(#demo-painel)")) prepararDialogo(dialogo);
   }
 
   ui.folhas = {

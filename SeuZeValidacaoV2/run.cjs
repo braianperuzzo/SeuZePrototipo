@@ -45,6 +45,7 @@ function argumentsFor(argv) {
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i];
     if (["--desktop", "--matrix", "--headless", "--list", "--help"].includes(flag)) options[flag.slice(2)] = true;
+    else if (flag === "--gravacao-tecnica") options.gravacaoTecnica = true;
     else if (flag === "--skip-build") options.skipBuild = true;
     else if (["--browser", "--suite", "--theme", "--url", "--expected-commit", "--scenario", "--timeout"].includes(flag)) {
       const value = argv[++i];
@@ -64,7 +65,7 @@ function argumentsFor(argv) {
 }
 
 function help() {
-  console.log(`Seu Zé V5 | validação TCC, pacote 2\n\nUso: node run.cjs [opções]\n  --list                    Lista todos os cenários e suas baterias\n  --suite NOME              tcc (padrão, 31), personas, regressao, base ou completa\n  --desktop                 Todos em 1280 x 860\n  --matrix                  Repete a bateria em 360, 375, 412 e 1280 pixels\n  --theme NOME              mixed (padrão), light, dark ou auto\n  --browser NOME            chromium (padrão), firefox, webkit ou all\n  --headless                Executa sem janela visível\n  --scenario ID,ID          Executa apenas os cenários informados\n  --url URL                 Alvo explícito (padrão ${DEFAULT_URL})\n  --expected-commit SHA     Referência para conferir versão publicada\n  --skip-build              Dispensa comparação dos arquivos publicados\n  --timeout MILISSEGUNDOS   Limite por cenário (padrão 240000)\n\nPor padrão, as personas alternam dimensões e temas para ampliar a amostra visual. Isso não é uma matriz completa de compatibilidade.\nSaída: resultados, relatório e ZIP por rodada.`);
+  console.log(`Seu Zé V5 | validação TCC, pacote 2\n\nUso: node run.cjs [opções]\n  --list                    Lista todos os cenários e suas baterias\n  --suite NOME              tcc (padrão, 31), personas, regressao, base ou completa\n  --desktop                 Todos em 1280 x 860\n  --matrix                  Repete a bateria em 360, 375, 412 e 1280 pixels\n  --theme NOME              mixed (padrão), light, dark ou auto\n  --browser NOME            chromium (padrão), firefox, webkit ou all\n  --headless                Executa sem janela visível\n  --scenario ID,ID          Executa apenas os cenários informados\n  --url URL                 Alvo explícito (padrão ${DEFAULT_URL})\n  --expected-commit SHA     Referência para conferir versão publicada\n  --gravacao-tecnica         Inclui vídeo e trace brutos com os dados fictícios digitados\n  --skip-build              Dispensa comparação dos arquivos publicados\n  --timeout MILISSEGUNDOS   Limite por cenário (padrão 240000)\n\nPor padrão, as personas alternam dimensões e temas para ampliar a amostra visual. Isso não é uma matriz completa de compatibilidade.\nSaída: resultados, relatório e ZIP por rodada.`);
 }
 
 async function executeScenario({ browser, browserName, profile, scenario, options, outputDir, targetUrl, ordinal, buildVerification }) {
@@ -96,10 +97,12 @@ async function executeScenario({ browser, browserName, profile, scenario, option
     context = await browser.newContext({
       viewport: profile.viewport, locale: "pt-BR", timezoneId: "America/Sao_Paulo", colorScheme: profile.theme === "dark" || profile.theme === "auto" ? "dark" : "light",
       reducedMotion: "reduce", acceptDownloads: true, deviceScaleFactor: 1,
-      recordVideo: { dir: path.join(absolute, "video-temp"), size: profile.viewport },
+      recordVideo: options.gravacaoTecnica ? { dir: path.join(absolute, "video-temp"), size: profile.viewport } : undefined,
     });
-    await context.tracing.start({ screenshots: true, snapshots: true, sources: false });
-    traceStarted = true;
+    if (options.gravacaoTecnica) {
+      await context.tracing.start({ screenshots: true, snapshots: true, sources: false });
+      traceStarted = true;
+    }
     context.on("page", (opened) => {
       const recording = opened.video();
       if (recording) videos.push(recording);
@@ -125,7 +128,7 @@ async function executeScenario({ browser, browserName, profile, scenario, option
       });
       if (result.build === "local") {
         harness.note("Identificador visual local. Consulte publicacao.json para a comparação independente dos arquivos; a rastreabilidade é apresentada separadamente do resultado funcional.");
-      } else if (!options.expectedCommit.startsWith(result.build) && !result.build.startsWith(options.expectedCommit)) {
+      } else if (!options.skipBuild && !options.expectedCommit.startsWith(result.build) && !result.build.startsWith(options.expectedCommit)) {
         harness.note(`Versão observada ${result.build}; referência ${options.expectedCommit}. A comparação de conteúdo consta em publicacao.json.`);
       }
       await harness.participant();
@@ -152,7 +155,7 @@ async function executeScenario({ browser, browserName, profile, scenario, option
       // salvar o trace. Aguarde o trabalho antes de finalizar os artefatos.
       await Promise.allSettled((context?.pages() || [page]).map((tab) => tab.close({ runBeforeUnload: false })));
       await workPromise?.catch(() => {});
-      result.observations.push("A página foi fechada ao atingir o limite. As capturas anteriores, o vídeo e o trace preservam o último progresso; não foi produzida uma captura concorrente após o timeout.");
+      result.observations.push("A página foi fechada ao atingir o limite. As capturas anteriores preservam o último progresso.");
     } else if (harness && page && !page.isClosed()) {
       try { await harness.capture("Falha ou bloqueio observado"); }
       catch (captureError) { incomplete("Captura da falha", captureError); }
@@ -224,10 +227,10 @@ async function main() {
   target.searchParams.set("relogio", SERVICE_CLOCK);
   const runInfo = {
     id: runId, startedAt: new Date().toISOString(), finishedAt: null, targetUrl: target.href,
-    expectedCommit: options.expectedCommit, serviceClock: `${SERVICE_CLOCK} America/Sao_Paulo`,
+    expectedCommit: options.skipBuild ? null : options.expectedCommit, serviceClock: `${SERVICE_CLOCK} America/Sao_Paulo`,
     nodeVersion: process.version, playwrightVersion: require("playwright/package.json").version,
     platform: `${os.platform()} ${os.release()} ${os.arch()}`, limitations: LIMITATIONS,
-    suite: options.suite, packageVersion: "2.0.0", manualCaseM01: MANUAL_M01, reportedCases: CASES,
+    suite: options.suite, gravacaoTecnica: Boolean(options.gravacaoTecnica), packageVersion: "2.0.0", manualCaseM01: MANUAL_M01, reportedCases: CASES,
     scopeSummary: "Avaliação por perfis de ensaio e roteiros de regressão. Perfis, casos técnicos, dispositivos e participação humana têm contagens distintas.",
   };
   const results = [];
@@ -235,7 +238,7 @@ async function main() {
   console.log("Dados fictícios e pagamentos simulados. Não interaja com a janela durante o roteiro.\n");
   console.log("Conferindo os arquivos públicos para identificar a publicação...");
   if (options.skipBuild) {
-    runInfo.buildVerification = { status: "partial", reason: "Comparação dispensada por --skip-build", sourceCommit: EXPECTED_COMMIT };
+    runInfo.buildVerification = { status: "partial", reason: "Comparação dispensada por --skip-build", sourceCommit: null };
     await fs.writeFile(path.join(outputDir, "publicacao.json"), JSON.stringify(runInfo.buildVerification, null, 2));
   } else {
     const request = await playwright.request.newContext();

@@ -122,7 +122,6 @@
         if (componente.entrada === "senha") {
           // Senha da demonstração: oculta por padrão; colar e gerenciador de senhas funcionam.
           entrada.type = "password";
-          entrada.maxLength = motor.SENHA_MAX * 2;
           entrada.autocomplete = componente.nova || componente.confirma ? "new-password" : "current-password";
           entrada.setAttribute("autocapitalize", "off");
           entrada.setAttribute("autocorrect", "off");
@@ -621,6 +620,9 @@
       root.visualViewport.addEventListener("scroll", ajustarAoTeclado);
     }
     janela.addEventListener("close", () => {
+      if (janela.open) return;
+      atual = null;
+      janela.replaceChildren();
       janela.style.removeProperty("height");
       janela.style.removeProperty("top");
     });

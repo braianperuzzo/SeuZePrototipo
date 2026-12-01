@@ -28,7 +28,7 @@
   ];
   const PERIODOS = [{ id: "manha", titulo: "Manhã (8h às 12h)" }, { id: "tarde", titulo: "Tarde (13h às 18h)" }];
   const voltar = { rotulo: "Voltar", acao: { tipo: "navigate", tela: "__voltar__" } };
-  const AJUDA_SENHA_NOVA = "15 a 128 caracteres; evite senhas comuns e dados da conta. Frases funcionam.";
+  const AJUDA_SENHA_NOVA = "Use uma frase de 15 a 128 caracteres. Evite senhas comuns e dados da conta.";
   const senhaConta = {
     id: "senha", titulo: "Alterar senha",
     componentes: [

@@ -68,7 +68,7 @@ test("senha: regras na criação, confirmação conferida e resposta com senha e
   assert.equal(flows.erroDoCampo(senha, "123456789012345"), "Evite sequências previsíveis");
   assert.equal(flows.erroDoCampo(senha, " ".repeat(15)), "Evite sequências previsíveis");
   assert.equal(flows.erroDoCampo(senha, "!".repeat(15)), "Evite sequências previsíveis");
-  assert.equal(flows.erroDoCampo(senha, "Bruno gosta de estrelas!", { nome: "Bruno Lima" }), "Não use dados da sua conta");
+  assert.equal(flows.erroDoCampo(senha, "BrunoLima20262026", { nome: "Bruno Lima" }), "Não use dados da sua conta");
   assert.equal(flows.erroDoCampo(senha, valida), "");
   const erros = flows.validarTela(cadastro, { nome: "Bruno Lima", email: "bruno@exemplo.test", senha: valida, confirmacao: `${valida}?`, regiao: "4305108", termos: true }, {});
   assert.deepEqual(erros, { confirmacao: "As senhas não conferem" });
@@ -105,7 +105,7 @@ test("alteração de senha aparece apenas em contas com credencial e nunca envia
     const troca = definicao.telas.find((tela) => tela.id === "senha");
     assert.ok(flows.opcoesDe(menu, { senhaPropria: true }).some((item) => item.id === "senha"));
     assert.ok(!flows.opcoesDe(menu, { senhaPropria: false }).some((item) => item.id === "senha"));
-    assert.equal(troca.componentes.find((item) => item.nome === "novaSenha").ajuda, "15 a 128 caracteres; evite senhas comuns e dados da conta. Frases funcionam.");
+    assert.equal(troca.componentes.find((item) => item.nome === "novaSenha").ajuda, "Use uma frase de 15 a 128 caracteres. Evite senhas comuns e dados da conta.");
     assert.equal(flows.validarResposta(definicao, { acao: "senha", verificadorAtual: "verificador", credencial: { versao: 1, iteracoes: 1, sal: "sal", verificador: "hash" } }).ok, true);
     assert.equal(flows.validarResposta(definicao, { acao: "senha", senha: "segredo em claro", verificadorAtual: "verificador", credencial: { versao: 1, iteracoes: 1, sal: "sal", verificador: "hash" } }).ok, false);
   }

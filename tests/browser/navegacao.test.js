@@ -11,6 +11,7 @@ const { createServer } = require("node:http");
 const { extname, resolve, sep } = require("node:path");
 const { after, before, test } = require("node:test");
 const { pathToFileURL } = require("node:url");
+const demo = require("../../SeuZeValidacaoV2/lib/demo.cjs");
 const playwright = require("playwright");
 
 const publico = resolve(__dirname, "../../public");
@@ -177,39 +178,19 @@ async function fecharPainel(pagina) {
   if (await painel(pagina).isVisible()) await painel(pagina).getByRole("button", { name: "Fechar controles de demonstração" }).click();
 }
 
-async function botaoNoPainel(pagina, nome) {
-  await abrirPainel(pagina);
-  const alvo = painel(pagina).getByRole("button", typeof nome === "string" ? { name: nome, exact: true } : { name: nome }).first();
-  if (!(await alvo.isVisible())) {
-    const avancado = painel(pagina).locator("#demo-avancado");
-    if (!(await avancado.evaluate((item) => item.open))) await avancado.locator("summary").click();
-  }
-  return alvo;
-}
+const botaoNoPainel = demo.botao;
 
 async function controleDemo(pagina, nome) {
-  await abrirPainel(pagina);
-  const seletor = painel(pagina).locator("#demo-perfil-select");
-  if (await seletor.count()) {
-    const opcoes = await seletor.locator("option").evaluateAll((itens) => itens.map((item) => ({ valor: item.value, texto: item.textContent })));
-    const perfil = opcoes.find((item) => item.valor && (typeof nome === "string" ? item.texto === nome || item.texto.startsWith(`${nome} ·`) : nome.test(item.texto)));
-    if (perfil) {
-      const contas = painel(pagina).locator("#demo-contas");
-      if (!(await contas.evaluate((item) => item.open))) await contas.locator("summary").click();
-      await seletor.selectOption(perfil.valor);
-      await esperarRespostas(pagina);
-      await fecharPainel(pagina);
-      return;
-    }
-  }
-  const alvo = await botaoNoPainel(pagina, nome);
-  await alvo.click();
+  if (nome instanceof RegExp) await demo.perfil(pagina, nome);
+  else await (await demo.botao(pagina, nome)).click();
   await esperarRespostas(pagina);
   await fecharPainel(pagina);
 }
 
 async function cenario(pagina, titulo) {
-  await controleDemo(pagina, new RegExp(`^${titulo.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+  await demo.cenario(pagina, titulo);
+  await esperarRespostas(pagina);
+  await fecharPainel(pagina);
 }
 
 async function enviarCampo(pagina) {
@@ -399,7 +380,7 @@ test("caminho rápido no celular: cadastro (abrir, fechar sem enviar, reabrir, c
     await verTexto(pagina, /Pronto, Bruno\. Pedi para a Lia: amanhã às 15:00\. Nada fica reservado até ela aceitar e você confirmar\./);
     assert.equal(await estadoDoPedido(pagina), "pending");
     assert.equal(await pagina.getByRole("button", { name: "Fazer cadastro" }).last().isDisabled(), true, "C9: botão do Flow concluído fica marcado como usado");
-    await controleDemo(pagina, /^Continuar conversa/);
+    await controleDemo(pagina, "Continuar conversa");
     await verTexto(pagina, /Posso confirmar\?/);
     await tocar(pagina, "Confirmar");
     await verTexto(pagina, /✅ Lia Nunes, amanhã às 15:00/);
@@ -468,7 +449,7 @@ test("política de senha no cadastro, visualização, alteração e acesso com a
     const senha = f.getByLabel("Senha", { exact: true });
     assert.equal(await senha.getAttribute("type"), "password");
     assert.equal(await senha.getAttribute("autocomplete"), "new-password");
-    assert.equal(await senha.getAttribute("maxlength"), "256");
+    assert.equal(await senha.getAttribute("maxlength"), null);
     assert.equal(await senha.getAttribute("readonly"), null);
 
     await senha.fill("curta1");
@@ -483,7 +464,7 @@ test("política de senha no cadastro, visualização, alteração e acesso com a
     await senha.fill(" ".repeat(15));
     await senha.blur();
     await verTextoEm(f, "Evite sequências previsíveis");
-    await senha.fill("Bruno gosta de estrelas!");
+    await senha.fill("BrunoLima20262026");
     await senha.blur();
     await verTextoEm(f, "Não use dados da sua conta");
     await senha.fill("a".repeat(129));
@@ -558,9 +539,9 @@ test("retomada depois de recarregar em cada estado do pedido", async () => {
   await abrir(async (pagina) => {
     const casos = [
       ["Retomada depois de recarregar", null, /Seu pedido para a Lia \(torneira, amanhã às 15:00\) está esperando a resposta dela\./],
-      ["Retomada depois de recarregar", async () => { await controleDemo(pagina, /^Continuar conversa/); }, /Posso confirmar\?/],
+      ["Retomada depois de recarregar", async () => { await controleDemo(pagina, "Continuar conversa"); }, /Posso confirmar\?/],
       ["Cancelamento", null, /Você tem serviço confirmado com a Lia amanhã às 15:00\./],
-      ["Outro horário", async () => { await controleDemo(pagina, /^Continuar conversa/); }, /O Bento não consegue/],
+      ["Outro horário", async () => { await controleDemo(pagina, "Continuar conversa"); }, /O Bento não consegue/],
     ];
     for (const [titulo, depois, padrao] of casos) {
       await cenario(pagina, titulo);
@@ -714,7 +695,7 @@ test("Operação ZeTech: filas visíveis e uma contestação resolvida pela equi
     await cenario(pagina, "Pós-serviço: valor, pagamento e avaliação");
     await tocar(pagina, "Tem algo errado");
     await verTexto(pagina, /protocolo ZT-\d{4}-\d{4}/);
-    await controleDemo(pagina, "Operação");
+    await controleDemo(pagina, "Operação ZeTech");
     const tela = pagina.locator("#tela-operacao");
     assert.equal(await tela.isVisible(), true);
     assert.equal(await pagina.locator("#tela-conversa").isVisible(), false);
@@ -737,9 +718,9 @@ test("modo individual: o profissional ausente responde sozinho; o CSV sai sem da
   await abrir(async (pagina) => {
     await cenario(pagina, "Demonstração principal");
     await pagina.locator("#campo").fill("");
-    await (await botaoNoPainel(pagina, "Individual")).click();
-    await (await botaoNoPainel(pagina, "SC · Tafarel")).click();
-    assert.equal(await painel(pagina).getByRole("button", { name: "Continuar conversa", exact: true }).count(), 0, "sem botão redundante no modo individual");
+    await demo.configuracao(pagina, "modo", "individual");
+    await demo.configuracao(pagina, "ambiente", "SC");
+    assert.equal(await painel(pagina).locator("#demo-acao-simular, [id^=demo-acao-simular-]").count(), 0, "sem botão redundante no modo individual");
     await fecharPainel(pagina);
     await digitar(pagina, REFERENCIA);
     await tocar(pagina, "Pedir à Lia");
@@ -960,7 +941,7 @@ test("perfil comercial e lista de conversas com a prévia do pedido", async () =
     const perfil = pagina.locator("#perfil");
     await verTextoEm(perfil, "Seus dados ficam neste navegador.");
     await verTextoEm(perfil, "Mensagens, fotos, áudios e pontos de referência não são guardados.");
-    assert.doesNotMatch(await perfil.locator(".perfil-sobre").innerText(), /acad[eê]mic|prot[oó]tipo|fict[ií]ci|simulad[oa]s?/i);
+    assert.match(await perfil.locator(".perfil-sobre").innerText(), /demonstração acadêmica.*Não há contratações nem cobranças reais/);
     const avatar = perfil.locator(".avatar-perfil");
     assert.match(await avatar.getAttribute("src"), /seu-ze-512\.webp$/);
     assert.doesNotMatch(await perfil.innerText(), /@|https?:/);
@@ -981,13 +962,40 @@ test("remove avisos acadêmicos e mantém informação essencial de privacidade"
     const descricao = await pagina.locator('meta[name="description"]').getAttribute("content");
     assert.doesNotMatch(descricao, /acad[eê]mic|prot[oó]tipo|dados fict[ií]cios/i);
     assert.doesNotMatch(await pagina.locator("body").innerText(), /acad[eê]mic|prot[oó]tipo|dados fict[ií]cios|ambiente de avaliação/i);
-    await botao(pagina, "Dados de Seu Zé | Cliente").click();
+    await botao(pagina, "Dados de Seu Zé").click();
     assert.match(await pagina.locator("#perfil .perfil-sobre").innerText(), /Seus dados ficam neste navegador/);
     await pagina.locator("#perfil").getByRole("button", { name: "Voltar à conversa" }).click();
     await digitar(pagina, REFERENCIA);
     assert.equal(await pagina.locator("#mensagens .nota-simulado").count(), 0);
     assert.equal(await pagina.locator("#mensagens .template-rodape").filter({ hasText: "simulados" }).count(), 0);
   });
+});
+
+test("Helena de fábrica volta com nome atualizado no seletor após ler a rodada antiga do IndexedDB", async () => {
+  await abrir(async (pagina) => {
+    await controleDemo(pagina, /^Helena Martins/);
+    const [legado] = JSON.parse(await guardado(pagina));
+    const id = "conta-0005";
+    assert.equal(legado.contas[id].nome, "Helena Krause");
+    await recarregar(pagina);
+    await abrirPainel(pagina);
+    await pagina.locator("#demo-contas > summary").click();
+    assert.equal(await pagina.locator("#demo-perfil-select option:checked").innerText(), "Helena Martins");
+    const [atual] = JSON.parse(await guardado(pagina));
+    assert.deepEqual(atual.contas[id], { ...legado.contas[id], nome: "Helena Martins" });
+    assert.deepEqual(atual.pedidos, legado.pedidos);
+    assert.equal(atual.rodada.runId, legado.rodada.runId);
+  }, { http: true, preparar: () => {
+    // Monta a rodada anterior apenas no contexto descartável desta primeira visita.
+    if (sessionStorage.getItem("ensaio-nome-antigo")) return;
+    sessionStorage.setItem("ensaio-nome-antigo", "1");
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (valor, chave) {
+      const conta = valor?.contas?.["conta-0005"];
+      if (this.name === "rodadas" && conta?.fabrica) conta.nome = "Helena Krause";
+      return put.call(this, valor, chave);
+    };
+  } });
 });
 
 test("menu essencial e lista de contas recolhida em celular e desktop", async () => {
@@ -1002,23 +1010,31 @@ test("menu essencial e lista de contas recolhida em celular e desktop", async ()
       assert.equal(await menu.locator("#demo-perfil-select").isVisible(), false);
       assert.equal(await menu.locator(".demo-filtros, .lista-perfis").count(), 0);
       for (const nome of ["Cliente", "Profissional"]) assert.ok(await menu.getByRole("button", { name: nome, exact: true }).isVisible());
-      for (const nome of ["Operação", "Claro", "Exportar eventos (CSV)", "Restaurar demonstração"]) {
+      for (const nome of ["Operação ZeTech", "Claro", "Exportar eventos (CSV)", "Restaurar demonstração"]) {
         assert.equal(await menu.getByRole("button", { name: nome, exact: true }).isVisible(), false);
       }
 
       await contas.locator("summary").click();
       const seletor = menu.locator("#demo-perfil-select");
-      assert.equal(await seletor.locator("optgroup").count(), 2);
-      await seletor.selectOption("lia");
-      await esperarRespostas(pagina);
-      assert.equal(await pagina.evaluate(() => window.SeuZe.app.perspectiva()), "profissional");
-      assert.equal(await contas.evaluate((el) => el.open), false);
-
+      assert.deepEqual(await seletor.locator("option").evaluateAll(itens => itens.map(i => i.value)), ["bruno", "mariana", "helena", "otavio"]);
+      await menu.getByRole("button", { name: "Profissional", exact: true }).click();
+      assert.equal(await menu.isVisible(), largura >= 720);
       await abrirPainel(pagina);
-      await avancado.locator("summary").click();
-      assert.ok(await menu.getByRole("button", { name: "Operação", exact: true }).isVisible());
-      assert.ok(await menu.getByRole("button", { name: "Exportar eventos (CSV)", exact: true }).isVisible());
-      assert.ok(await menu.getByRole("button", { name: "Claro", exact: true }).isVisible());
+      assert.equal(await contas.evaluate(el => el.open), false);
+      await contas.locator("summary").click();
+      assert.equal(await seletor.locator('option[value="bruno"]').count(), 0);
+      await seletor.selectOption("carlos");
+      await esperarRespostas(pagina);
+      assert.equal(await pagina.evaluate(() => window.SeuZe.app.sessao().aparelho.perfilProfissional), "carlos");
+      await abrirPainel(pagina);
+      await avancado.locator(":scope > summary").click();
+      assert.ok(await menu.getByRole("button", { name: "Operação ZeTech", exact: true }).isVisible());
+      assert.equal(await menu.getByRole("button", { name: "Exportar eventos (CSV)" }).isVisible(), false);
+      await menu.locator("#demo-evidencias > summary").click();
+      assert.ok(await menu.getByRole("button", { name: "Exportar eventos (CSV)" }).isVisible());
+      await menu.locator("#demo-cenarios > summary").click();
+      assert.equal(await menu.locator("#demo-evidencias").evaluate(e => e.open), false);
+      assert.ok(await menu.getByLabel("Cenário", { exact: true }).isVisible());
       const medidas = await pagina.evaluate(() => ({ largura: document.documentElement.clientWidth, conteudo: document.documentElement.scrollWidth }));
       assert.ok(medidas.conteudo <= medidas.largura, "o menu não cria rolagem horizontal");
     }, { busca: QUARTA, largura, altura: 860 });
@@ -1037,13 +1053,13 @@ test("?relogio= fixa o início; parâmetro inválido usa o relógio real", async
   await abrir(async (pagina) => {
     await digitar(pagina, "Oi");
     assert.equal(await pagina.locator("#mensagens time").first().innerText(), "10:00");
-    await botaoNoPainel(pagina, "Reiniciar interface");
+    await botaoNoPainel(pagina, "Avançar 24 h");
     assert.match(await painel(pagina).locator(".demo-info").innerText(), /Relógio simulado: qua 02\/12 10:0\d/);
   }, { busca: QUARTA });
   await abrir(async (pagina) => {
     await digitar(pagina, "Oi");
     assert.equal(await pagina.locator("#mensagens time").first().innerText(), "15:00");
-    await botaoNoPainel(pagina, "Reiniciar interface");
+    await botaoNoPainel(pagina, "Avançar 24 h");
     assert.doesNotMatch(await painel(pagina).locator(".demo-info").innerText(), /Relógio simulado/);
   }, { busca: "?relogio=ontem" });
 });
@@ -1189,6 +1205,7 @@ test("identifica corretamente os canais, as imagens e o perfil no celular e no d
       await avatar.evaluate((imagem) => imagem.decode());
       assert.equal(await cabecalho.innerText(), "Seu Zé | Prestadores");
       assert.match(await avatar.getAttribute("src"), /seu-ze-profissional-192\.jpg$/);
+      assert.ok(await cabecalho.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight));
 
       await pagina.locator('[data-acao="perfil"]').click();
       const perfil = pagina.locator("#perfil");
@@ -1208,14 +1225,37 @@ test("identifica corretamente os canais, as imagens e o perfil no celular e no d
   }
 });
 
+test("atalhos entre canais preservam perfis, pedido e conversa até o retorno", async () => {
+  await abrir(async (pagina) => {
+    await cenario(pagina, "Profissional com pedido recebido");
+    const antes = await pagina.evaluate(() => {
+      const s = window.SeuZe.app.sessao();
+      return { cliente: s.aparelho.perfilCliente, profissional: s.aparelho.perfilProfissional, pedidos: s.pedidos.map(p => [p.id, p.estado]) };
+    });
+    await digitar(pagina, "Sou eletricista e quero oferecer meus serviços");
+    assert.equal(await pagina.evaluate(() => window.SeuZe.app.perspectiva()), "cliente");
+    await tocar(pagina, "Abrir Profissional");
+    assert.equal(await pagina.evaluate(() => window.SeuZe.app.perspectiva()), "profissional");
+    await digitar(pagina, "Preciso contratar alguém para consertar uma torneira");
+    assert.equal(await pagina.evaluate(() => window.SeuZe.app.perspectiva()), "profissional");
+    await tocar(pagina, "Abrir Cliente");
+    const depois = await pagina.evaluate(() => {
+      const s = window.SeuZe.app.sessao();
+      return { cliente: s.aparelho.perfilCliente, profissional: s.aparelho.perfilProfissional, pedidos: s.pedidos.map(p => [p.id, p.estado]) };
+    });
+    assert.deepEqual(depois, antes);
+    await verTexto(pagina, "Sou eletricista e quero oferecer meus serviços");
+  });
+});
+
 test("abre por subdiretório HTTP com caminhos relativos e mostra a versão local", async () => {
   await abrir(async (pagina) => {
     await digitar(pagina, "Oi");
-    await verTexto(pagina, "Canal para contratar serviços");
+    await verTexto(pagina, "contratar um serviço para sua casa");
     const avatar = await pagina.locator(".avatar-cabecalho").evaluate((imagem) => ({ largura: imagem.naturalWidth, src: imagem.getAttribute("src") }));
     assert.ok(avatar.largura > 0, "avatar carregado");
     assert.match(avatar.src, /seu-ze-192\.webp$/, "avatar do personagem, não o monograma");
-    await botaoNoPainel(pagina, "Reiniciar interface");
+    await botaoNoPainel(pagina, "Avançar 24 h");
     assert.match(await painel(pagina).locator(".demo-info").innerText(), /Versão local/);
   }, { http: true, largura: 1280, altura: 860 });
 });
@@ -1373,9 +1413,7 @@ async function jornadaCompleta(pagina, { texto, entrada }) {
   await verTexto(pagina, /✅/);
   await pagina.locator("#barra-demo-abrir").click();
   toques += 1;
-  const avancado = painel(pagina).locator("#demo-avancado");
-  if (!(await avancado.evaluate((el) => el.open))) await avancado.locator("summary").click();
-  await painel(pagina).getByRole("button", { name: "Avançar para depois do serviço" }).click();
+  await (await demo.botao(pagina, "Avançar para depois do serviço")).click();
   toques += 1;
   await esperarRespostas(pagina);
   await fecharPainel(pagina);
@@ -1467,6 +1505,7 @@ test("vários atendimentos: o painel lista e escolhe qual demonstrar", async () 
     await tocar(pagina, /^Pedir (à|ao) /);
     await abrirPainel(pagina);
     const seletor = painel(pagina).getByLabel("Escolher outro atendimento");
+    await demo.revelar(seletor);
     const opcoes = await seletor.locator("option").allInnerTexts();
     assert.ok(opcoes.length >= 2, "dois atendimentos na lista");
     assert.ok(opcoes.some((texto) => /Mariana → Joana · torneira/.test(texto)));
@@ -1566,9 +1605,7 @@ for (const sistema of ["light", "dark"]) {
       await tocar(pagina, "Pedir à Lia");
       for (const [modo, rotulo, esperado] of [["claro", "Claro", claro], ["escuro", "Escuro", escuro], ["auto", "Automático", sistema === "dark" ? escuro : claro]]) {
         await abrirPainel(pagina);
-        const avancado = pagina.locator("#demo-avancado");
-        if (!(await avancado.evaluate((el) => el.open))) await avancado.locator("summary").click();
-        await painel(pagina).getByRole("button", { name: rotulo, exact: true }).click();
+        await (await demo.botao(pagina, rotulo)).click();
         const valor = await cores();
         assert.equal(valor.tema, modo === "auto" ? null : modo);
         for (const chave of ["conversa", "cabecalho", "painel"]) assert.equal(valor[chave], esperado[chave], `${modo}: ${chave}`);
@@ -1586,7 +1623,7 @@ for (const sistema of ["light", "dark"]) {
         await pagina.getByRole("button", { name: /^Seu Zé \| Cliente\./ }).click();
       }
       await abrirPainel(pagina);
-      await painel(pagina).getByRole("button", { name: "Escuro", exact: true }).click();
+      await (await demo.botao(pagina, "Escuro")).click();
       await recarregar(pagina);
       assert.equal(await pagina.evaluate(() => document.documentElement.getAttribute("data-tema")), "escuro", "a escolha de tema volta depois de recarregar");
     }, { esquema: sistema, busca: QUARTA });
@@ -1596,8 +1633,7 @@ for (const sistema of ["light", "dark"]) {
 test("Encerrar teste apaga tudo, inclusive o tema e o que foi digitado, e volta ao início", async () => {
   await abrir(async (pagina) => {
     await abrirPainel(pagina);
-    await painel(pagina).locator("#demo-avancado summary").click();
-    await painel(pagina).getByRole("button", { name: "Escuro", exact: true }).click();
+    await (await demo.botao(pagina, "Escuro")).click();
     await fecharPainel(pagina);
     await cenario(pagina, "Profissional com pedido recebido");
     await controleDemo(pagina, "Encerrar teste");
@@ -1630,7 +1666,7 @@ test("controles compactos acessíveis pelo teclado: Demo abre, foco entra no pai
 
     async function abrirFerramentas() {
       if (!(await avancado.evaluate(el => el.open))) {
-        await avancado.locator("summary").focus();
+        await avancado.locator(":scope > summary").focus();
         await pagina.keyboard.press("Enter");
       }
       assert.equal(await avancado.evaluate(el => el.open), true);
@@ -1657,7 +1693,7 @@ test("controles compactos acessíveis pelo teclado: Demo abre, foco entra no pai
     assert.equal(await menu.locator(".demo-filtros, .lista-perfis").count(), 0);
     assert.equal(await avancado.evaluate(el => el.open), false);
 
-    for (const nome of ["Operação", "Avançar 24 h", "Exportar eventos (CSV)", "Claro", "Restaurar demonstração", /^Demonstração principal/]) {
+    for (const nome of ["Operação ZeTech", "Avançar 24 h", "Exportar eventos (CSV)", "Claro", "Restaurar demonstração", /^Demonstração principal/]) {
       assert.equal(await menu.getByRole("button", { name: nome, exact: typeof nome === "string" }).isVisible(), false);
     }
 
@@ -1671,18 +1707,17 @@ test("controles compactos acessíveis pelo teclado: Demo abre, foco entra no pai
 
     await abrirFerramentas();
 
-    assert.ok(await menu.getByRole("button", { name: /^Demonstração principal/ }).isVisible());
-    assert.ok(await menu.getByRole("button", { name: "Exportar eventos (CSV)", exact: true }).isVisible());
-    assert.ok(["true", "false"].includes(await menu.getByRole("button", { name: "Operação", exact: true }).getAttribute("aria-pressed")));
-    for (const nome of ["Claro", "Escuro", "Automático", "Restaurar demonstração", "Encerrar teste"]) {
-      assert.ok(await menu.getByRole("button", { name: nome, exact: true }).isVisible());
-    }
+    await menu.locator("#demo-cenarios > summary").focus();
+    await pagina.keyboard.press("Enter");
+    assert.ok(await menu.locator("#demo-cenario").isVisible());
+    assert.equal(await menu.getByRole("button", { name: "Exportar eventos (CSV)" }).isVisible(), false);
+    assert.equal(await menu.getByRole("button", { name: "Operação ZeTech", exact: true }).getAttribute("aria-pressed"), "false");
 
     await escolher("Profissional", "profissional");
 
     await abrirPeloTeclado();
     await abrirFerramentas();
-    await escolher("Operação", "operacao");
+    await escolher("Operação ZeTech", "operacao");
     assert.ok(await pagina.locator("#tela-operacao").isVisible());
 
     await abrirPeloTeclado();
@@ -1768,14 +1803,14 @@ test("A05: após recargas, o provedor retoma o pagamento, o reenvio de repasse e
     await recarregar(pagina);
     assert.equal(Object.values((await fin()).repasses)[0].estado, "falhou");
     await controleDemo(pagina, "Confirmar normalmente");
-    await controleDemo(pagina, "Operação");
+    await controleDemo(pagina, "Operação ZeTech");
     await tocar(pagina, "Reenviar repasse");
     await avancar();
     assert.equal(Object.values((await fin()).repasses)[0].estado, "confirmado");
     await controleDemo(pagina, "Cliente");
     await digitar(pagina, "quero pedir estorno");
     await tocar(pagina, "Solicitar análise");
-    await controleDemo(pagina, "Operação");
+    await controleDemo(pagina, "Operação ZeTech");
     await tocar(pagina, "Aprovar devolução");
     await avancar();
     await recarregar(pagina);
@@ -1824,7 +1859,7 @@ test("A12: a Operação mantém filas e botões acessíveis com ampliação de 2
   await abrir(async (pagina) => {
     await cenario(pagina, "Pós-serviço: valor, pagamento e avaliação");
     await tocar(pagina, "Tem algo errado");
-    await controleDemo(pagina, "Operação");
+    await controleDemo(pagina, "Operação ZeTech");
     await pagina.evaluate(() => { document.documentElement.style.zoom = "2"; });
     const tela = pagina.locator("#tela-operacao");
     await tela.getByRole("button", { name: "Analisar" }).focus();
@@ -1842,7 +1877,7 @@ test("A11: o CSV registra ajuda e abandono e mede o tempo ativo da Operação", 
     await digitar(pagina, REFERENCIA);
     await controleDemo(pagina, "Registrar ajuda");
     await controleDemo(pagina, "Abandono por dificuldade");
-    await controleDemo(pagina, "Operação");
+    await controleDemo(pagina, "Operação ZeTech");
     await pagina.clock.runFor(2100);
     await controleDemo(pagina, "Cliente");
     await recarregar(pagina);
@@ -1882,14 +1917,12 @@ test("A05: recarga entre confirmação e liquidação e devolução antes do rep
     await pagina.locator("#campo").press("Enter");
     await aguardarGravacao();
     // O controle do provedor permite manter o repasse pendente durante a conversa.
-    const painelDemo = pagina.locator("#demo-painel");
     await pagina.locator("#barra-demo-abrir").click();
-    await painelDemo.locator("#demo-avancado summary").click();
-    await painelDemo.getByRole("button", { name: "Pausar confirmações" }).click();
+    await (await demo.botao(pagina, "Pausar confirmações")).click();
     await esperarRespostas(pagina);
     await fecharPainel(pagina);
     await tocar(pagina, "Solicitar análise");
-    await controleDemo(pagina, "Operação");
+    await controleDemo(pagina, "Operação ZeTech");
     await tocar(pagina, "Aprovar devolução");
     await recarregar(pagina);
     assert.equal(Object.values((await estado()).estornos)[0].estado, "aprovado");

@@ -801,7 +801,7 @@
     pularFoto: /\b(sem (uma )?(foto|imagem)|(nao|nem) (tenho|quero|posso|vou|consigo) (uma |mandar |enviar |anexar |tirar )*(foto|imagem)|pular (a )?(foto|imagem)|prefiro nao (mandar|enviar|anexar)|seguir sem|continuar sem|sem foto|depois mando)\b/,
     naoSei: /^(nao sei|sei la|nao faco ideia|nao tenho certeza)$/,
     historico: /\b(ultimo (servico|pedido)|ultima vez que (eu )?(pedi|chamei|contratei)|o que (foi que )?eu (pedi|contratei|chamei)|quanto (eu )?paguei|meu historico|historico|meus (servicos|pedidos) (anteriores|antigos|concluidos)|servicos que (eu )?(pedi|fiz))\b/,
-    minhaConta: /\b(minha conta|meus dados|meus pedidos|meu cadastro|minhas preferencias|excluir (meus dados|minha conta)|apagar (meus dados|minha conta)|encerrar (a )?sessao|sair da conta)\b/,
+    minhaConta: /\b(minha conta|meus dados|meus pedidos|meu cadastro|quero me cadastrar(?: como cliente)?$|minhas preferencias|excluir (meus dados|minha conta)|apagar (meus dados|minha conta)|encerrar (a )?sessao|sair da conta)\b/,
     avaliar: /\b(avaliar|quero dar (uma )?nota|dar (uma )?nota|deixar (uma )?avaliacao)\b/,
     detalhes: /\b(me fala (mais )?(da|do|sobre)|fala mais (da|do|sobre)|quem e (a|o)|mais sobre (a|o)|conta mais (da|do|sobre)|qual (tem|e o|e a) mais experien\w*|quem tem mais experien\w*)\b/,
     perguntaServico: /^(voces|vcs|voce|tem|atende|atendem|faz|fazem|trabalham com|tem alguem (que|pra|para))\b.*\b(faz|fazem|atende|atendem|trabalham|conserta|consertam|instala|instalam|tem)\b|^(voces|voce) (fazem|faz|atendem|atende|consertam|instalam|trabalham)\b/,
@@ -815,7 +815,7 @@
     pedidosNovos: /\b((tenho|tem|chegou|chegaram|ha|algum|alguma|novo|nova|novos) (algum |alguma |um |uns |novo |nova )?(pedido|pedidos|servico|servicos|trabalho|chamado|cliente)s?|pedidos? (novo|novos|pra mim|para mim|pendente\w*))\b/,
     ganhos: /\b(meus ganhos|quanto (eu )?ganhei|ganhos|quanto recebi|meu faturamento)\b/,
     agenda: /\b(minha agenda|meus horarios|agenda)\b/,
-    cadastroProfissional: /\b(quero (trabalhar|me cadastrar|ser profissional|atender)|trabalhar com voces|me cadastrar|fazer (o |meu )?cadastro|sou (eletricista|encanador\w*|montador\w*|marceneiro|profissional))\b/,
+    cadastroProfissional: /\b(quero (trabalhar|ser profissional|atender)|trabalhar com voces|(?:oferecer|prestar|divulgar) (?:os |meus |os meus )?servicos|(?:cadastrar|cadastro) como (?:prestador|profissional)|sou (eletricista|encanador\w*|montador\w*|marceneiro|profissional)(?!.*\b(?:preciso|procuro|contratar)\b))\b/,
   };
 
   function ehPergunta(original, texto) {

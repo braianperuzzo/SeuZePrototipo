@@ -1,5 +1,7 @@
 "use strict";
 
+const demo = require("./demo.cjs");
+
 const fs = require("node:fs/promises");
 const path = require("node:path");
 
@@ -85,40 +87,46 @@ function createHarness({ page, result, outputDir, artifactDir }) {
     await scope.getByRole("button", { name, exact: typeof name === "string" }).last().click();
     await h.settle();
   };
-  h.openPanel = async () => {
-    const panel = page.locator("#demo-painel");
-    if (!(await panel.isVisible())) await page.locator("#barra-demo-abrir").click();
-    await panel.waitFor();
-  };
+  h.openPanel = () => demo.abrir(page);
   h.closePanel = async () => {
     const panel = page.locator("#demo-painel");
     if (await panel.isVisible()) {
       await panel.getByRole("button", { name: "Fechar controles de demonstração", exact: true }).click();
     }
   };
-  h.panelButton = async (name) => {
-    await h.openPanel();
-    const panel = page.locator("#demo-painel");
-    const target = panel.getByRole("button", { name, exact: typeof name === "string" }).first();
-    if (!(await target.isVisible())) {
-      const advanced = panel.locator("#demo-avancado");
-      if (!(await advanced.evaluate((element) => element.open))) await advanced.locator("summary").click();
-    }
-    return target;
+  h.panelButton = (name) => demo.botao(page, name);
+  h.profile = async (name) => {
+    await demo.perfil(page, name);
+    await h.settle();
+    await h.closePanel();
   };
   h.control = async (name) => {
-    await (await h.panelButton(name)).click();
+    if (["Moderado", "Individual"].includes(name)) await demo.configuracao(page, "modo", name.toLowerCase());
+    else await (await h.panelButton(name)).click();
     await h.settle();
     await h.closePanel();
   };
   h.participant = async () => {
-    await h.control("Roteiro");
+    await demo.configuracao(page, "participante", "script");
+    await h.closePanel();
     const selected = await page.evaluate(() => window.SeuZe.app.sessao().rodada.participante);
     if (selected !== "script") throw new Error(`Participante do teste deveria ser script, observado: ${selected}`);
   };
   h.scenario = async (title) => {
-    await h.control(new RegExp(`^${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+    await demo.cenario(page, title);
+    await h.settle();
     await h.participant();
+  };
+  h.closeFlow = async () => {
+    const flow = page.locator("#flow");
+    if (!await flow.isVisible()) return;
+    const back = flow.getByRole("button", { name: "Voltar", exact: true });
+    while (await back.isVisible()) await back.click();
+    await flow.getByRole("button", { name: "Fechar", exact: true }).click();
+    const confirm = page.locator("#flow-sair");
+    if (await confirm.isVisible()) await confirm.getByRole("button", { name: "Sair", exact: true }).click();
+    await flow.waitFor({ state: "hidden" });
+    await h.settle();
   };
   h.finishFlow = async (name) => {
     await page.locator("#flow").getByRole("button", { name, exact: true }).click();
@@ -256,6 +264,8 @@ function createHarness({ page, result, outputDir, artifactDir }) {
     const file = `${index}-${safeName(redact(label))}.png`;
     const mask = [];
     const maskDescriptions = [];
+    const senhas = page.locator('#flow input:is([autocomplete="new-password"], [autocomplete="current-password"]):not(:placeholder-shown):visible');
+    if (await senhas.count()) { mask.push(senhas); maskDescriptions.push("Campos de senha"); }
     const codeText = page.locator(".dialogo-codigo:visible");
     if (await codeText.count()) { mask.push(codeText); maskDescriptions.push("Código de recuperação exibido"); }
     const codeInput = page.locator('#flow input[name="codigo"]:visible');
@@ -368,11 +378,7 @@ function createHarness({ page, result, outputDir, artifactDir }) {
     // sua tela antes de fechá-lo pela UI para acessar os controles Demo.
     const flow = page.locator("#flow");
     if (await flow.evaluate((element) => element.open)) {
-      await flow.getByRole("button", { name: "Fechar", exact: true }).click();
-      const confirmExit = page.locator("#flow-sair");
-      if (await confirmExit.isVisible()) await confirmExit.getByRole("button", { name: "Sair", exact: true }).click();
-      await page.waitForFunction(() => !document.querySelector("#flow").open);
-      await h.settle();
+      await h.closeFlow();
       h.note("Após a captura final, o formulário foi fechado pela interface para permitir exportar os eventos. Esse encerramento técnico pode constar no CSV.");
     }
     const target = await h.panelButton("Exportar eventos (CSV)");

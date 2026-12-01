@@ -1,6 +1,6 @@
 # Seu Zé V5: validação automatizada para o TCC, pacote 2
 
-Este pacote executa **31 cenários no comando principal**: 21 roteiros orientados por perfis fictícios e 10 regressões técnicas. Ele usa Playwright 1.62.1 para operar o protótipo publicado em <https://zetech.pythonanywhere.com/> e reunir capturas, vídeos, passos, eventos e resultados em **um ZIP por rodada**.
+Este pacote executa **31 cenários no comando principal**: 21 roteiros orientados por perfis fictícios e 10 regressões técnicas. Ele usa Playwright 1.62.1 para operar o protótipo publicado em <https://zetech.pythonanywhere.com/> e reunir capturas, passos, eventos e resultados em **um ZIP por rodada**.
 
 O pacote é externo ao protótipo. As ações de teste usam a interface, contextos de navegador isolados e dados fictícios. A publicação e os arquivos originais do projeto são preservados.
 
@@ -45,8 +45,8 @@ O relatório permite revisar cada cenário com ficha do perfil fictício, prepar
 | `inventario-sha256.txt` | Conferência da integridade dos arquivos incluídos |
 | PNGs por cenário | Capturas reais das etapas e dos estados finais ou de falha |
 | `capturas.json` e `historico.txt` | Tela capturada, texto, campos, horário e identificação da imagem correspondente |
-| `video.webm` e eventuais vídeos de outras abas | Registro da navegação automática |
-| `trace.zip` | Registro técnico das ações e dos estados para diagnóstico |
+| `video.webm` e eventuais vídeos de outras abas | Registro opcional da navegação automática |
+| `trace.zip` | Registro técnico opcional das ações e dos estados para diagnóstico |
 | `eventos.csv` | Eventos exportados pela própria aplicação |
 | `logs.json` e `resultado.json` | Console, falhas de rede e resultado detalhado do cenário |
 
@@ -60,7 +60,7 @@ As capturas acompanham a superfície que está aberta: formulário, folha de pag
 
 Formulários e telas longas recebem capturas complementares por rolagem da própria interface, com retorno à posição anterior. Cada PNG tem rótulo, caminho, horário real do computador e identificação do ponto da rolagem. Uma dificuldade para completar ou restaurar a rolagem é registrada como limitação da coleta.
 
-Os campos de senha usam a ocultação normal da interface. Não há mais blocos rosa sobre campos vazios. Quando um código de recuperação estiver visível ou preenchido, somente esse código recebe uma máscara cinza nas capturas; a transcrição também o oculta. Vídeos e traces são registros técnicos da sessão fictícia e não recebem essa máscara de PNG.
+As capturas de tela ocultam senhas preenchidas e códigos de recuperação. A transcrição também oculta esses valores. Para diagnosticar uma execução exclusivamente com credenciais fictícias, a opção `--gravacao-tecnica` inclui vídeo e trace brutos no ZIP. Esses arquivos podem conter os valores digitados e o código exibido.
 
 Os passos registram o esperado, o observado, o estado e os arquivos associados. Um passo exploratório que apenas registra uma resposta pode ficar parcial, mesmo sem erro técnico. Sua evidência precisa ser lida em relação à expectativa registrada.
 

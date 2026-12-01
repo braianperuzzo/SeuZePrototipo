@@ -25,9 +25,11 @@
     "qwertyuiopasdfgh", "asdfghjklqwerty", "letmeinletmein",
     "iloveyouiloveyou", "welcomewelcome", "welcome12345678", "adminadminadmin",
     "senhasenhasenha", "brasilbrasilbrasil", "seuze123456789", "zetech123456789",
+    "minhasenhasecreta", "minhasenha123456", "senhadainternet", "minhasenhamuitoforte",
+    "password123456789", "qwertyuiop123456", "administrador123", "seuze1234567890",
     "letmein12345678", "iloveyou1234567", "admin1234567890", "1qaz2wsx3edc4rfv",
   ]);
-  const SEQUENCIAS_TECLADO = ["qwerty", "ytrewq", "asdfgh", "hgfdsa", "zxcvbn", "nbvcxz", "qazwsx", "xswzaq"];
+  const SEQUENCIAS = ["0123456789", "abcdefghijklmnopqrstuvwxyz", "qwertyuiopasdfghjklzxcvbnm"];
 
   function disponivel() {
     return Boolean(root.crypto && root.crypto.subtle && root.crypto.getRandomValues);
@@ -92,70 +94,44 @@
   }
 
   function compacto(texto) {
-    return semAcentos(texto).replace(/[^a-z0-9]/g, "");
+    return semAcentos(texto).replace(/[^\p{L}\p{N}]/gu, "");
   }
 
   function temSequencia(texto) {
-    if (SEQUENCIAS_TECLADO.some((sequencia) => texto.includes(sequencia))) return true;
-    const caracteres = [...texto];
-    let passo = 0;
-    let repeticao = 1;
-    for (let i = 1; i < caracteres.length; i += 1) {
-      const anterior = caracteres[i - 1].charCodeAt(0);
-      const atual = caracteres[i].charCodeAt(0);
-      const ambosDigitos = /\d/.test(caracteres[i - 1]) && /\d/.test(caracteres[i]);
-      const ambosLetras = /[a-z]/.test(caracteres[i - 1]) && /[a-z]/.test(caracteres[i]);
-      const diferenca = atual - anterior;
-      if (caracteres[i] === caracteres[i - 1]) {
-        passo = 0;
-        repeticao += 1;
-        if (repeticao >= 6) return true;
-        continue;
-      }
-      if ((ambosDigitos || ambosLetras) && (diferenca === 1 || diferenca === -1) && (!passo || passo === diferenca)) {
-        passo = diferenca;
-        repeticao += 1;
-        if (repeticao >= 6) return true;
-      } else {
-        passo = 0;
-        repeticao = 1;
-      }
-    }
-    for (let periodo = 1; periodo <= 8 && caracteres.length >= periodo * 3; periodo += 1) {
-      if (caracteres.every((caractere, indice) => caractere === caracteres[indice % periodo])) return true;
-    }
-    return false;
+    if (!texto) return false;
+    if (/^(.{1,12})\1{2,}$/us.test(texto)) return true;
+    return SEQUENCIAS.some((base) => [base, [...base].reverse().join("")].some((ordem) =>
+      ordem.repeat(Math.ceil(texto.length / ordem.length) + 1).includes(texto)));
   }
 
   function dadosAssociados(contexto = {}) {
     const secoes = [contexto, contexto.dados, contexto.perfil, contexto.conta, contexto.dadosConta].filter((item) => item && typeof item === "object");
     const nomes = [];
     const emails = [];
+    const enderecos = [];
     const telefones = [];
     for (const secao of secoes) {
       for (const chave of ["nome", "name"]) if (typeof secao[chave] === "string") nomes.push(secao[chave]);
-      for (const chave of ["email"]) if (typeof secao[chave] === "string") emails.push(secao[chave].split("@")[0]);
+      if (typeof secao.email === "string" && secao.email) {
+        emails.push(secao.email.split("@")[0]);
+        enderecos.push(secao.email);
+      }
       for (const chave of ["whatsapp", "telefone", "numero"]) if (typeof secao[chave] === "string") telefones.push(secao[chave]);
     }
-    return { nomes, emails, telefones };
+    return { nomes, emails, enderecos, telefones };
   }
 
   function associadaAConta(texto, contexto) {
-    const normalizada = semAcentos(texto);
-    const palavras = new Set(normalizada.split(/[^a-z0-9]+/).filter(Boolean));
-    const compacta = compacto(texto);
-    const associados = dadosAssociados(contexto);
-    const termos = [...associados.nomes, ...associados.emails];
-    for (const termo of termos) {
-      const limpa = semAcentos(termo);
-      const tokens = limpa.split(/[^a-z0-9]+/).filter((token) => token.length >= 4);
-      const junta = compacto(termo);
-      if (tokens.some((token) => palavras.has(token) || compacta.includes(token))) return true;
-      if (junta.length >= 6 && compacta.includes(junta)) return true;
-    }
-    return associados.telefones.some((telefone) => {
-      const digitos = String(telefone).replace(/\D/g, "");
-      return digitos.length >= 7 && compacta.includes(digitos);
+    const candidata = compacto(texto);
+    const base = candidata.replace(/^\d+|\d+$/g, "");
+    const { nomes, emails, enderecos, telefones } = dadosAssociados(contexto);
+    if (enderecos.some((email) => compacto(email) === candidata)) return true;
+    return [...nomes, ...emails].some((termo) => {
+      const partes = semAcentos(termo).split(/[^a-z0-9]+/);
+      return [compacto(termo), ...partes].some((item) => item.length >= 3 && (item === candidata || item === base));
+    }) || telefones.some((telefone) => {
+      const digitos = telefone.replace(/\D/g, "");
+      return digitos.length >= 7 && digitos === candidata;
     });
   }
 
@@ -167,16 +143,20 @@
     if (caracteres.length > SENHA_MAX) return "Use até 128 caracteres";
     const comparacao = compacto(texto);
     if (SENHAS_COMUNS.has(comparacao)) return "Escolha uma senha menos comum";
-    if (temSequencia(comparacao) || temSequencia(texto)) return "Evite sequências previsíveis";
+    if ((comparacao.length >= SENHA_MIN && temSequencia(comparacao)) || temSequencia(texto)) return "Evite sequências previsíveis";
     if (associadaAConta(texto, contexto)) return "Não use dados da sua conta";
     return "";
+  }
+
+  function senhasConferem(senha, confirmacao) {
+    return String(senha ?? "").normalize("NFC") === String(confirmacao ?? "").normalize("NFC");
   }
 
   function normalizarEmail(email) {
     return String(email || "").trim().toLowerCase();
   }
 
-  const acesso = { VERSAO, ITERACOES, SENHA_MIN, SENHA_MAX, disponivel, sal, derivar, criarCredencial, verificadorPara, iguais, codigoRecuperacao, normalizarCodigo, erroSenha, normalizarEmail };
+  const acesso = { VERSAO, ITERACOES, SENHA_MIN, SENHA_MAX, disponivel, sal, derivar, criarCredencial, verificadorPara, iguais, codigoRecuperacao, normalizarCodigo, erroSenha, senhasConferem, normalizarEmail };
   SeuZe.acesso = acesso;
   if (typeof module === "object" && module.exports) module.exports = acesso;
 })(globalThis);

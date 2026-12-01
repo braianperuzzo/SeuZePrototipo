@@ -186,7 +186,7 @@
       if (componente.tipo === "TextInput") {
         const erro = erroDoCampo(componente, valor, contexto);
         if (erro) erros[componente.nome] = erro;
-        else if (componente.confirma && String(valor || "") !== String(valores[componente.confirma] || "")) erros[componente.nome] = "As senhas não conferem";
+        else if (componente.confirma && !acesso.senhasConferem(valor, valores[componente.confirma])) erros[componente.nome] = "As senhas não conferem";
         continue;
       }
       if (componente.obrigatorio && vazio) {

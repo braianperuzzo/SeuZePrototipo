@@ -2,13 +2,13 @@
 
 Cada tela do fluxo principal, na ordem em que aparece, com uma frase de explicação. Os nomes entre parênteses identificam estados de referência das capturas.
 
-O cabeçalho e o perfil comercial identificam o canal ativo: **Seu Zé**, com a imagem original, ou **Seu Zé | Prestadores**, com a imagem própria para prestadores. A troca é feita pelo painel Demo e não altera automaticamente a perspectiva.
+O cabeçalho, o perfil comercial e a lista identificam **Seu Zé** ou **Seu Zé | Prestadores**, cada um com sua foto. A pessoa alterna pelo painel ou pelo botão sugerido na conversa. A troca de canal mantém a conta escolhida em cada lado.
 
 ## Cliente
 
 | # | Tela | Explicação |
 | --- | --- | --- |
-| 1 | Conversa vazia com o aviso de demonstração (`vazia`) | Abertura do WhatsApp com o Seu Zé: um aviso amarelo no topo diz que é uma demonstração acadêmica e leva ao perfil comercial. |
+| 1 | Conversa vazia com o aviso de demonstração (`vazia`) | Uma pergunta convida a iniciar a conversa. O aviso orienta a usar dados inventados e informa que as cobranças são de teste. |
 | 2 | Mensagem do cliente | A pessoa escreve o problema, o lugar e o horário do jeito dela, numa mensagem só. |
 | 3 | Opções de profissionais (`opcoes`) | O Seu Zé responde com até três profissionais compatíveis, com avaliação, experiência, horário e estimativa de mão de obra; tocar no nome envia o pedido. |
 | 4 | Pedido de cadastro | Na primeira vez, o Seu Zé explica que precisa criar a conta e oferece o botão **Fazer cadastro**. |
@@ -42,4 +42,10 @@ O painel reúne cadastros, protocolos, divergências financeiras e pedidos sem r
 | # | Tela | Explicação |
 | --- | --- | --- |
 | 1 | Faixa de identificação | Linha fina acima do WhatsApp com quem está usando, o atalho ⇄ para o outro lado do atendimento e o botão Demo. |
-| 2 | Painel Demo (`painel`) | Atendimento atual, perspectiva e conta, aparência, cenários e opções de teste recolhidas; no celular é uma folha inferior, no computador fica ao lado da conversa. |
+| 2 | Painel Demo (`painel`) | A pessoa escolhe Cliente ou Profissional. Troca de conta, aparência, reinício e recursos avançados abrem sob demanda. No celular a folha fecha ao trocar de canal. No computador o painel lateral continua aberto. |
+
+Em **Trocar conta**, Bruno e Carlos aparecem com a indicação “sem cadastro” enquanto ainda forem novos. Uma conta criada nesse perfil continua disponível nas próximas visitas.
+
+**Recursos avançados** reúne a Operação ZeTech, o seletor de cenários, sessão e relógio, simulação de pagamentos, configuração da avaliação e registro e exportação. Se houver pedidos, a categoria **Atendimento atual** permite escolher um deles. A seleção de cenário tem seis pontos de partida para apresentações e dezoito situações específicas. A rodada só muda após a confirmação.
+
+**Reiniciar interface** limpa as mensagens e mantém os registros. **Restaurar demonstração** apaga a rodada atual e mantém o tema. **Encerrar teste** apaga todas as rodadas locais e o tema para o próximo participante. Restaurar e encerrar pedem confirmação.
