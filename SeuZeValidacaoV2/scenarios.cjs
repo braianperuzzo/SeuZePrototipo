@@ -296,7 +296,7 @@ module.exports = [
       await h.click("Ver pagamento");
       await checkDemoPayment(h);
       await h.capture("pro_folha_de_pagamento_simulado");
-      await h.click("Pagar no teste", h.page.locator("#folha"));
+      await h.click("Pagar com Pix", h.page.locator("#folha"));
       state = await waitProvider(h, sessao => values(sessao.assinaturas?.lista)
         .some(item => item.id === pending.id && item.estado === "ativa"));
       const active = state.sessao.assinaturas?.lista?.[pending.id];
@@ -348,10 +348,10 @@ module.exports = [
       await checkBrunoOrder(h, "accepted", "A profissional aceita o pedido");
       await h.capture("pedido_aceito_na_conversa_profissional");
       await h.click(/^Voltar para/, bar);
-      await h.click("Confirmar");
+      await h.click("Seguir com a reserva");
       await checkBrunoOrder(h, "accepted", "O aceite do cliente cria a pré-reserva");
       await h.click("Ver pagamento");
-      await h.click("Pagar com cartão à vista de teste", h.page.locator("#folha"));
+      await h.click("Pagar com cartão à vista", h.page.locator("#folha"));
       await waitProvider(h, sessao => sessao.pedidos.find(p => p.id === pedido.id)?.estado === "reserved");
       await checkBrunoOrder(h, "reserved", "O provedor simulado confirma a reserva após o sinal");
       await h.capture("horario_confirmado_pelo_provedor");
@@ -368,7 +368,7 @@ module.exports = [
       await h.click("Ver pagamento");
       await checkDemoPayment(h);
       await h.capture("cliente_confere_pagamento_simulado");
-      await h.click("Pagar no teste", h.page.locator("#folha"));
+      await h.click("Pagar com Pix", h.page.locator("#folha"));
 
       let state = await waitProvider(h, sessao => values(sessao.financeiro?.repasses)
         .some(item => item.pedidoId === pedido.id && item.estado === "confirmado"));

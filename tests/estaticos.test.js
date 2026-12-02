@@ -90,7 +90,7 @@ test("avisos institucionais concentrados na abertura e no perfil", () => {
   const textos = arquivos.map((arquivo) => {
     let codigo = semComentarios(ler(join(publico, arquivo)));
     if (arquivo === "js/ui/telas.js") {
-      const aviso = /sobre\.appendChild\(el\("p", null, "([^"]+)"\)\);/;
+      const aviso = /detalhes\.appendChild\(el\("p", null, "([^"]+)"\)\);/;
       const trecho = codigo.match(aviso)?.[1] || "";
       assert.doesNotMatch(trecho, /acad[eê]mic/i);
       assert.match(trecho, /Não há contratações nem cobranças reais/);
@@ -100,7 +100,7 @@ test("avisos institucionais concentrados na abertura e no perfil", () => {
     }
     return [...codigo.matchAll(/(["'`])((?:\\.|(?!\1)[^\\])*)\1/g)].map((item) => item[2]).join("\n");
   }).join("\n");
-  const aviso = '<p class="inicio-conversa">Ambiente de teste. Use dados fictícios. Nenhuma cobrança é real.</p>';
+  const aviso = '<button type="button" class="inicio-conversa" data-acao="privacidade" aria-haspopup="dialog" title="Informações e privacidade">Demonstração. Sem contratações ou cobranças reais.</button>';
   assert.ok(html.includes(aviso));
   assert.doesNotMatch(`${html.replace(aviso, "")}\n${textos}`, /prot[oó]tipo|acad[eê]mic|dados fict[ií]cios|ambiente de avaliação|privacidade do teste|termos do teste/i);
 });

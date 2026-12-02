@@ -442,7 +442,8 @@
       registrarEvento(ctx, "pre_reserva_cancelada", pedido, { holdId: h.id, obrigacaoId: h.obrigacaoId, finalidade: "sinal", para: "cancelada" });
     }
     const voltouAReserva = anterior?.reservaAnterior && pedido.estado === "reserved" && pedido.vaga.inicio === anterior.reservaAnterior.vaga.inicio;
-    if (anterior && anterior.estado !== pedido.estado && EVENTO_DO_ESTADO[pedido.estado] && !voltouAReserva) {
+    const voltouAoPedido = anterior?.estado === "countered" && pedido.estado === "pending";
+    if (anterior && anterior.estado !== pedido.estado && EVENTO_DO_ESTADO[pedido.estado] && !voltouAReserva && !voltouAoPedido) {
       registrarEvento(ctx, anterior.reservaAnterior && pedido.estado === "reserved" ? "remarcacao" : EVENTO_DO_ESTADO[pedido.estado], pedido, { origem: por === "provedor" ? "provedor" : null,
         papel: por === "profissional" ? "profissional" : por === "cliente" ? "cliente" : null, de: anterior.estado, para: pedido.estado });
     }
@@ -871,7 +872,7 @@
   function estadoTexto(estado) {
     return {
       draft: "ainda não enviado", selected: "ainda não enviado", pending: "aguardando resposta", countered: "outro horário proposto",
-      accepted: "aceito, falta você confirmar", declined: "recusado", reserved: "confirmado", completed: "concluído", cancelled: "cancelado",
+      accepted: "aceito, aguardando a reserva", declined: "recusado", reserved: "confirmado", completed: "concluído", cancelled: "cancelado",
     }[estado];
   }
 
@@ -899,7 +900,7 @@
           frase = `${capitalizar(oNome(item))} propôs outro horário: ${agenda.descreverVaga(pedido.vagaProposta, ctx.agora)}. Falta você responder.`;
           break;
         case "accepted":
-          frase = `${capitalizar(oNome(item))} aceitou. O horário só fica garantido quando você confirmar.`;
+          frase = `${capitalizar(oNome(item))} aceitou. ${pedido.exigeSinal && !pedido.reservaAnterior ? "O horário fica garantido após o pagamento do sinal." : "Você já pode seguir com a reserva."}`;
           break;
         case "declined":
           frase = `${capitalizar(oNome(item))} não pôde atender. Você pode escolher outra opção.`;
@@ -1476,9 +1477,9 @@
     const vaga = agenda.descreverVaga(pedido.vaga, ctx.agora);
     const foto = pedido.fotos ? "" : ` Se quiser, mande uma foto do problema para ${ela(item)} ver antes.`;
     const corpo = variar(pedido.id, [
-      `pedi ${paraONome(item)}: ${vaga}. Nada fica reservado até ${ela(item)} aceitar e você confirmar.`,
-      `mandei o pedido ${paraONome(item)}: ${vaga}. Nada fica reservado até ${ela(item)} aceitar e você confirmar.`,
-      `seu pedido foi ${paraONome(item)}: ${vaga}. Ainda não está reservado: falta ${ela(item)} aceitar e você confirmar.`,
+      `pedi ${paraONome(item)}: ${vaga}. Vou te avisar quando ${ela(item)} responder.`,
+      `mandei o pedido ${paraONome(item)}: ${vaga}. Vou te avisar quando ${ela(item)} responder.`,
+      `seu pedido foi ${paraONome(item)}: ${vaga}. Assim que ${ela(item)} responder, te aviso.`,
     ]);
     const abertura = saudacao ? `Pronto, ${saudacao}. ${capitalizar(corpo)}` : `${variar(pedido.id, ["Pronto", "Feito", "Certo"])}, ${corpo}`;
     return `${abertura}${foto}`;
@@ -1541,7 +1542,12 @@
     const proposta = vigente || ctx.s.propostas?.[pedido.acordoId];
     const acoes = [];
     let texto;
-    if (comando.assunto === "composicao") {
+    if (comando.assunto === "data") {
+      const vaga = proposta?.vaga || pedido.vagaProposta || pedido.vaga;
+      const condicao = conversaNegociacao.resumoData(vaga);
+      texto = `Horário da proposta: ${agenda.descreverVaga(vaga, ctx.agora)}.${condicao}`;
+      if (vaga.feriado !== "ficticio") texto += " Não tenho confirmação de feriado local para essa data.";
+    } else if (comando.assunto === "composicao") {
       const itens = proposta?.termos?.itens || {};
       const composicao = proposta?.composicao || financeiroV5.comporOrcamento(Math.round(pedido.estimativa * 100), itens, pedido.vagaProposta || pedido.vaga);
       const linhas = financeiroV5.linhasComposicao(composicao).map(l => `${l.nome}: ${moeda(l.valor / 100, true)}`);
@@ -1551,12 +1557,13 @@
         else if (!itens[campo]) linhas.push(`${nome}: sem custo adicional`);
       }
       texto = `O orçamento de agora tem esta composição:\n${linhas.join("\n")}\nTotal: ${moeda(composicao.total / 100, true)}.`;
-      acoes.push({ titulo: "Perguntar ao prestador", comando: { tipo: "perguntar_composicao", pedidoId: pedido.id,
+      acoes.push({ titulo: "Pedir detalhes", comando: { tipo: "perguntar_composicao", pedidoId: pedido.id,
         propostaBaseId: vigente?.id || null, rubrica: comando.rubricas?.length === 1 ? comando.rubricas[0] : null } });
     } else if (vigente?.autorPapel === "cliente") {
       texto = "Sua proposta já está com o profissional. Te aviso quando ele responder.";
     } else {
       const h = financeiroV5.preReservaDoPedido(ctx.s.financeiro || {}, pedido.id);
+      fluxo(ctx, pedido).negociandoPreco = { versao: pedido.versao, propostaId: vigente?.id || null };
       texto = comando.assunto === "horario" ? "Qual valor e horário você quer sugerir ao profissional?"
         : "Quanto você gostaria de propor pela mão de obra? Você também pode sugerir outro horário.";
       if (h?.estado === "vigente") texto += " Ao enviar a proposta, a pré-reserva atual será liberada.";
@@ -1578,10 +1585,10 @@
     const total = composicao.total !== composicao.itens.maoDeObra ? ` Total: ${moeda(composicao.total / 100, true)}.` : "";
     const sinal = pedido.exigeSinal && !pedido.reservaAnterior
       ? ` Para garantir o horário, o sinal é de ${moeda(financeiroV5.valorSinal(composicao) / 100, true)}, descontado do valor final.` : "";
-    const acoes = [{ titulo: "Continuar com a reserva", comando: { tipo: "confirmar" } }];
+    const acoes = [{ titulo: "Seguir com a reserva", comando: { tipo: "confirmar" } }];
     if (conversaNegociacao.negociavel(ctx.s, pedido)) acoes.push({ titulo: "Negociar valor", comando: { tipo: "negociar_valor" } });
     acoes.push({ titulo: "Ver outras opções", comando: { tipo: "ver_outras" } });
-    zeBotoes(ctx, `${capitalizar(oNome(item))} pode te atender ${vaga}, ${lugarDe(ctx, pedido) || regiao.em}. ${preco}: ${moeda(pedido.estimativa, true)}${conversaNegociacao.resumoTermos(proposta?.termos)}.${total}${conversaNegociacao.resumoData(pedido.vaga)}${sinal} Se preferir desistir, escreva “cancelar”.`, acoes,
+    zeBotoes(ctx, `${capitalizar(oNome(item))} pode te atender ${vaga}, ${lugarDe(ctx, pedido) || regiao.em}. ${preco}: ${moeda(pedido.estimativa, true)}${conversaNegociacao.resumoTermos(proposta?.termos)}.${total}${conversaNegociacao.resumoData(pedido.vaga)}${sinal} Para desistir, escreva “cancelar”.`, acoes,
       vinculoPedido(pedido, ["accepted"]), { longa: true, confirmacaoMensagem: true });
   }
 
@@ -1681,7 +1688,7 @@
       return;
     }
     const antes = vagaAntes ? (vagaAntes.dia === vaga.dia ? `às ${vagaAntes.hora}` : agenda.descreverVaga(vagaAntes, ctx.agora)) : "no horário pedido";
-    zeBotoes(ctx, `${capitalizar(oNome(item))} não consegue ${antes}, mas pode ${agenda.descreverVaga(vaga, ctx.agora)}. Estimativa de mão de obra: ${moeda(pedido.estimativa, true)}.${conversaNegociacao.resumoData(vaga)} Se preferir desistir, escreva “cancelar”.`, [
+    zeBotoes(ctx, `${capitalizar(oNome(item))} não consegue ${antes}, mas pode ${agenda.descreverVaga(vaga, ctx.agora)}. Estimativa de mão de obra: ${moeda(pedido.estimativa, true)}.${conversaNegociacao.resumoData(vaga)} Para desistir, escreva “cancelar”.`, [
       { titulo: "Aceitar horário", comando: { tipo: "aceitar_proposta", propostaId: vigente?.id } },
       ...(conversaNegociacao.negociavel(ctx.s, pedido) ? [{ titulo: "Negociar valor", comando: { tipo: "negociar_valor" } }] : []),
       { titulo: "Ver outras opções", comando: { tipo: "ver_outras" } },
@@ -1969,8 +1976,8 @@
     opcoes: "Pode tocar no nome de quem você prefere, ou escrever, por exemplo: a primeira.",
     sem_opcoes: "Pode tocar num dos horários ou escrever outro dia, por exemplo: sexta de manhã.",
     selected: "Quer continuar o pedido? Toque em Continuar ou me diga o que mudar.",
-    accepted: "Posso confirmar o atendimento? Responda sim para confirmar.",
-    countered: "O novo horário serve? Responda sim para confirmar ou ver outras opções.",
+    accepted: "Quer seguir com a reserva ou negociar o valor?",
+    countered: "O novo horário serve? Você pode aceitar, negociar ou ver outras opções.",
     declined: "Qual outra opção você prefere? Pode escrever o nome.",
     pos_servico: "Deu tudo certo com o serviço? Responda deu certo ou tive um problema.",
     avaliacao: "Que nota você dá, de 1 a 5? Por exemplo: 5.",
@@ -2229,11 +2236,10 @@
     // V5: valor proposto ("consigo 150") para o pedido enviado ou aceito vira proposta versionada.
     const atualNeg = atual(ctx);
     const negociavel = conversaNegociacao.negociavel(ctx.s, atualNeg);
-    const proposto = conversaNegociacao.valorProposto(normal, texto)
-      ?? (negociavel && model.valorValido(nlu.lerValor(texto)) ? nlu.lerValor(texto) : null);
-    const consulta = negociavel && !ctx.s.aguardandoRelato && conversaNegociacao.consultaComercial(nlu.normalizar(texto));
-    if (consulta && !["trocar_profissional", "cancelar", "reordenar", "novo_pedido"].includes(intencao)
-        && (consulta.tipo === "composicao" || !proposto)) {
+    const literal = nlu.lerValor(texto);
+    let proposto = conversaNegociacao.valorProposto(normal, texto) ?? (negociavel && model.valorValido(literal) ? literal : null);
+    const consulta = negociavel && !ctx.s.aguardandoRelato && ["consultar_composicao", "consultar_data", "negociar_valor"].includes(intencao) && nlu.consultaComercial(nlu.normalizar(texto));
+    if (consulta) {
       comandoCliente(ctx, { tipo: "negociar_valor", pedidoId: atualNeg.id, assunto: consulta.tipo, rubricas: consulta.rubricas });
       return;
     }
@@ -2253,7 +2259,14 @@
         return;
       }
     }
-    if (negociavel && proposto && !ctx.s.aguardandoRelato) {
+    const conversaPreco = negociavel && fluxo(ctx, atualNeg).negociandoPreco;
+    const vigente = negociavel && propostasV5.vigente(ctx.s, atualNeg.id);
+    if (conversaPreco && !proposto && !analise.campos.problemaId && !analise.pergunta
+        && ["dia", "periodo", "horario", "depoisDe", "antesDe"].some(campo => analise.campos.preferencia?.[campo])
+        && conversaPreco.versao === atualNeg.versao && conversaPreco.propostaId === (vigente?.id || null)) {
+      proposto = vigente ? vigente.maoDeObra / 100 : atualNeg.estimativa;
+    }
+    if (negociavel && proposto && !["cancelar", "trocar_profissional", "humano", "novo_pedido"].includes(intencao) && !ctx.s.aguardandoRelato) {
       const preferencia = nlu.extrairPreferencia(analise.corrigido, ctx.agora, ctx.config);
       if (/^(se |.*\bou\b)/.test(analise.corrigido) || (preferencia.alternativas || []).length) {
         ze(ctx, "Qual valor e horário você quer propor? Escreva uma condição por vez. O pedido continua como está.");
@@ -2603,7 +2616,7 @@
         intencaoPreco(ctx, prefixo, analise);
         return true;
       case "comissao":
-        ze(ctx, `${prefixo}O Seu Zé fica com ${ctx.config.PERCENTUAL_COMISSAO}% da mão de obra, descontados do que o profissional recebe. Pedir não tem custo para você.`);
+        ze(ctx, `${prefixo}O Seu Zé fica com ${ctx.config.PERCENTUAL_COMISSAO}% do valor final do serviço após os descontos. Os materiais ficam fora dessa conta. Pedir não tem custo para você.`);
         return true;
       case "plano_pro":
         indicarPrestadores(ctx, `O Plano Pro é para profissionais. Custa ${moeda(ctx.config.PLANO_PRO_MENSAL)} por mês e inclui agenda em lote, perfil ampliado e indicadores. Para assinar, abra Seu Zé | Prestadores.`);
@@ -2709,7 +2722,7 @@
     const pedido = atual(ctx);
     const item = pedido && pedido.profissionalId ? pessoa(ctx, pedido.profissionalId) : null;
     if (pedido && item && ["pending", "countered"].includes(pedido.estado)) return `Por nada! Te aviso aqui quando ${oNome(item)} responder.`;
-    if (pedido && item && pedido.estado === "accepted") return "Por nada! Falta só você confirmar o horário.";
+    if (pedido && item && pedido.estado === "accepted") return "Por nada! Você pode conferir as condições e seguir com a reserva.";
     if (pedido && item && pedido.estado === "reserved") return `Por nada! Está tudo certo com ${oNome(item)}, ${agenda.descreverVaga(pedido.vaga, ctx.agora)}.`;
     if (pedido && pedido.estado === "draft" && ["opcoes", "sem_opcoes"].includes(fluxo(ctx, pedido).etapa)) return "Por nada! Quando quiser, é só tocar no nome de quem você prefere.";
     if (pedido && pedido.estado === "draft" && pedidoComDados(pedido)) return "Por nada! Vamos continuar quando você quiser.";
@@ -3783,6 +3796,7 @@
         if (conversaNegociacao.negociavel(ctx.s, pedido)) orientarNegociacao(ctx, pedido, comando);
         return;
       case "rever_proposta":
+        if (pedido) delete fluxo(ctx, pedido).negociandoPreco;
         if (pedido && !neg().retomar(ctx, pedido, "cliente") && !pag().retomarSinal(ctx, pedido) && !reenviarInterativa(ctx, pedido)) ze(ctx, fraseStatus(ctx));
         return;
       case "perguntar_composicao":
@@ -3803,6 +3817,10 @@
         return;
       case "descartar_proposta":
         ze(ctx, "Descartei a proposta. As condições do pedido continuam as mesmas.");
+        if (pedido) {
+          delete fluxo(ctx, pedido).negociandoPreco;
+          reenviarInterativa(ctx, pedido);
+        }
         return;
       case "seguir_estimativa":
         if (pedido?.estado === "accepted") mensagemAceite(ctx, pedido);
@@ -4487,7 +4505,7 @@
   function responderEndereco(ctx, pedido) {
     const regiao = regiaoDe(ctx, pedido.regiao);
     if (pedido.estado !== "reserved") {
-      proMsg(ctx, ctx.s.proAtivo, `O endereço vai para você depois que o cliente confirmar. Por enquanto: ${lugarDe(ctx, pedido) || regiao.em}.`);
+      proMsg(ctx, ctx.s.proAtivo, `O endereço vai para você depois que a reserva estiver confirmada. Por enquanto: ${lugarDe(ctx, pedido) || regiao.em}.`);
       return;
     }
     proMsg(ctx, ctx.s.proAtivo, `Endereço de teste: ${ctx.config.ENDERECO_DEMONSTRACAO}${pedido.bairro ? `, ${pedido.bairro}` : ""}, ${regiao.rotulo}.`);
@@ -4618,7 +4636,7 @@
       return;
     }
     if (intencao === "comissao" || (PRO.pagamento.test(normal) && !conta)) {
-      proMsg(ctx, proId, `A comissão do Seu Zé é ${ctx.config.PERCENTUAL_COMISSAO}% nos atendimentos só com mão de obra aprovada. A política para materiais e outros valores está em estudo. Não há mensalidade obrigatória; o Plano Pro é opcional.`);
+      proMsg(ctx, proId, `A comissão do Seu Zé é de ${ctx.config.PERCENTUAL_COMISSAO}% sobre a remuneração final aprovada, já com os descontos. Materiais ficam fora dessa conta. O Plano Pro é opcional.`);
       return;
     }
     if (/\b(?:protocolos?|ocorrencias?)\b/.test(normal)) {
@@ -4654,7 +4672,8 @@
       comandoProfissional(ctx, { tipo: "pro_conta" });
       return;
     }
-    const pedido = pedidoDoProfissional(ctx, proId);
+    const emNegociacao = ctx.s.aguardandoContraproposta;
+    const pedido = emNegociacao ? pedidoPorId(ctx, emNegociacao.pedidoId) : pedidoDoProfissional(ctx, proId);
     if (intencao === "saudacao" || (primeira && !pedido)) {
       saudacaoProfissional(ctx);
       return;
@@ -4696,8 +4715,13 @@
       comandoProfissional(ctx, { tipo: "pro_contraproposta", pedidoId: pedido.id, valor, termos });
       return;
     }
+    const vigente = propostasV5.vigente(ctx.s, pedido.id);
+    const preferencia = nlu.extrairPreferencia(normal, ctx.agora, ctx.config);
+    const outroHorario = negociando && vigente && vigente.id === base.propostaId && !analise.pergunta
+      && ["dia", "periodo", "horario", "depoisDe", "antesDe"].some(campo => preferencia[campo]);
     const oferta = conversaNegociacao.negociavel(ctx.s, pedido)
-      ? ((negociando ? nlu.lerValor(texto) : null) ?? conversaNegociacao.valorProposto(normal, texto)) : null;
+      ? ((negociando ? nlu.lerValor(texto) : null) ?? conversaNegociacao.valorProposto(normal, texto)
+        ?? (outroHorario ? vigente.maoDeObra / 100 : null)) : null;
     if (negociando || oferta != null) {
       const termos = conversaNegociacao.condicoes(texto);
       if (!model.valorValido(oferta) || termos.incompleta
@@ -4705,10 +4729,8 @@
         proMsg(ctx, proId, "Qual condição você quer enviar? Escreva uma por vez, por exemplo: mão de obra 170 e materiais 20.");
         return;
       }
-      const vigente = propostasV5.vigente(ctx.s, pedido.id);
       comandoProfissional(ctx, { tipo: "pro_contraproposta", valor: oferta, pedidoId: pedido.id, propostaId: negociando ? base.propostaId : vigente?.id,
-        termos: Object.keys(termos.itens).length || termos.diagnostico ? termos : vigente?.termos,
-        preferencia: nlu.extrairPreferencia(normal, ctx.agora, ctx.config) });
+        termos: Object.keys(termos.itens).length || termos.diagnostico ? termos : vigente?.termos, preferencia });
       return;
     }
     if (ctx.s.aguardandoMateriais && ctx.s.aguardandoMateriais.pedidoId === pedido.id) {
@@ -4747,7 +4769,7 @@
       return;
     }
     if (PRO.regiao.test(normal) && analise.pergunta) {
-      proMsg(ctx, proId, `É ${lugarDe(ctx, pedido)}. O endereço completo chega depois que o cliente confirmar.`);
+      proMsg(ctx, proId, `É ${lugarDe(ctx, pedido)}. O endereço completo chega depois que a reserva estiver confirmada.`);
       return;
     }
     if (PRO.foto.test(normal)) {
@@ -4817,7 +4839,7 @@
       proMsg(ctx, proId, "Nenhum pedido novo agora. Te aviso aqui quando chegar.");
       return;
     }
-    const estado = { pending: "esperando sua resposta", countered: "proposta enviada", accepted: "aceito, falta o cliente confirmar", reserved: "confirmado" };
+    const estado = { pending: "esperando sua resposta", countered: "proposta enviada", accepted: "aceito, aguardando a reserva", reserved: "confirmado" };
     const linhas = lista.slice(-5).map((item) => {
       const vaga = item.estado === "countered" ? item.vagaProposta : item.vaga;
       return `• ${nomeClienteDoPedido(ctx, item)}, ${problemaCurto(ctx, item).replace(/^(a|o) /, "")}, ${agenda.descreverVaga(vaga, ctx.agora)}: ${estado[item.estado]}`;
@@ -5142,7 +5164,7 @@
         const vinculo = resposta.vinculoPedido;
         const pedido = pedidoPorId(ctx, vinculo?.pedidoId);
         const item = pedido && pessoa(ctx, pedido.profissionalId);
-        const opcao = item && retomada.acoesDoPedido(pedido, nome(item)).find((a) => a.tipo === resposta.texto);
+        const opcao = item && retomada.acoesDoPedido(pedido, nome(item), ctx.s).find((a) => a.tipo === resposta.texto);
         const mensagem = { conversa: "cliente", perfil: aberto.perfil, vinculo: { ...vinculo, estadosValidos: [vinculo?.estado] } };
         if (!opcao || !acaoDisponivel(ctx, mensagem, { comando: { tipo: opcao.tipo } })) {
           ze(ctx, "O pedido mudou. Abra Minha conta para ver as ações disponíveis.");
@@ -5469,7 +5491,7 @@
         proMsg(ctx, ctx.s.proAtivo, `Você propôs ${agenda.descreverVaga(pedido.vagaProposta, ctx.agora)} para ${cliente}. Falta o cliente responder.`);
         return;
       case "aceito":
-        proMsg(ctx, ctx.s.proAtivo, `Você aceitou o pedido de ${cliente} (${agenda.descreverVaga(pedido.vaga, ctx.agora)}). Falta o cliente confirmar.`);
+        proMsg(ctx, ctx.s.proAtivo, `Você aceitou o pedido de ${cliente} (${agenda.descreverVaga(pedido.vaga, ctx.agora)}). O cliente vai conferir as condições da reserva.`);
         return;
       case "reservado":
         if (ctx.agora >= pedido.vaga.inicio) pedirConclusao(ctx, pedido);
@@ -5836,7 +5858,7 @@
     selected: () => "pedido ainda não enviado",
     pending: (_, pro) => `esperando ${pro}`,
     countered: (_, pro) => `${pro} propôs outro horário`,
-    accepted: (cliente, pro) => `${pro} aceitou; falta ${cliente} confirmar`,
+    accepted: (cliente, pro) => `${pro} aceitou, aguardando a reserva de ${cliente}`,
     reserved: () => "confirmado",
     completed: (cliente, _, pedido) => (pedido.avaliacao ? "concluído e avaliado" : `concluído; falta ${cliente} avaliar`),
   };

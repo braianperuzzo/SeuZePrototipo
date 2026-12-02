@@ -240,7 +240,7 @@ async function verTextoEm(local, padrao) {
   else assert.ok(texto.includes(padrao), `esperava "${padrao}"`);
 }
 
-async function pagarSinal(pagina, meio = "Pagar no teste", pedidoId = null) {
+async function pagarSinal(pagina, meio = "Pagar com Pix", pedidoId = null) {
   const id = pedidoId || await pagina.evaluate(() => window.SeuZe.app.sessao().atualId);
   const estado = () => pagina.evaluate((id) => window.SeuZe.app.sessao().pedidos.find((p) => p.id === id)?.estado, id);
   assert.equal(await estado(), "accepted");
@@ -413,13 +413,13 @@ test("caminho rápido no celular: cadastro (abrir, fechar sem enviar, reabrir, c
     await verTexto(pagina, "Bruno Lima · Caxias do Sul");
     const gravadoAgora = await guardado(pagina);
     assert.ok(!gravadoAgora.includes(SENHA_TESTE), "a senha nunca é guardada");
-    await verTexto(pagina, /Pronto, Bruno\. Pedi para a Lia: amanhã às 15:00\. Nada fica reservado até ela aceitar e você confirmar\./);
+    await verTexto(pagina, /Pronto, Bruno\. Pedi para a Lia: amanhã às 15:00\. Vou te avisar quando ela responder\./);
     assert.equal(await estadoDoPedido(pagina), "pending");
     assert.equal(await pagina.getByRole("button", { name: "Fazer cadastro" }).last().isDisabled(), true, "C9: botão do Flow concluído fica marcado como usado");
     await controleDemo(pagina, "Continuar conversa");
-    await verTexto(pagina, /Posso confirmar\?/);
-    await tocar(pagina, "Confirmar");
-    await pagarSinal(pagina, "Pagar com cartão à vista de teste");
+    await verTexto(pagina, /Estimativa de mão de obra: R\$ 190,00/);
+    await tocar(pagina, "Seguir com a reserva");
+    await pagarSinal(pagina, "Pagar com cartão à vista");
     await verTexto(pagina, /✅ Lia Nunes, amanhã às 15:00/);
     assert.equal(await estadoDoPedido(pagina), "reserved");
   }, { busca: QUARTA });
@@ -576,7 +576,7 @@ test("retomada depois de recarregar em cada estado do pedido", async () => {
   await abrir(async (pagina) => {
     const casos = [
       ["Retomada depois de recarregar", null, /Seu pedido para a Lia \(torneira, amanhã às 15:00\) está esperando a resposta dela\./],
-      ["Retomada depois de recarregar", async () => { await controleDemo(pagina, "Continuar conversa"); }, /Posso confirmar\?/],
+      ["Retomada depois de recarregar", async () => { await controleDemo(pagina, "Continuar conversa"); }, /Estimativa de mão de obra: R\$ 190,00/],
       ["Cancelamento", null, /Você tem serviço confirmado com a Lia amanhã às 15:00\./],
       ["Outro horário", async () => { await controleDemo(pagina, "Continuar conversa"); }, /O Bento não consegue/],
     ];
@@ -608,7 +608,7 @@ test("retoma proposta e pagamento nas conversas após recarregar", async () => {
     await esperarRespostas(pagina);
     await tocar(pagina, "Aceitar R$ 155");
     await controleDemo(pagina, /^Mariana Alves/);
-    await tocar(pagina, "Confirmar");
+    await tocar(pagina, "Seguir com a reserva");
     assert.equal(await pagina.evaluate(() => window.SeuZe.app.sessao().pedidos.find(p => p.estado === "reserved").vaga.hora), "16:00");
 
     await cenario(pagina, "Pós-serviço: valor, pagamento e avaliação");
@@ -894,7 +894,7 @@ test("modo individual: o profissional ausente responde sozinho; o CSV sai sem da
     // A resposta automática sai depois de um instante: avança o relógio até o pedido mudar de estado.
     for (let volta = 0; volta < 20 && (await estadoDoPedido(pagina)) !== "accepted"; volta += 1) await pagina.clock.runFor(500);
     await esperarRespostas(pagina);
-    await verTexto(pagina, /Posso confirmar\?/);
+    await verTexto(pagina, /Estimativa de mão de obra: R\$ 190,00/);
     assert.equal(await estadoDoPedido(pagina), "accepted", "o cliente ativo ainda confirma");
     const exportar = await botaoNoPainel(pagina, "Exportar eventos (CSV)");
     const download = pagina.waitForEvent("download");
@@ -1052,7 +1052,7 @@ test("A03: duas contas escolhem a mesma vaga em abas diferentes e só uma conseg
     await tocar(pagina, "Aceitar");
     const titular = enviados[0].clienteId === "conta-0002" ? /^Mariana Alves/ : /^Helena Martins/;
     await controleDemo(pagina, titular);
-    await tocar(pagina, "Confirmar");
+    await tocar(pagina, "Seguir com a reserva");
     await pagarSinal(pagina);
     const reservas = await pagina.evaluate(() => window.SeuZe.app.sessao().pedidos.filter((p) => p.estado === "reserved"));
     assert.deepEqual(reservas.map((p) => p.id), [enviados[0].id]);
@@ -1071,7 +1071,7 @@ test("A03: a mesma cobrança paga em duas abas gera um pagamento e um repasse", 
     await outra.goto(pagina.url());
     await outra.waitForFunction(() => window.SeuZe?.app);
     await Promise.all([tocar(pagina, "Ver pagamento"), tocar(outra, "Ver pagamento")]);
-    await Promise.all([pagina, outra].map((aba) => aba.locator("#folha").getByRole("button", { name: "Pagar no teste" }).click()));
+    await Promise.all([pagina, outra].map((aba) => aba.locator("#folha").getByRole("button", { name: "Pagar com Pix" }).click()));
     await Promise.all([pagina.clock.runFor(6500), outra.clock.runFor(6500)]);
     // Os eventos do provedor só são agendados após o commit da etapa anterior.
     for (let etapa = 0; etapa < 8; etapa += 1) {
@@ -1100,12 +1100,12 @@ test("V6-09: Pix e cartão concorrentes em duas abas confirmam um único sinal",
     await controleDemo(pagina, /^Lia Nunes/);
     await tocar(pagina, "Aceitar");
     await controleDemo(pagina, /^Mariana Alves/);
-    await tocar(pagina, "Confirmar");
+    await tocar(pagina, "Seguir com a reserva");
     await pagina.evaluate(() => SeuZe.app.gravado());
     const outra = await abrirSegundaAba(pagina, contexto);
     await esperarRespostas(outra);
     await Promise.all([tocar(pagina, "Ver pagamento"), tocar(outra, "Ver pagamento")]);
-    await Promise.all([tocar(pagina, "Pagar no teste"), tocar(outra, "Pagar com cartão à vista de teste")]);
+    await Promise.all([tocar(pagina, "Pagar com Pix"), tocar(outra, "Pagar com cartão à vista")]);
     for (let etapa = 0; etapa < 8; etapa += 1) {
       await Promise.all([pagina, outra].map((aba) => aba.evaluate(() => SeuZe.app.gravado())));
       if (await estadoDoPedido(pagina) === "reserved") break;
@@ -1208,9 +1208,10 @@ test("perfil comercial e lista de conversas com a prévia do pedido", async () =
     await cenario(pagina, "Retomada depois de recarregar");
     await botao(pagina, "Dados de Seu Zé").click();
     const perfil = pagina.locator("#perfil");
+    await perfil.locator(".perfil-privacidade summary").click();
     await verTextoEm(perfil, "O cadastro e os registros dos pedidos ficam neste navegador.");
     await verTextoEm(perfil, "As mensagens, fotos, áudios e pontos de referência ficam na aba até a recarga.");
-    assert.match(await perfil.locator(".perfil-sobre").innerText(), /Não há contratações nem cobranças reais/);
+    assert.match(await perfil.locator(".perfil-privacidade").innerText(), /Não há contratações nem cobranças reais/);
     const avatar = perfil.locator(".avatar-perfil");
     assert.match(await avatar.getAttribute("src"), /seu-ze-512\.webp$/);
     assert.doesNotMatch(await perfil.innerText(), /@|https?:/);
@@ -1230,10 +1231,10 @@ test("remove avisos acadêmicos e mantém informação essencial de privacidade"
     assert.doesNotMatch(await pagina.title(), /acad[eê]mic|prot[oó]tipo/i);
     const descricao = await pagina.locator('meta[name="description"]').getAttribute("content");
     assert.doesNotMatch(descricao, /acad[eê]mic|prot[oó]tipo|dados fict[ií]cios/i);
-    assert.match(await pagina.locator(".inicio-conversa").innerText(), /Use dados fictícios/);
+    assert.match(await pagina.locator(".inicio-conversa").innerText(), /Sem contratações ou cobranças reais/);
     assert.doesNotMatch((await pagina.locator("body").innerText()).replace(await pagina.locator(".inicio-conversa").innerText(), ""), /acad[eê]mic|prot[oó]tipo|dados fict[ií]cios|ambiente de avaliação/i);
-    await botao(pagina, "Dados de Seu Zé").click();
-    assert.match(await pagina.locator("#perfil .perfil-sobre").innerText(), /registros dos pedidos ficam neste navegador/);
+    await pagina.locator(".inicio-conversa").click();
+    assert.match(await pagina.locator("#perfil .perfil-privacidade").innerText(), /registros dos pedidos ficam neste navegador/);
     await pagina.locator("#perfil").getByRole("button", { name: "Voltar à conversa" }).click();
     await digitar(pagina, REFERENCIA);
     assert.equal(await pagina.locator("#mensagens .nota-simulado").count(), 0);
@@ -1638,7 +1639,7 @@ for (const navegador of ["chromium", "firefox", "webkit"]) {
 // ---------- v4 (seção 14.4) ----------
 
 // Fluxo da seção 5.3 com o atalho ⇄: devolve o número de toques (sem contar digitar a mensagem inicial).
-async function jornadaCompleta(pagina, { texto, entrada }) {
+async function jornadaCompleta(pagina, { texto, entrada, estimativa }) {
   let toques = 0;
   const toque = async (nome, local = pagina) => {
     await local.getByRole("button", typeof nome === "string" ? { name: nome, exact: true } : { name: nome }).last().click();
@@ -1682,9 +1683,10 @@ async function jornadaCompleta(pagina, { texto, entrada }) {
   await verTexto(pagina, /Novo pedido de /);
   await toque("Aceitar");
   await toque(/^Voltar para/, pagina.locator("#barra-demo"));
-  await verTexto(pagina, /Posso confirmar\?/);
-  await toque("Confirmar");
-  await pagarSinal(pagina, "Pagar no teste", pedidoId);
+  await verTexto(pagina, `Estimativa de mão de obra: R$ ${estimativa},00.`);
+  await verTexto(pagina, `o sinal é de R$ ${estimativa * 0.2},00,`);
+  await toque("Seguir com a reserva");
+  await pagarSinal(pagina, "Pagar com Pix", pedidoId);
   toques += 2;
   await verTexto(pagina, /✅/);
   await pagina.locator("#barra-demo-abrir").click();
@@ -1706,7 +1708,7 @@ async function jornadaCompleta(pagina, { texto, entrada }) {
   const folha = pagina.locator("#folha");
   await verTextoEm(folha, "Pagamento de teste. Nenhum dinheiro será movimentado.");
   assert.match(await folha.locator(".pagamento-codigo").innerText(), /^DEMO SEM VALOR /);
-  await folha.getByRole("button", { name: "Pagar no teste" }).click();
+  await folha.getByRole("button", { name: "Pagar com Pix" }).click();
   toques += 1;
   await pagina.clock.runFor(1500);
   await esperarRespostas(pagina);
@@ -1727,9 +1729,9 @@ async function jornadaCompleta(pagina, { texto, entrada }) {
 }
 
 const JORNADAS = [
-  { nome: "Bruno novo com encanador", cenario: null, texto: REFERENCIA, entrada: "cadastro", area: "hidraulica" },
-  { nome: "Mariana com sessão e eletricista", cenario: "Demonstração principal", texto: "A tomada da sala parou de funcionar, só nesse ponto, amanhã à tarde, no Centro", entrada: null, area: "eletricidade" },
-  { nome: "Mariana com sessão encerrada e pequenos reparos", cenario: "Sessão encerrada e volta ao ponto", texto: "Quero instalar uma prateleira na sala, sexta à tarde, no Centro de Caxias do Sul", entrada: "restaurar", area: "reparos" },
+  { nome: "Bruno novo com encanador", cenario: null, texto: REFERENCIA, entrada: "cadastro", area: "hidraulica", estimativa: 190 },
+  { nome: "Mariana com sessão e eletricista", cenario: "Demonstração principal", texto: "A tomada da sala parou de funcionar, só nesse ponto, amanhã à tarde, no Centro", entrada: null, area: "eletricidade", estimativa: 170 },
+  { nome: "Mariana com sessão encerrada e pequenos reparos", cenario: "Sessão encerrada e volta ao ponto", texto: "Quero instalar uma prateleira na sala, sexta à tarde, no Centro de Caxias do Sul", entrada: "restaurar", area: "reparos", estimativa: 190 },
 ];
 
 for (const jornada of JORNADAS) {
@@ -2067,7 +2069,7 @@ test("A05: após recargas, o provedor retoma o pagamento, o reenvio de repasse e
     await tocar(pagina, "Está certo");
     await controleDemo(pagina, "Pausar confirmações");
     await tocar(pagina, "Ver pagamento");
-    await tocar(pagina, "Pagar no teste");
+    await tocar(pagina, "Pagar com Pix");
     await recarregar(pagina);
     await avancar();
     assert.equal(Object.values((await fin()).cobrancas)[0].estado, "pendente");
@@ -2080,7 +2082,7 @@ test("A05: após recargas, o provedor retoma o pagamento, o reenvio de repasse e
     await tocar(pagina, "Gerar novo código");
     await controleDemo(pagina, "Falhar repasse");
     await tocar(pagina, "Ver pagamento");
-    await tocar(pagina, "Pagar no teste");
+    await tocar(pagina, "Pagar com Pix");
     await avancar();
     await recarregar(pagina);
     assert.equal(Object.values((await fin()).repasses)[0].estado, "falhou");
@@ -2113,7 +2115,7 @@ test("A06: renovar o Pro preserva a reserva e o padrão de quatro semanas após 
     await tocar(pagina, "Assinar");
     async function pagar() {
       await tocar(pagina, "Ver pagamento");
-      await tocar(pagina, "Pagar no teste");
+      await tocar(pagina, "Pagar com Pix");
       await pagina.evaluate(() => window.SeuZe.app.gravado());
       await pagina.clock.runFor(3000);
       await esperarRespostas(pagina);
@@ -2153,13 +2155,13 @@ test("V6-05: pagamento do Pro retoma na mesma conta após recarga e sessão expi
     await controleDemo(pagina, "Pausar confirmações");
     await tocar(pagina, "Ver pagamento");
     await verTextoEm(pagina.locator("#folha"), "Mensalidade do Plano Pro");
-    await tocar(pagina, "Pagar no teste");
+    await tocar(pagina, "Pagar com Pix");
     await recarregar(pagina);
     await digitar(pagina, "Minha assinatura está ativa?");
-    await verTexto(pagina, /Aguardando confirmação do provedor/);
+    await verTexto(pagina, /Pagamento enviado\. Aguardando confirmação\./);
     await tocar(pagina, "Ver pagamento");
     await verTextoEm(pagina.locator("#folha"), /Aguardando confirmação/);
-    assert.equal(await botao(pagina, "Pagar no teste").count(), 0);
+    assert.equal(await botao(pagina, "Pagar com Pix").count(), 0);
     await pagina.locator("#folha").getByRole("button", { name: "Fechar" }).click();
     await controleDemo(pagina, "Confirmar normalmente");
     await pagina.clock.runFor(3000);
@@ -2221,7 +2223,7 @@ test("A05: recarga entre confirmação e liquidação e devolução antes do rep
     await tocar(pagina, "Está certo");
     await tocar(pagina, "Ver pagamento");
     await pagina.clock.pauseAt(new Date(await pagina.evaluate(() => Date.now() + 60000)));
-    await pagina.locator("#folha").getByRole("button", { name: "Pagar no teste" }).click();
+    await pagina.locator("#folha").getByRole("button", { name: "Pagar com Pix" }).click();
     const estado = () => pagina.evaluate(() => window.SeuZe.app.sessao().financeiro);
     const aguardarGravacao = () => pagina.evaluate(() => window.SeuZe.app.gravado());
     await pagina.waitForFunction(() => Object.values(window.SeuZe.app.sessao().financeiro.cobrancas)[0].solicitadaEm != null, null, { polling: 20 });
@@ -2255,7 +2257,34 @@ test("A05: recarga entre confirmação e liquidação e devolução antes do rep
   }, { http: true, busca: QUARTA });
 });
 
-test("V6-07: aviso e perfil comercial dos dois canais, nos dois temas e nas quatro larguras", async () => {
+test("Refinamento: cliente negocia pela conversa e encontra o sinal da revisão após recarregar", async () => {
+  await abrir(async pagina => {
+    await cenario(pagina, "Demonstração principal");
+    await enviarCampo(pagina);
+    await tocar(pagina, "Pedir à Lia");
+    const id = await pagina.evaluate(() => SeuZe.app.sessao().atualId);
+    await controleDemo(pagina, /^Lia Nunes/);
+    await tocar(pagina, "Aceitar");
+    await controleDemo(pagina, /^Mariana Alves/);
+    await tocar(pagina, "Negociar valor");
+    await digitar(pagina, "Posso pagar R$ 180?");
+    await tocar(pagina, "Enviar proposta");
+    await controleDemo(pagina, /^Lia Nunes/);
+    await tocar(pagina, "Aceitar R$ 180");
+    await controleDemo(pagina, /^Mariana Alves/);
+    await recarregar(pagina);
+    await tocar(pagina, "Seguir com a reserva");
+    await tocar(pagina, "Ver pagamento");
+    const folha = pagina.locator("#folha");
+    await verTextoEm(folha, "Pagamento de teste. Nenhum dinheiro será movimentado.");
+    await verTextoEm(folha.locator(".pagamento-total"), /Sinal: R\$ 36$/);
+    assert.equal(await folha.locator("input").count(), 0);
+    assert.equal(await folha.getByRole("button", { name: "Pagar com Pix" }).isEnabled(), true);
+    assert.equal(await pagina.evaluate(id => SeuZe.app.sessao().pedidos.find(p => p.id === id).estado, id), "accepted");
+  }, { http: true, busca: QUARTA });
+});
+
+test("Refinamento V6-07: aviso e perfil comercial dos dois canais, nos dois temas e nas quatro larguras", async () => {
   for (const esquema of ["light", "dark"]) {
     await abrir(async (pagina) => {
       for (const canal of ["Seu Zé", "Seu Zé | Prestadores"]) {
@@ -2268,7 +2297,7 @@ test("V6-07: aviso e perfil comercial dos dois canais, nos dois temas e nas quat
           const aviso = pagina.locator(".inicio-conversa");
           assert.equal(await aviso.count(), 1);
           await aviso.scrollIntoViewIfNeeded();
-          assert.equal(await aviso.innerText(), "Ambiente de teste. Use dados fictícios. Nenhuma cobrança é real.");
+          assert.equal(await aviso.innerText(), "Demonstração. Sem contratações ou cobranças reais.");
           const visual = await aviso.evaluate(el => {
             const caixa = el.getBoundingClientRect();
             const area = el.parentElement.getBoundingClientRect();
@@ -2287,7 +2316,12 @@ test("V6-07: aviso e perfil comercial dos dois canais, nos dois temas e nas quat
           assert.ok(visual.centro < 18 && visual.contraste >= 4.5 && visual.cabe && visual.semSobreposicao, JSON.stringify(visual));
           await pagina.getByRole("button", { name: `Dados de ${canal}`, exact: true }).click();
           const sobre = pagina.locator("#perfil .perfil-sobre");
-          assert.match(await sobre.innerText(), /Excluir meus dados/);
+          assert.match(await sobre.innerText(), canal === "Seu Zé" ? /profissionais.*casa[\s\S]*orçamento/ : /negocie valores[\s\S]*agenda[\s\S]*ganhos/);
+          assert.doesNotMatch(await sobre.innerText(), /demonstração|simulação|navegador/i);
+          const privacidade = pagina.locator("#perfil .perfil-privacidade");
+          assert.equal(await privacidade.evaluate(el => el.open), false);
+          await privacidade.locator("summary").click();
+          assert.match(await privacidade.innerText(), /Use dados fictícios[\s\S]*Excluir meus dados/);
           assert.ok(await sobre.evaluate(el => getComputedStyle(el).backgroundColor === getComputedStyle(el.previousElementSibling).backgroundColor && el.scrollWidth === el.clientWidth));
           assert.equal(await pagina.evaluate(() => document.documentElement.scrollWidth), largura);
           await pagina.locator("#perfil").getByRole("button", { name: "Voltar à conversa" }).click();

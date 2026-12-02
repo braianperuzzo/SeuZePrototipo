@@ -275,6 +275,14 @@
     else if (P.nao.test(limpo)) empurrar("nao", 0.85);
     if (escolha && escolha.criterio && ["cedo", "barato", "avaliacao"].includes(escolha.criterio) && (pergunta || REORDENAR.test(limpo))) empurrar("reordenar", 0.8);
     else if (escolha && contexto.etapa === "opcoes") empurrar("escolha", 0.85);
+    const comercial = ["pending", "accepted", "countered"].includes(contexto.etapa)
+      && !novoPedido && !mudancaDeAssunto && !["cancelar", "trocar_profissional", "humano"].includes(global?.nome);
+    const consulta = comercial ? nlu.consultaComercial(nlu.normalizar(texto)) : null;
+    const oferta = comercial ? nlu.valorProposto(corrigido, texto) : null;
+    if (consulta?.tipo === "data") intencoes.unshift({ tipo: "consultar_data", confianca: 0.95 });
+    else if (consulta?.tipo === "composicao") intencoes.unshift({ tipo: "consultar_composicao", confianca: 0.95 });
+    else if (oferta !== null) intencoes.unshift({ tipo: "contrapropor", confianca: 0.95 });
+    else if (consulta && (global?.nome !== "mais_barato" || consulta.tipo === "horario")) intencoes.unshift({ tipo: "negociar_valor", confianca: 0.9 });
     const valor = nlu.lerValor(texto);
     if (valor !== null) empurrar("valor", 0.7);
     if (pedidos.some((item) => item.problemaId || item.categoria || item.opcoes || item.regiao || item.bairro || item.urgencia !== null

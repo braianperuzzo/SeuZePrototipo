@@ -79,6 +79,7 @@
     const proposta = sessao.propostas && sessao.propostas[propostaId];
     if (!proposta) return { ok: false, motivo: "inexistente" };
     if (proposta.destinatarioId !== contaId) return { ok: false, motivo: "sem_permissao" };
+    if (proposta.finalidade === "condicoes" && financeiro.preReservaConfirmada(sessao.financeiro || {}, proposta.pedidoId)) return { ok: false, motivo: "sinal_confirmado" };
     if (proposta.estado === "enviada" && em >= proposta.validaAte) {
       expirarProposta(proposta, em);
       return { ok: false, motivo: "expirada", proposta };

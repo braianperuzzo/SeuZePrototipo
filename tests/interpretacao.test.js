@@ -82,7 +82,7 @@ test(`corpus: pelo menos 160 frases, 92% de acerto (${corpus.length} frases)`, (
   assert.ok(acerto >= 0.92, `acerto ${(acerto * 100).toFixed(1)}%\n${falhas.join("\n")}`);
 });
 
-for (const grupo of ["emergencia", "cancelar", "falso_positivo", "falso_urgencia"]) {
+for (const grupo of ["emergencia", "cancelar", "falso_positivo", "falso_urgencia", "negociacao"]) {
   test(`corpus: 100% de acerto no grupo ${grupo}`, () => {
     const itens = corpus.filter((item) => item.grupo === grupo);
     assert.ok(itens.length >= 5, `${grupo} com poucas frases`);

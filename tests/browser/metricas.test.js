@@ -143,9 +143,9 @@ test("recorrente com sessão válida", async () => {
     await c.enviar(REFERENCIA);
     await c.tocar("Pedir à Joana");
     await c.demo("Continuar conversa");
-    await c.tocar("Confirmar");
+    await c.tocar("Seguir com a reserva");
     await c.tocar("Ver pagamento");
-    await c.tocar("Pagar no teste");
+    await c.tocar("Pagar com Pix");
   });
   conferir("Recorrente, sessão válida", medido);
 });
@@ -172,9 +172,9 @@ test("recorrente com sessão expirada", async () => {
     await c.preencher("Senha", SENHA_TESTE);
     await c.rodape("Entrar");
     await c.demo("Continuar conversa");
-    await c.tocar("Confirmar");
+    await c.tocar("Seguir com a reserva");
     await c.tocar("Ver pagamento");
-    await c.tocar("Pagar no teste");
+    await c.tocar("Pagar com Pix");
   });
   conferir("Recorrente, sessão expirada", medido);
 });
@@ -191,9 +191,9 @@ test("cliente novo", async () => {
     await c.rodape("Criar conta e enviar pedido");
     await c.anotei();
     await c.demo("Continuar conversa");
-    await c.tocar("Confirmar");
+    await c.tocar("Seguir com a reserva");
     await c.tocar("Ver pagamento");
-    await c.tocar("Pagar no teste");
+    await c.tocar("Pagar com Pix");
   });
   conferir("Novo", medido);
 });
@@ -254,9 +254,9 @@ async function completa(nome, { preparar, profissional }) {
   await atalho();
   await tocar("Aceitar");
   await atalho();
-  await tocar("Confirmar");
+  await tocar("Seguir com a reserva");
   await tocar("Ver pagamento");
-  await tocar("Pagar no teste", pagina.locator("#folha"));
+  await tocar("Pagar com Pix", pagina.locator("#folha"));
   await tocar("Menu de Demonstração ▾", pagina, "demo");
   await tocar("Avançar para depois do serviço", pagina.locator("#demo-painel"), "demo");
   if (await pagina.locator("#demo-painel").isVisible()) await tocar("Fechar controles de demonstração", pagina.locator("#demo-painel"), "demo");
@@ -268,7 +268,7 @@ async function completa(nome, { preparar, profissional }) {
   await atalho();
   await tocar("Está certo");
   await tocar("Ver pagamento");
-  await tocar("Pagar no teste", pagina.locator("#folha"));
+  await tocar("Pagar com Pix", pagina.locator("#folha"));
   await tocar("Avaliar");
   await pagina.locator("#folha").getByRole("radio", { name: /^5 / }).check();
   toques.cliente += 1;

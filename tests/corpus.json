@@ -2000,5 +2000,82 @@
   "campos": {
    "problemaId": "movel"
   }
+ },
+ {
+  "frase": "Consegue fazer por R$ 170?",
+  "etapa": "accepted",
+  "intencao": "contrapropor",
+  "grupo": "negociacao",
+  "campos": {}
+ },
+ {
+  "frase": "Tem desconto?",
+  "etapa": "accepted",
+  "intencao": "negociar_valor",
+  "grupo": "negociacao",
+  "campos": {}
+ },
+ {
+  "frase": "Dá para melhorar esse valor?",
+  "etapa": "accepted",
+  "intencao": "negociar_valor",
+  "grupo": "negociacao",
+  "campos": {}
+ },
+ {
+  "frase": "Achei caro.",
+  "etapa": "accepted",
+  "intencao": "negociar_valor",
+  "grupo": "negociacao",
+  "campos": {}
+ },
+ {
+  "frase": "Meu orçamento é de R$ 150.",
+  "etapa": "accepted",
+  "intencao": "contrapropor",
+  "grupo": "negociacao",
+  "campos": {}
+ },
+ {
+  "frase": "Posso pagar R$ 180?",
+  "etapa": "accepted",
+  "intencao": "contrapropor",
+  "grupo": "negociacao",
+  "campos": {}
+ },
+ {
+  "frase": "Tem como negociar?",
+  "etapa": "accepted",
+  "intencao": "negociar_valor",
+  "grupo": "negociacao",
+  "campos": {}
+ },
+ {
+  "frase": "Esse valor inclui os materiais?",
+  "etapa": "accepted",
+  "intencao": "consultar_composicao",
+  "grupo": "negociacao",
+  "campos": {}
+ },
+ {
+  "frase": "O deslocamento está incluso?",
+  "etapa": "accepted",
+  "intencao": "consultar_composicao",
+  "grupo": "negociacao",
+  "campos": {}
+ },
+ {
+  "frase": "Dá para fazer mais barato em outro horário?",
+  "etapa": "accepted",
+  "intencao": "negociar_valor",
+  "grupo": "negociacao",
+  "campos": {}
+ },
+ {
+  "frase": "Os R$ 190 incluem as peças e o transporte?",
+  "etapa": "accepted",
+  "intencao": "consultar_composicao",
+  "grupo": "negociacao",
+  "campos": {}
  }
 ]
