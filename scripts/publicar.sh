@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Publica o Seu Zé no PythonAnywhere sem alterar o repositório local.
 #
-# - Publica exatamente o commit da origin/main (git archive), nunca a cópia de trabalho.
+# - Exporta origin/main ou o commit público V6 fixado, ancestral com a mesma árvore public/.
 # - Não faz checkout, merge, reset nem pull: o repositório termina como estava.
 # - Recusa se houver alteração local em arquivo rastreado, se não estiver na main
 #   ou se a main local tiver commits que não estão na origin/main.
@@ -86,12 +86,26 @@ if [ "$(git rev-parse main)" != "$ALVO" ]; then
   echo "A main local está atrás da origin/main; publicando a origin/main ($VERSAO) sem alterar a cópia local."
 fi
 
+# No fechamento V6, o manifesto referencia o commit dos bytes públicos.
+# Commits posteriores só podem acompanhá-lo quando preservarem essa árvore.
+if [ -n "${SEUZE_COMMIT_PUBLICO:-}" ]; then
+  [[ "$SEUZE_COMMIT_PUBLICO" =~ ^[0-9a-f]{40}$ ]] || falhar "Informe o SHA completo da referência pública."
+  git merge-base --is-ancestor "$SEUZE_COMMIT_PUBLICO" "$ALVO" || falhar "Referência fora da história de origin/main."
+  [ "$(git rev-parse "$SEUZE_COMMIT_PUBLICO:public")" = "$(git rev-parse "$ALVO:public")" ] || falhar "A pasta public de origin/main diverge da referência."
+  ALVO="$SEUZE_COMMIT_PUBLICO"
+  VERSAO="$(git -c core.abbrev=7 log -1 --format=%h "$ALVO")"
+fi
+
 # ---------- 3. Cópia limpa da origin/main em pasta nova ----------
 
 if [ -e "$NOVO" ]; then rm -rf -- "$NOVO"; fi
 mkdir -- "$NOVO"
 printf '%s\n' "$CONTEUDO_MARCA" > "$NOVO/$MARCA"
-git archive --format=tar "$ALVO" public | tar -x -C "$NOVO" --strip-components=1
+if [ -n "${SEUZE_COMMIT_PUBLICO:-}" ]; then
+  git -c core.autocrlf=false -c core.abbrev=7 archive --format=tar "$ALVO" public
+else
+  git archive --format=tar "$ALVO" public
+fi | tar -x -C "$NOVO" --strip-components=1
 grep -q "$VERSAO" "$NOVO/js/versao.js" || falhar "A versão gravada em js/versao.js não confere com $VERSAO. A pasta $NOVO ficou para conferência."
 [ -f "$NOVO/index.html" ] || falhar "A cópia não tem index.html. A pasta $NOVO ficou para conferência."
 
@@ -112,6 +126,6 @@ if [ -d "$DESTINO" ]; then
 fi
 mv -- "$NOVO" "$DESTINO"
 
-echo "Publicado: $VERSAO (origin/main) em $DESTINO."
+echo "Publicado: $VERSAO (fonte $ALVO) em $DESTINO."
 if [ -d "$ANTERIOR" ]; then echo "Versão anterior guardada em $ANTERIOR."; fi
 echo "Confira https://zetech.pythonanywhere.com/ e, se a aba Web pedir, clique em Reload."

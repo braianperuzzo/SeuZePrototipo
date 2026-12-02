@@ -1,0 +1,382 @@
+{
+  "schemaVersion": 1,
+  "release": "V6-12",
+  "repository": "https://github.com/braianperuzzo/SeuZePrototipo",
+  "sourceCommit": "b8f6abf15b776355fbf6c9bca41ee499822def4d",
+  "sourceTree": "7035ec4e67803e23c661f542ace9e523b474c30c",
+  "sourceSubtree": "public/",
+  "sourceCommitDate": "2026-12-01T22:27:07-03:00",
+  "candidateId": "local-sha256-a979b76588ccabdb91cbd234ca5c8276a39dd2a6948f415f76f814f3d732baff",
+  "fileCount": 71,
+  "totalBytes": 1750270,
+  "scope": "Candidato V6-12. Inventário de public/ no commit indicado. A raiz serve index.html. A única substituição prevista é export-subst em js/versao.js.",
+  "files": [
+    {
+      "path": "assets/avatar/avatar-192.png",
+      "size": 5603,
+      "sha256": "e4595ee6a5ac6d590f401d5479a34f33c0e3b6422e42ce448c4cc9d1c3892227"
+    },
+    {
+      "path": "assets/avatar/favicon-192.png",
+      "size": 70539,
+      "sha256": "5769bb027de4e985b65abe6e6786bb95fde7d69e1e735f70fcc624e4aeff3fa5"
+    },
+    {
+      "path": "assets/avatar/favicon-32.png",
+      "size": 2691,
+      "sha256": "bec6976f2f820878cb762994f7c1ed8274dd71c0714005e378e09f248483dae9"
+    },
+    {
+      "path": "assets/avatar/monograma.svg",
+      "size": 229,
+      "sha256": "80df81421bb79ed44476422ea04cb6291eefc750cfc14effc33f5459cfe07b63"
+    },
+    {
+      "path": "assets/avatar/seu-ze-1024.webp",
+      "size": 83570,
+      "sha256": "315af619505ac2b8d33068ede547c65037aa09d226dde4d36ec7d75e023f11cb"
+    },
+    {
+      "path": "assets/avatar/seu-ze-192.webp",
+      "size": 6774,
+      "sha256": "ff00c54170507ef81917890d12b08521a4e4c426ed16eebd126721b8c19d7567"
+    },
+    {
+      "path": "assets/avatar/seu-ze-512.webp",
+      "size": 22652,
+      "sha256": "2bb48dcf99f629521f54581be352ce9724489bbd6f2cba86854d653353813288"
+    },
+    {
+      "path": "assets/avatar/seu-ze-profissional-1024.jpg",
+      "size": 132961,
+      "sha256": "2a0aef7c43ef02d0fa75d5af24b982f9c19af5f413476280258964139d812bf9"
+    },
+    {
+      "path": "assets/avatar/seu-ze-profissional-192.jpg",
+      "size": 9217,
+      "sha256": "23de719e928d42a30557d25a3b39bb89d2614cbda9ac732f56ae42ed00fea2e0"
+    },
+    {
+      "path": "assets/avatar/seu-ze-profissional-192.png",
+      "size": 74006,
+      "sha256": "2b1aa06de7dbce52e9ff1309c963352b13f0fe23095a8e6147e853ede957b6b5"
+    },
+    {
+      "path": "assets/avatar/seu-ze-profissional-32.png",
+      "size": 2995,
+      "sha256": "d243dee83aed773af55d0b9c189751ab68b79050007916b173192017e2bb07ff"
+    },
+    {
+      "path": "assets/avatar/seu-ze-profissional-512.jpg",
+      "size": 39071,
+      "sha256": "6b2518028e367287f7ead56358b08bead9718b094b211f62031091d557b8effd"
+    },
+    {
+      "path": "assets/exemplos/cano-vazando.svg",
+      "size": 832,
+      "sha256": "73b99bbcd529a2ff445decf2ecbfab2fe80df3ccfacc64eb6fea259733dd521b"
+    },
+    {
+      "path": "assets/exemplos/chuveiro.svg",
+      "size": 928,
+      "sha256": "d85e0643acdc4e2acc75430cd6bdc008818116767e2de4fb0eddcecb47d44d98"
+    },
+    {
+      "path": "assets/exemplos/fechadura.svg",
+      "size": 719,
+      "sha256": "c9531eb3288cd2ed71449a5f2f7d68ecf343ce76dbe236c7d3bdc9bca58f3a55"
+    },
+    {
+      "path": "assets/exemplos/luminaria.svg",
+      "size": 657,
+      "sha256": "576984be457392f525ed4e4116b5fc5bb48ebefb4ea52761a31369dcbf272b86"
+    },
+    {
+      "path": "assets/exemplos/porta.svg",
+      "size": 868,
+      "sha256": "e1571bc81149820da6dcfc4f7377c492069e6cf3249bd59a277f4e0dbbf21743"
+    },
+    {
+      "path": "assets/exemplos/prateleira.svg",
+      "size": 801,
+      "sha256": "03336e8744d8ea50aebc95a98c50df6bf373721a6c8a62b048766e9525f68bd3"
+    },
+    {
+      "path": "assets/exemplos/ralo-entupido.svg",
+      "size": 710,
+      "sha256": "764a94691e2655563ef0b59dbd8cf941b978527bd79c55623d8ee9e5ed025de7"
+    },
+    {
+      "path": "assets/exemplos/tomada-solta.svg",
+      "size": 864,
+      "sha256": "481780a9394839b1603fb5fd16876b56d005267c8ce4bf91b8e747514a8188e2"
+    },
+    {
+      "path": "assets/fundo/padrao-claro.svg",
+      "size": 14273,
+      "sha256": "510117b14d1446e871ab274190a76ae89f5422b755d862b4a0d32b8dcddddf4f"
+    },
+    {
+      "path": "assets/fundo/padrao-escuro.svg",
+      "size": 14273,
+      "sha256": "8bc4a6904055e30ca9347cbc64403426ee41da43a8d17af7eb46f81e4701f23c"
+    },
+    {
+      "path": "assets/inter.woff2",
+      "size": 48256,
+      "sha256": "3100e775e8616cd2611beecfa23a4263d7037586789b43f035236a2e6fbd4c62"
+    },
+    {
+      "path": "assets/licenca-inter.txt",
+      "size": 4477,
+      "sha256": "3b0a5fca3d17942cde889069889dedbbbd075e9b599968c82a95f4d944e9b345"
+    },
+    {
+      "path": "assets/torneira.webp",
+      "size": 39680,
+      "sha256": "24eeaee1d736844e6173969b09d72fcb2ba9d3332a20a5b18b7449e20432c79b"
+    },
+    {
+      "path": "css/styles.css",
+      "size": 42402,
+      "sha256": "a9582dae2732b5a1093f07b1365721d785f746e7c60129a3cc6454a4e4213258"
+    },
+    {
+      "path": "index.html",
+      "size": 8482,
+      "sha256": "81756c32d36f3fca336ad2b015aba04a652882ea89e905e6648023ab425eb7fe"
+    },
+    {
+      "path": "js/agenda.js",
+      "size": 18353,
+      "sha256": "ce04ba0c67f9d954d900032c8e096aea58174f5df830361173df5e4025035fa7"
+    },
+    {
+      "path": "js/app.js",
+      "size": 53807,
+      "sha256": "50e96d04e2774104642eac2c301511dc0a3e962f19a8f10f9da4c3037ecc1982"
+    },
+    {
+      "path": "js/armazenamento.js",
+      "size": 50974,
+      "sha256": "c8a3bcf5e1e74e7aba7ebe75923305f9458217bafc6a0762e724cca145e64118"
+    },
+    {
+      "path": "js/cenarios.js",
+      "size": 13510,
+      "sha256": "6fe4f097abad0ce34315948058c80f3b65bb664a32351298fbcc2cd74692078c"
+    },
+    {
+      "path": "js/clock.js",
+      "size": 7959,
+      "sha256": "32176ad053d2cb1ce5b31d0f222b87914f56f27f85592da0f1fe8ea7c65455b0"
+    },
+    {
+      "path": "js/config.js",
+      "size": 3854,
+      "sha256": "8a8965fe92055fa0f179558995c3fa99cc86e5e54cc3c2390e2a2fbcf67cf77b"
+    },
+    {
+      "path": "js/contas.js",
+      "size": 19692,
+      "sha256": "385190335d2600cc3dacbe6027b02cd22c26d860209a806f05f7d7d00178643f"
+    },
+    {
+      "path": "js/conversa/negociacao.js",
+      "size": 27339,
+      "sha256": "b0c7125556fe51f4d1d50b709a109075c9cfbc983cc64537769053c375cc65fc"
+    },
+    {
+      "path": "js/conversa/operacao.js",
+      "size": 22742,
+      "sha256": "f009069da96725ea75743c7db902fa712dd5ee6581512e6cae74ec94b4224265"
+    },
+    {
+      "path": "js/conversa/pagamento.js",
+      "size": 61496,
+      "sha256": "af6697283ca8ba7f00d7c0dad77842317c24ced47094a0173cfff1c50cdfe8a7"
+    },
+    {
+      "path": "js/conversa/pro.js",
+      "size": 18778,
+      "sha256": "c7c6ea6959753644daee009e8cbc9565f6373a4fac7a8d509eaa83afd93ba2c9"
+    },
+    {
+      "path": "js/data/catalogo.js",
+      "size": 31066,
+      "sha256": "39c3131e8fbce981a6b0a09843802db9b043da70d2e8db6b9970f6d7c702c651"
+    },
+    {
+      "path": "js/data/contas-demo.js",
+      "size": 7464,
+      "sha256": "99f2ad46bcb2fe8c01b40bcab72e4e58f767d90658aa3e1617a9f620ba1c3906"
+    },
+    {
+      "path": "js/data/flows.js",
+      "size": 23590,
+      "sha256": "7a73c284a96dc9e027f6f4cea5a2c782387dbff8ceeaa19996a45d195d1d67e4"
+    },
+    {
+      "path": "js/data/imagens.js",
+      "size": 1696,
+      "sha256": "0511ed11b49120e95b52a754b52fa293c72232b85d5d35a3cf3b2a35a5b0c2b6"
+    },
+    {
+      "path": "js/data/municipios.js",
+      "size": 24206,
+      "sha256": "652336f0ab1c6e381d6fa94e15e5a6290339c83b737a900ceb60835045ebd39e"
+    },
+    {
+      "path": "js/data/profissionais.js",
+      "size": 8191,
+      "sha256": "d38f32b563aad67a99fd71055c62d896a8cabf3a52e69ad408d30dc56b5ef611"
+    },
+    {
+      "path": "js/dialog.js",
+      "size": 339484,
+      "sha256": "f8811330f765f3c605e80d766ef8df0653bf85c49e8f4ef28f24f6b8010c94dc"
+    },
+    {
+      "path": "js/esquema-interpretacao.js",
+      "size": 8690,
+      "sha256": "b1f1e74f9e13b1cebfd342c1ea7aff68d010ac0adf0514a04ad7243792a52d92"
+    },
+    {
+      "path": "js/flows.js",
+      "size": 23623,
+      "sha256": "fdbdc0aa1599b519660044a8c54b869a54853986131d4795c7209691928e6448"
+    },
+    {
+      "path": "js/interpretacao-regras.js",
+      "size": 19719,
+      "sha256": "9fe27c18d9a15ff7f98c6692a1f3c10d0345c45652be0fd42e5337c7ab4edd14"
+    },
+    {
+      "path": "js/interpretacao.js",
+      "size": 1844,
+      "sha256": "b859c6f9bf1424446c64718bc0b5f14301a1ab4928e06c076c503ae07e3ecde6"
+    },
+    {
+      "path": "js/model.js",
+      "size": 13404,
+      "sha256": "3aa6dad86cb7aa6e05ebd79c5e40152bb1b29815aab7a1fcfa6cf03a2aec2bce"
+    },
+    {
+      "path": "js/negocio/acesso.js",
+      "size": 7324,
+      "sha256": "817b2377f88e22811b7722af11ef98aad1f54d8274eb02c770648218303f761f"
+    },
+    {
+      "path": "js/negocio/assinaturas.js",
+      "size": 9656,
+      "sha256": "798aba44b9e447f3ff04cef07676a3229d3c53e001966f96c2878139158af291"
+    },
+    {
+      "path": "js/negocio/avaliacoes.js",
+      "size": 3563,
+      "sha256": "55f20b711d033a39b8aac4088c9a19865866f481e7543f8021029c2150cc8f1b"
+    },
+    {
+      "path": "js/negocio/eventos.js",
+      "size": 17348,
+      "sha256": "551b8b60489370fa13724ba0eb3031d40c62f6452358403b708c1ba8be6ad04e"
+    },
+    {
+      "path": "js/negocio/financeiro.js",
+      "size": 54589,
+      "sha256": "0491a321f2a2fb32d4a8d64afacf59bed45ce5426513007077c1d992e12744e4"
+    },
+    {
+      "path": "js/negocio/localizacao.js",
+      "size": 6321,
+      "sha256": "a5d6ad5dc2f855dcb75b26157c6d01f26140bb586f8030885e82e7a5db6aee4d"
+    },
+    {
+      "path": "js/negocio/ocorrencias.js",
+      "size": 8113,
+      "sha256": "4a700b253b8ee435431afe95e8a43736537295517a333c82ea96f7daa4e249ce"
+    },
+    {
+      "path": "js/negocio/propostas.js",
+      "size": 6302,
+      "sha256": "fe6a59b6aaa6eb157c8d72d9eb0ea177c7d3d9203b48d23abfa1380059af02d5"
+    },
+    {
+      "path": "js/nlu.js",
+      "size": 55249,
+      "sha256": "b9d968663e34871e2b71e38ca6ad3488387c92cd0bd31a02b0ddd128741eb84d"
+    },
+    {
+      "path": "js/pedidos.js",
+      "size": 4556,
+      "sha256": "e716fbc8c054cd8988d4285cfeab6f077e7ab081921c537dc78b1760eb976149"
+    },
+    {
+      "path": "js/retomada.js",
+      "size": 11400,
+      "sha256": "13feacc9086f5bc31bd80c3b07e59852a1b1fb6807d480ce156ff5c61c7fce91"
+    },
+    {
+      "path": "js/segredos.js",
+      "size": 5561,
+      "sha256": "b705f8bbcc3baa63391ceb338febe4985e101be670a857cf2fec9460de61ce5b"
+    },
+    {
+      "path": "js/store.js",
+      "size": 14950,
+      "sha256": "e12327d04c566a73053090d757ef299f6816f73de4ef10da0596e016ffd06e92"
+    },
+    {
+      "path": "js/ui/demo.js",
+      "size": 19506,
+      "sha256": "0a1325a6c865630d025c587a3b6f2e712b28be5254f6ede8a9f3e7e4443a299b"
+    },
+    {
+      "path": "js/ui/flow.js",
+      "size": 28119,
+      "sha256": "63b14eb3f3c3d9bb2017653f087c02549f5c75b7a8f63e38b6f11fe03a3f1d4a"
+    },
+    {
+      "path": "js/ui/folhas.js",
+      "size": 24683,
+      "sha256": "e31e06d12a367d328f8a699e861f38272c9c32ff41f7cfdd9ce42d1f75479d1e"
+    },
+    {
+      "path": "js/ui/icones.js",
+      "size": 4853,
+      "sha256": "811595d6670c61b41969caa344a73396ea59d1d6ff87dac4547f2cd04cd0c61d"
+    },
+    {
+      "path": "js/ui/mensagens.js",
+      "size": 11423,
+      "sha256": "25d2b739e98b07d30c904b4bd717d62451058135b565f86d15b9e743a7622073"
+    },
+    {
+      "path": "js/ui/operacao.js",
+      "size": 14352,
+      "sha256": "9ccccfbe05a1aafafc47393f073b07261a49ac051e0c83a616c19b0ac8371f15"
+    },
+    {
+      "path": "js/ui/telas.js",
+      "size": 12207,
+      "sha256": "74e577dc403bcc3877f77a4754b0c63ff53b9dbdce0a987e2078a51cb29b5aac"
+    },
+    {
+      "path": "js/versao.js",
+      "size": 184,
+      "sha256": "1dc46bd57dc1be5bc7880bbdcf3cb80e17570b17ef340f28e2f6a5c536630968",
+      "variants": [
+        {
+          "form": "checkout-marker",
+          "size": 184,
+          "sha256": "1dc46bd57dc1be5bc7880bbdcf3cb80e17570b17ef340f28e2f6a5c536630968"
+        },
+        {
+          "form": "git-archive-substitution",
+          "size": 180,
+          "sha256": "aaf0a39fcf099f07fc7805b186873c741cc04c2dcf7c8364fa4850489b5a1a2d"
+        }
+      ]
+    }
+  ]
+}

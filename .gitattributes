@@ -1,6 +1,10 @@
 # Auto detect text files and perform LF normalization
 * text=auto
 
+# O servidor local e o arquivo exportado devem servir os mesmos bytes.
+public/** text=auto eol=lf
+SeuZeValidacaoV2/reference-build-v6.json text eol=lf
+
 # Scripts de shell com LF também no Windows.
 *.sh text eol=lf
 

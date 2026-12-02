@@ -38,10 +38,12 @@ function caminhoBash(caminho) {
   return caminho.replace(/^([A-Za-z]):\\/, (_, letra) => `/${letra.toLowerCase()}/`).replace(/\\/g, "/");
 }
 
-function publicar(destino) {
+function publicar(destino, commitPublico) {
   const env = { ...process.env, HOME: caminhoBash(casa) };
   if (destino !== undefined) env.SEUZE_DESTINO = destino;
   else delete env.SEUZE_DESTINO;
+  if (commitPublico) env.SEUZE_COMMIT_PUBLICO = commitPublico;
+  else delete env.SEUZE_COMMIT_PUBLICO;
   return rodar(BASH, [caminhoBash(join(repo, "scripts", "publicar.sh"))], { cwd: repo, env });
 }
 
@@ -71,6 +73,25 @@ after(() => {
 test("o versao.js do repositório usa o marcador de export-subst", () => {
   assert.match(readFileSync(join(raiz, "public/js/versao.js"), "utf8"), /globalThis\.SEUZE_VERSAO = "\$Format:%h\$";/);
   assert.match(readFileSync(join(raiz, ".gitattributes"), "utf8"), /^public\/js\/versao\.js export-subst$/m);
+});
+
+test("V6-12: todos os bytes homologáveis e a substituição Git correspondem ao manifesto", async () => {
+  const reference = require("../SeuZeValidacaoV2/reference-build-v6.json");
+  const { prepareLocalBuild } = require("../SeuZeValidacaoV2/lib/local-build.cjs");
+  const { createHash } = require("node:crypto");
+  const local = await prepareLocalBuild(join(raiz, "public"));
+  assert.equal(local.candidateId, reference.candidateId);
+  assert.deepEqual(local.files, reference.files.map(({ path, sha256 }) => ({ path, sha256 })));
+  for (const file of reference.files) {
+    assert.equal(readFileSync(join(raiz, "public", file.path)).length, file.size, file.path);
+  }
+  const version = reference.files.find(file => file.path === "js/versao.js");
+  const short = git(raiz, "-c", "core.abbrev=7", "log", "-1", "--format=%h", reference.sourceCommit);
+  const exported = Buffer.from(readFileSync(join(raiz, "public", version.path), "utf8").replace("$Format:%h$", short));
+  assert.deepEqual(version.variants, [
+    { form: "checkout-marker", size: version.size, sha256: version.sha256 },
+    { form: "git-archive-substitution", size: exported.length, sha256: createHash("sha256").update(exported).digest("hex") },
+  ]);
 });
 
 test("recusa destino inválido, sem apagar nada", () => {
@@ -153,6 +174,11 @@ test("publica a origin/main com a versão real; a segunda publicação guarda a 
   git(outro, "push", "-q", "origin", "main");
   const localAntes = git(repo, "rev-parse", "main");
 
+  const divergente = publicar(undefined, localAntes);
+  assert.notEqual(divergente.status, 0);
+  assert.match(divergente.stderr, /public de origin\/main diverge/);
+  assert.equal(existsSync(`${destino}.anterior`), false);
+
   const segunda = publicar();
   assert.equal(segunda.status, 0, segunda.stderr);
   const versao2 = git(repo, "log", "-1", "--format=%h", "origin/main");
@@ -167,4 +193,13 @@ test("publica a origin/main com a versão real; a segunda publicação guarda a 
   assert.equal(existsSync(join(`${destino}.anterior`, "novo.txt")), false);
   assert.equal(git(repo, "rev-parse", "main"), localAntes, "a main local não foi alterada");
   assert.equal(git(repo, "status", "--porcelain"), "", "repositório sem alterações");
+
+  const origemPublica = git(outro, "rev-parse", "HEAD");
+  writeFileSync(join(outro, "relatorio.md"), "Documentação posterior");
+  git(outro, "add", "relatorio.md");
+  git(outro, "commit", "-q", "-m", "registro da rodada");
+  git(outro, "push", "-q", "origin", "main");
+  const fixada = publicar(undefined, origemPublica);
+  assert.equal(fixada.status, 0, fixada.stderr);
+  assert.match(readFileSync(join(destino, "js", "versao.js"), "utf8"), new RegExp(versao2));
 });

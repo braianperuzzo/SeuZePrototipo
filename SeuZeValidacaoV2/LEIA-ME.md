@@ -1,6 +1,6 @@
 # Seu Zé | Validação automatizada do protótipo, pacote 2
 
-Este pacote executa **31 cenários no comando principal**: 21 roteiros orientados por perfis fictícios e 10 regressões técnicas. Ele usa Playwright 1.62.1 para operar a URL selecionada e reunir capturas, passos, eventos e resultados em **um ZIP por rodada**. Para a V6-11, use o servidor local da aplicação e a URL explícita. [Comandos e evidências solicitadas](../docs/consolidacao-v6-11.md).
+Para a V6-12, a bateria integral reúne **40 cenários por motor** (21 por perfis fictícios, 10 regressões e 9 de base). Execute uma vez com `--suite completa --browser all` sobre o candidato local, usando os comandos e a organização das evidências da consolidação. O atalho geral do kit continua executando 31 cenários. [Homologação final](../docs/consolidacao-v6-12.md).
 
 O pacote é externo ao protótipo. As ações de teste usam a interface, contextos de navegador isolados e dados fictícios. A publicação e os arquivos originais do projeto são preservados.
 
@@ -8,7 +8,7 @@ O pacote é externo ao protótipo. As ações de teste usam a interface, context
 
 1. Extraia o ZIP para uma pasta própria, por exemplo `C:\SeuZeValidacaoV2`. Abra essa pasta no VS Code.
 2. Abra **Terminal → Novo Terminal** e confirme que está na pasta deste `package.json`.
-3. Se estiver preparando uma instalação nova, execute apenas os comandos de dependências abaixo. Para uma instalação já preparada, use diretamente os comandos locais do relatório V6-11.
+3. Para uma instalação nova, use os comandos de dependências abaixo. O ambiente usado na V6-11 já tem Playwright 1.62.1.
 
 ```powershell
 npm.cmd install --no-fund --no-audit
@@ -17,7 +17,7 @@ npx.cmd playwright install chromium firefox webkit
 
 O Chromium do Playwright 1.62.1 já foi identificado na instalação informada. O segundo comando verifica a disponibilidade da versão necessária e baixa arquivos somente se faltarem. `npm.cmd` e `npx.cmd` funcionam sem alterar a política de execução de scripts do PowerShell.
 
-O pacote declara Node.js 20 ou superior. O atalho `npm.cmd test` usa a URL publicada padrão e executa 31 cenários. Para validar o candidato da V6-11, informe a URL local diretamente em `run.cjs`.
+O pacote declara Node.js 20 ou superior. O atalho `npm.cmd test` usa a URL pública padrão. O roteiro V6-12 informa explicitamente a URL de loopback e reserva a URL publicada para a comparação isolada.
 
 Também é possível executar `01-instalar.cmd` e, depois, `02-testar.cmd`. Os dois usam a pasta em que foram extraídos.
 
@@ -107,11 +107,17 @@ Uma falha precisa ser confrontada com a captura, o trace, os logs e a versão pu
 
 No terminal, o código de saída é `0` quando todos os cenários passaram, `1` quando há falha ou bloqueio e `2` quando há resultados parciais, sem falha ou bloqueio. Confira o caminho do relatório mesmo quando o código for diferente de zero.
 
-### Identificação local e referência histórica da publicação
+### Identificação local e publicação V6
 
-Na V6-11, `--local-build --skip-build` compara o inventário de `public/` e os bytes servidos via HTTP em loopback, antes e depois dos cenários. O identificador `local-sha256-…` pode aparecer no CSV após a conferência inicial. Confira a conclusão independente em `publicacao.json`, com os comparativos em `candidato-antes/publicacao.json` e `candidato-depois/publicacao.json`. A declaração de versão e o commit de referência têm campos próprios. Resultados históricos sem build persistido continuam desconhecidos. O campo `ambiente` do CSV representa somente o recorte RS, SC ou PR selecionado.
+`--local-build --skip-build` compara o inventário de `public/` e os bytes HTTP em loopback antes e depois dos cenários. O CSV registra o build disponível no instante do evento. O resultado final fica em `publicacao.json`, com `verifiedCandidateId` apenas se confirmado. O campo `ambiente` representa o recorte RS, SC ou PR e pode ficar vazio.
 
-Para a comparação com a publicação, o manifesto histórico V5 compara por SHA-256 os **66 arquivos públicos** da referência `cbb59deae90bee144e530270eaa9f1b21b4a7894`, usando apenas requisições GET. A comparação tem limite próprio de 60 segundos e registra, por arquivo, a resposta e os hashes disponíveis em `publicacao.json`.
+A partir da raiz do repositório, em uma pasta de evidências já criada, use o comando abaixo. A subpasta `publicacao` precisa ser nova. O utilitário usa somente o cliente HTTP do Playwright e o mesmo comparador do executor. O JSON registra prazo, horários, URLs, status HTTP, hashes, declaração de versão, arquivos indisponíveis e contagens. O manifesto V5 permanece disponível para a referência histórica explícita.
+
+```powershell
+node .\SeuZeValidacaoV2\comparar-publicacao.cjs https://zetech.pythonanywhere.com/ (Join-Path $v12PastaLogs 'publicacao')
+$v12SaidaPublicacao = $LASTEXITCODE
+Write-Host "Comparação da publicação, saída $v12SaidaPublicacao"
+```
 
 | Estado da publicação | Interpretação |
 | --- | --- |
@@ -119,7 +125,7 @@ Para a comparação com a publicação, o manifesto histórico V5 compara por SH
 | `partial` | A comparação está incompleta, foi dispensada ou a referência solicitada difere do manifesto do pacote |
 | `mismatch` | Foi encontrado conteúdo diferente da referência em pelo menos um arquivo comparável |
 
-Em `js/versao.js`, são aceitas as duas formas documentadas: o marcador `$Format:%h$` do arquivo no repositório e sua substituição por `cbb59de` no arquivo exportado pelo Git. A declaração recebida é lida como texto.
+Em `js/versao.js`, a V6 aceita o hash do arquivo com `$Format:%h$` e o hash da exportação desse mesmo arquivo com `b8f6abf`. A leitura da declaração não executa JavaScript. As demais entradas admitem apenas o SHA-256 inventariado.
 
 O indicador visual `local` sozinho não informa se a publicação está desatualizada. Ele também não torna todos os cenários parciais. A identificação por conteúdo e o resultado funcional aparecem separadamente. Essa comparação cobre os arquivos públicos da referência, sem certificar o backend, a configuração ou os demais arquivos do servidor.
 
@@ -167,13 +173,13 @@ npx.cmd playwright show-trace "CAMINHO_DO_CENARIO\trace.zip"
 
 O limite padrão é de **240 segundos por cenário**. Ao atingir esse limite, o executor fecha as páginas do cenário, aguarda as ações pendentes e tenta preservar as evidências já produzidas. Esse limite não é uma estimativa de duração da rodada.
 
-`--browser all` amplia a execução para Chromium, Firefox e WebKit, desde que esses motores estejam instalados. WebKit no computador não equivale a Safari em iPhone físico. `--skip-build` dispensa a comparação da publicação e registra essa limitação; mantenha a comparação na rodada principal para preservar a rastreabilidade.
+`--browser all` seleciona Chromium, Firefox e WebKit. A combinação `--skip-build --local-build` identifica o candidato servido localmente. A equivalência com a URL pública exige seu próprio JSON por GET. Viewports e WebKit no computador são evidências de emulação.
 
 ## Evidência anterior e o que ainda falta executar
 
 A [rodada original enviada no chat](https://chatgpt.com/library?file_id=libfile_8bd11efccad8819182b3e062dca6437c&account_id=6ceb016a-66fd-4e28-bb03-bc96fc9ea17a), arquivo `rodada-2026-11-30T23-37-06-400Z-d1fa86.zip`, contém **9 cenários, 58 verificações aprovadas e 53 capturas reais**. Os nove resultados de cenário foram classificados como parciais na versão anterior. Essas contagens pertencem àquela rodada, não à bateria nova.
 
-A corretiva aceita foi executada em 120 jornadas locais nos três motores. O diagnóstico CSP e a validação dirigida da V6-11 aguardam execução de Braian. A comparação com o manifesto definitivo da publicação V6 fica para a V6-12. [Verificação e organização do pacote](VERIFICACAO-DO-PACOTE.md).
+A corretiva aceita foi executada em 120 jornadas locais. A seleção V6-11 foi aceita em 21/21 jornadas nos três motores. A bateria integral e a identidade pública V6-12 aguardam execução. [Verificação e organização do pacote](VERIFICACAO-DO-PACOTE.md).
 
 O [documento de análise e ajustes no Drive](https://docs.google.com/document/d/13fZ3Jy09YXQkSkHTZ-soZu4zCfKHxHHy-6n1GtGEjwA/edit) reúne o registro complementar do trabalho. Os arquivos de análise e planejamento que acompanham este pacote ajudam a revisar as evidências, mas não substituem o ZIP gerado pela próxima rodada.
 
@@ -198,6 +204,6 @@ Seletores, fluxos e estados foram confrontados com o repositório `braianperuzzo
 - [Controles da demonstração](https://github.com/braianperuzzo/SeuZePrototipo/blob/cbb59deae90bee144e530270eaa9f1b21b4a7894/public/js/ui/demo.js).
 - [Registro de eventos](https://github.com/braianperuzzo/SeuZePrototipo/blob/cbb59deae90bee144e530270eaa9f1b21b4a7894/public/js/negocio/eventos.js).
 
-A aferição da publicação V6 usará a referência preparada na V6-12.
+A referência usada na aferição atual está em [reference-build-v6.json](reference-build-v6.json).
 
 O schema CSV 2 acrescenta versão, agente, relógio, referências pseudonimizadas e perdas. A matriz expectativas-eventos.json define os fatos mínimos dos 40 roteiros. O kit reconcilia o arquivo baixado com o estado do simulador ao encerrar cada caso e registra diferenças no campo eventos do JSON. O cenário do kit é identificado pelo caso do relatório, e scenarioId no CSV identifica o cenário preparado no aplicativo.

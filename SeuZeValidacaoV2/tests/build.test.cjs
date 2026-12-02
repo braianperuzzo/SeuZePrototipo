@@ -9,6 +9,9 @@ const path = require("node:path");
 const { createBuildVerifier } = require("../lib/build.cjs");
 const { prepareLocalBuild } = require("../lib/local-build.cjs");
 const realReference = require("../reference-build.json");
+const finalReference = require("../reference-build-v6.json");
+const { inventoryId } = require("../lib/local-build.cjs");
+const { compare } = require("../comparar-publicacao.cjs");
 
 const COMMIT = "cbb59deae90bee144e530270eaa9f1b21b4a7894";
 const digest = (value) => createHash("sha256").update(value).digest("hex");
@@ -85,6 +88,24 @@ test("manifesto real tem 66 caminhos únicos e documenta as duas formas da vers�
   assert.deepEqual(version.variants.map((variant) => variant.form), ["checkout-marker", "git-archive-substitution"]);
   assert.equal(version.variants[0].sha256, version.sha256);
   assert.notEqual(version.variants[0].sha256, version.variants[1].sha256);
+});
+
+test("V6-12: inventário definitivo e comparação isolada sem jornadas", async t => {
+  const { files, fileCount, candidateId, totalBytes } = finalReference;
+  assert.equal(fileCount, files.length);
+  assert.equal(candidateId, inventoryId(files));
+  assert.deepEqual(files.map(file => file.path), files.map(file => file.path).sort());
+  assert.equal(totalBytes, files.reduce((sum, file) => sum + file.size, 0));
+  assert.deepEqual(files.filter(file => file.variants).map(file => file.path), ["js/versao.js"]);
+  const folder = path.join(await temporary(t), "publicacao");
+  const calls = [];
+  const request = mockRequest({}, calls, { responses: { "index.html": { status: 503 }, "js/versao.js": { status: 503 } } });
+  assert.equal(await compare("https://example.test/", folder, request), 2);
+  const result = JSON.parse(await fs.readFile(path.join(folder, "publicacao.json")));
+  assert.deepEqual([result.sourceCommit, result.referenceCandidateId, result.total], [finalReference.sourceCommit, candidateId, fileCount]);
+  assert.equal(result.verifiedCandidateId, null);
+  assert.ok(calls.every(call => call.options.maxRedirects === 0));
+  await assert.rejects(compare("https://example.test/", folder, request), { code: "EEXIST" });
 });
 
 test("compara todos os bytes, usa a raiz para index e salva publicacao.json", async (t) => {
