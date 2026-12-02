@@ -4,7 +4,7 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const os = require("node:os");
 const { randomBytes } = require("node:crypto");
-const { writeReport } = require("./lib/report.cjs");
+const { validateFile, writeReport } = require("./lib/report.cjs");
 const { createHarness } = require("./lib/browser.cjs");
 const { verifyBuild } = require("./lib/build.cjs");
 const { localTarget, prepareLocalBuild } = require("./lib/local-build.cjs");
@@ -40,6 +40,81 @@ const LIMITATIONS = [
   "Uma associação a A01–A14 indica cobertura relacionada, não aprovação integral do requisito. A matriz apresenta o alcance e as pendências.",
   "Idade, ocupação e contexto dos perfis de ensaio orientam tarefas propostas. Não são dados de pessoas recrutadas; SIM-C01 não é o registro C01 da pesquisa anterior.",
 ];
+
+async function replaceJson(file, value) {
+  const temporary = `${file}.tmp-${randomBytes(8).toString("hex")}`;
+  try {
+    await fs.writeFile(temporary, JSON.stringify(value, null, 2), "utf8");
+    await fs.rename(temporary, file);
+  } finally {
+    await fs.unlink(temporary).catch(() => {});
+  }
+}
+
+function writeCheckpoint(outputDir, runInfo, results) {
+  return replaceJson(path.join(outputDir, "checkpoint.json"), { runInfo, results });
+}
+
+async function identifyLocalBuild({ outputDir, local, verifyLocal }) {
+  const before = await verifyLocal("candidato-antes");
+  const verification = {
+    status: before.status === "matched" ? "partial" : before.status, sourceCommit: null,
+    scope: "candidato_local", inventoryId: local.candidateId,
+    candidateId: before.status === "matched" ? local.candidateId : null,
+    before: { status: before.status, total: before.total, evidence: "candidato-antes/publicacao.json" },
+    reason: "Comparação da publicação dispensada. O resultado local depende das verificações antes e depois.",
+  };
+  await replaceJson(path.join(outputDir, "publicacao.json"), verification);
+  return verification;
+}
+
+async function finalizeRun({ outputDir, runInfo, results, local, verifyLocal, publicDir }) {
+  if (local) {
+    const verification = runInfo.buildVerification;
+    try {
+      const after = await verifyLocal("candidato-depois");
+      verification.after = { status: after.status, total: after.total, evidence: "candidato-depois/publicacao.json" };
+    } catch (error) {
+      verification.after = { status: "partial", error: error.message };
+    }
+    let sameInventory = null;
+    try {
+      sameInventory = (await prepareLocalBuild(publicDir)).candidateId === local.candidateId;
+    } catch (error) {
+      verification.after.inventoryError = error.message;
+    }
+    verification.after.sameInventory = sameInventory;
+
+    const comparisons = [verification.before.status, verification.after.status];
+    verification.status = sameInventory === false || comparisons.includes("mismatch") ? "mismatch"
+      : sameInventory && comparisons.every((status) => status === "matched") ? "matched" : "partial";
+    verification.verifiedCandidateId = verification.status === "matched" ? local.candidateId : null;
+    verification.reason = verification.verifiedCandidateId
+      ? "Candidato local conferido via HTTP antes e depois. A comparação da publicação foi dispensada."
+      : "Identidade local integral não demonstrada. A comparação da publicação foi dispensada.";
+
+    const finalFields = { status: verification.status, verifiedCandidateId: verification.verifiedCandidateId };
+    const root = await fs.realpath(outputDir);
+    for (const result of results) {
+      if (!result.buildVerification) continue;
+      Object.assign(result.buildVerification, finalFields);
+      const artifact = result.artifacts.find(({ kind, path: relative }) => kind === "metadata" && path.posix.basename(relative) === "resultado.json");
+      if (!artifact) continue;
+      const file = path.join(root, await validateFile(root, artifact.path));
+      // Preserve o conteúdo gravado ao concluir o cenário, salvo os campos finais de identificação.
+      const saved = JSON.parse(await fs.readFile(file, "utf8"));
+      Object.assign(saved.buildVerification, finalFields);
+      await replaceJson(file, saved);
+    }
+    await replaceJson(path.join(outputDir, "publicacao.json"), verification);
+    console.log(`Identificação local final: ${verification.status}`);
+  }
+  runInfo.finishedAt = new Date().toISOString();
+  runInfo.coverage = createCoverage(scenarios, results);
+  await fs.writeFile(path.join(outputDir, "cobertura.json"), JSON.stringify(runInfo.coverage, null, 2), "utf8");
+  await writeCheckpoint(outputDir, runInfo, results);
+  return writeReport({ outputDir, runInfo, results });
+}
 
 function argumentsFor(argv) {
   const options = { browser: "chromium", suite: "tcc", theme: "mixed", desktop: false, matrix: false, headless: false, list: false, help: false, url: DEFAULT_URL, expectedCommit: EXPECTED_COMMIT, scenario: null, timeout: 240000, skipBuild: false };
@@ -255,15 +330,7 @@ async function main() {
     finally { await request.dispose(); }
   };
   if (local) {
-    const before = await verifyLocal("candidato-antes");
-    runInfo.buildVerification = {
-      status: before.status === "matched" ? "partial" : before.status, sourceCommit: null,
-      scope: "candidato_local", inventoryId: local.candidateId,
-      candidateId: before.status === "matched" ? local.candidateId : null,
-      before: { status: before.status, total: before.total, evidence: "candidato-antes/publicacao.json" },
-      reason: "Comparação da publicação dispensada. O resultado local depende das verificações antes e depois.",
-    };
-    await fs.writeFile(path.join(outputDir, "publicacao.json"), JSON.stringify(runInfo.buildVerification, null, 2));
+    runInfo.buildVerification = await identifyLocalBuild({ outputDir, local, verifyLocal });
   } else if (options.skipBuild) {
     runInfo.buildVerification = { status: "partial", reason: "Comparação dispensada por --skip-build", sourceCommit: null };
     await fs.writeFile(path.join(outputDir, "publicacao.json"), JSON.stringify(runInfo.buildVerification, null, 2));
@@ -298,40 +365,11 @@ async function main() {
         console.log(`[${STATUS[result.status]}] ${scenario.title} (${Math.round(result.durationMs / 1000)}s)`);
         if (result.errors.length) console.log(`  ${result.errors[0].split("\n")[0]}`);
         // Checkpoint sem vídeo em aberto: permite recuperar resultados já concluídos se houver interrupção.
-        await fs.writeFile(path.join(outputDir, "checkpoint.json"), JSON.stringify({ runInfo, results }, null, 2), "utf8");
+        await writeCheckpoint(outputDir, runInfo, results);
       }
     } finally { await browser.close(); }
   }
-  if (local) {
-    const verification = runInfo.buildVerification;
-    try {
-      const after = await verifyLocal("candidato-depois");
-      const afterDisk = await prepareLocalBuild(publicDir);
-      const sameInventory = afterDisk.candidateId === local.candidateId;
-      verification.after = { status: after.status, total: after.total, sameInventory, evidence: "candidato-depois/publicacao.json" };
-      verification.status = !sameInventory || [verification.before.status, after.status].includes("mismatch") ? "mismatch"
-        : verification.before.status === "matched" && after.status === "matched" ? "matched" : "partial";
-    } catch (error) {
-      verification.after = { status: "partial", error: error.message };
-    }
-    verification.verifiedCandidateId = verification.status === "matched" ? local.candidateId : null;
-    verification.reason = verification.verifiedCandidateId
-      ? "Candidato local conferido via HTTP antes e depois. A comparação da publicação foi dispensada."
-      : "Identidade local integral não demonstrada. A comparação da publicação foi dispensada.";
-    await fs.writeFile(path.join(outputDir, "publicacao.json"), JSON.stringify(verification, null, 2));
-    for (const result of results) {
-      if (result.buildVerification) {
-        result.buildVerification.status = verification.status;
-        result.buildVerification.verifiedCandidateId = verification.verifiedCandidateId;
-      }
-    }
-    console.log(`Identificação local final: ${verification.status}`);
-  }
-  runInfo.finishedAt = new Date().toISOString();
-  runInfo.coverage = createCoverage(scenarios, results);
-  await fs.writeFile(path.join(outputDir, "cobertura.json"), JSON.stringify(runInfo.coverage, null, 2), "utf8");
-  await fs.writeFile(path.join(outputDir, "checkpoint.json"), JSON.stringify({ runInfo, results }, null, 2), "utf8");
-  const report = await writeReport({ outputDir, runInfo, results });
+  const report = await finalizeRun({ outputDir, runInfo, results, local, verifyLocal, publicDir });
   console.log(`\nConcluído: ${report.summary.pass} aprovado(s), ${report.summary.partial} parcial(is), ${report.summary.fail} falha(s), ${report.summary.blocked} bloqueado(s).`);
   console.log(`Relatório: ${report.htmlPath}\nZIP para enviar no chat: ${report.zipPath}\n`);
   if (report.zipSize > 45 * 1024 * 1024) console.log("O ZIP ficou grande. Se o chat não aceitar, envie primeiro resultados.json e as capturas dos casos com falha, ou execute um cenário por vez com --scenario ID.");
@@ -339,4 +377,8 @@ async function main() {
   else if (report.summary.partial) process.exitCode = 2;
 }
 
-main().catch((error) => { console.error(`\nNão foi possível concluir: ${error.message}\n`); process.exitCode = 1; });
+if (require.main === module) {
+  main().catch((error) => { console.error(`\nNão foi possível concluir: ${error.message}\n`); process.exitCode = 1; });
+}
+
+module.exports = { identifyLocalBuild, writeCheckpoint, finalizeRun };

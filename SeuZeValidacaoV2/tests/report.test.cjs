@@ -8,6 +8,8 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { writeReport, CLASSIFICATION } = require('../lib/report.cjs');
 const { createCoverage } = require('../lib/coverage.cjs');
+const { prepareLocalBuild } = require('../lib/local-build.cjs');
+const { identifyLocalBuild, writeCheckpoint, finalizeRun } = require('../run.cjs');
 
 test('V6-11: A11 descreve somente as contagens dos CSVs auditados na rodada', () => {
   const a11 = results => createCoverage([], results).find(item => item.id === 'A11');
@@ -76,6 +78,123 @@ function readZip(buffer) {
   assert.equal(pointer, end, 'Diretório central íntegro');
   return entries;
 }
+
+test('V6-11: finalização consistente do pacote local', async (t) => {
+  const cases = [
+    { name: 'correspondência antes e depois', expected: 'matched', interrupt: true },
+    { name: 'divergência no HTTP final', response: 'alterado', expected: 'mismatch' },
+    { name: 'comparação final incompleta', httpStatus: 503, expected: 'partial' },
+    { name: 'comparação final indisponível', unavailable: true, expected: 'partial' },
+    { name: 'inventário mudou com HTTP indisponível', unavailable: true, changedInventory: true, expected: 'mismatch' },
+    { name: 'inventário final indisponível', unavailableInventory: true, expected: 'partial' },
+    { name: 'HTTP divergiu com inventário final indisponível', response: 'alterado', unavailableInventory: true, expected: 'mismatch' },
+    { name: 'comparação inicial incompleta', beforeStatus: 503, expected: 'partial' },
+  ];
+  for (const variant of cases) await t.test(variant.name, async (subtest) => {
+    const { parent, outputDir, runInfo, base } = await fixture(subtest);
+    const publicDir = path.join(parent, 'public');
+    const indexPath = path.join(publicDir, 'index.html');
+    const source = '<!doctype html><title>Coleta local</title>';
+    await fs.mkdir(path.join(publicDir, 'js'), { recursive: true });
+    await fs.writeFile(indexPath, source);
+    const version = 'globalThis.SEUZE_VERSAO = "local";\n';
+    await fs.writeFile(path.join(publicDir, 'js', 'versao.js'), version);
+    const local = await prepareLocalBuild(publicDir);
+    const verifyLocal = async (stage) => {
+      const final = stage === 'candidato-depois';
+      if (final && variant.unavailable) throw new Error('Contexto HTTP indisponível');
+      const status = final ? variant.httpStatus : variant.beforeStatus;
+      const body = final ? variant.response ?? source : source;
+      const request = {
+        get: async (url) => {
+          const entry = new URL(url).pathname === '/';
+          return {
+            status: () => entry ? status ?? 200 : 200,
+            body: async () => Buffer.from(entry ? body : version),
+            url: () => url,
+          };
+        },
+      };
+      return local.verify({ request, baseUrl: 'http://127.0.0.1:8186/', outputDir: path.join(outputDir, stage) });
+    };
+    runInfo.finishedAt = null;
+    runInfo.buildVerification = await identifyLocalBuild({ outputDir, local, verifyLocal });
+    const candidateId = variant.beforeStatus ? null : local.candidateId;
+    const initialFields = { status: 'partial', sourceCommit: null, candidateId, evidence: 'publicacao.json' };
+    const eventsPath = 'casos/001/eventos.csv';
+    const events = Buffer.from(`\ufeffbuild,centavos\r\n${candidateId ?? ''},3300\r\n`);
+    const individual = ['casos/001/resultado.json', 'casos/002/resultado.json'];
+    const results = [
+      { ...base, status: 'fail', eventos: { count: 1 }, artifacts: [{ kind: 'csv', path: eventsPath }], buildVerification: { ...initialFields } },
+      { ...base, id: 'CT02', status: 'blocked', artifacts: [], buildVerification: { ...initialFields } },
+      { ...base, id: 'CT03', status: 'blocked', artifacts: [] },
+      { ...base, id: 'CT04', status: 'partial', artifacts: [], buildVerification: { ...initialFields } },
+    ];
+    const read = (relative) => fs.readFile(path.join(outputDir, relative));
+    for (const [index, relative] of individual.entries()) {
+      await fs.mkdir(path.dirname(path.join(outputDir, relative)), { recursive: true });
+      await fs.writeFile(path.join(outputDir, relative), JSON.stringify(results[index], null, 2));
+      results[index].artifacts.push({ kind: 'metadata', path: relative });
+    }
+    await fs.writeFile(path.join(outputDir, eventsPath), events);
+    await writeCheckpoint(outputDir, runInfo, results);
+    const checkpointBefore = await read('checkpoint.json');
+    const recoverable = JSON.parse(checkpointBefore);
+    const caseBefore = await Promise.all(individual.map(async (relative) => JSON.parse(await read(relative))));
+    assert.equal(recoverable.runInfo.finishedAt, null);
+    assert.deepEqual(recoverable.runInfo.buildVerification, JSON.parse(await read('publicacao.json')));
+    assert.deepEqual(recoverable.results, results);
+    for (const saved of caseBefore) assert.deepEqual(saved.buildVerification, initialFields);
+
+    const finalize = () => finalizeRun({ outputDir, runInfo, results, local, verifyLocal, publicDir });
+    if (variant.interrupt) {
+      const second = path.join(outputDir, individual[1]);
+      await fs.writeFile(second, '{');
+      await assert.rejects(finalize, SyntaxError);
+      assert.deepEqual(await read('checkpoint.json'), checkpointBefore);
+      assert.deepEqual(JSON.parse(await read('publicacao.json')), recoverable.runInfo.buildVerification);
+      assert.equal(JSON.parse(await read(individual[0])).status, 'fail');
+      await assert.rejects(fs.access(outputDir + '.zip'), { code: 'ENOENT' });
+      await fs.writeFile(second, JSON.stringify(caseBefore[1], null, 2));
+    }
+    if (variant.changedInventory) await fs.writeFile(indexPath, 'alterado no disco');
+    if (variant.unavailableInventory) await fs.unlink(indexPath);
+    const report = await finalize();
+    const finalFields = { ...initialFields, status: variant.expected, verifiedCandidateId: variant.expected === 'matched' ? local.candidateId : null };
+    const publication = JSON.parse(await read('publicacao.json'));
+    const consolidated = JSON.parse(await read('resultados.json'));
+    const checkpoint = JSON.parse(await read('checkpoint.json'));
+    for (const { runInfo: savedRun, results: savedResults } of [checkpoint, consolidated]) {
+      assert.ok(savedRun.finishedAt);
+      assert.deepEqual(savedRun.buildVerification, publication);
+      assert.equal(savedResults[2].buildVerification, undefined);
+      for (const index of [0, 1, 3]) assert.deepEqual(savedResults[index].buildVerification, finalFields);
+      for (const [index, original] of recoverable.results.entries()) {
+        const { status, checks, eventos } = savedResults[index];
+        assert.deepEqual({ status, checks, eventos }, { status: original.status, checks: original.checks, eventos: original.eventos });
+      }
+    }
+    assert.deepEqual(report.summary, { total: 4, pass: 0, fail: 1, blocked: 2, partial: 1 });
+    assert.equal(publication.status, variant.expected);
+    assert.equal(publication.candidateId, candidateId);
+    assert.equal(publication.verifiedCandidateId, finalFields.verifiedCandidateId);
+    assert.equal(publication.after.sameInventory, variant.unavailableInventory ? null : !variant.changedInventory);
+    for (const [index, relative] of individual.entries()) {
+      assert.deepEqual(JSON.parse(await read(relative)), { ...caseBefore[index], buildVerification: finalFields });
+    }
+    assert.deepEqual(await read(eventsPath), events);
+
+    const entries = readZip(await fs.readFile(report.zipPath));
+    const inventory = (await read('inventario-sha256.txt')).toString('utf8').split('\n');
+    for (const relative of [...individual, 'publicacao.json', 'checkpoint.json', 'resultados.json', eventsPath]) {
+      const bytes = await read(relative);
+      assert.deepEqual(entries.get(relative).data, bytes);
+      assert.ok(inventory.includes(`${createHash('sha256').update(bytes).digest('hex')}  ${relative}`), relative);
+    }
+    assert.deepEqual(entries.get('inventario-sha256.txt').data, await read('inventario-sha256.txt'));
+    assert.deepEqual([...entries.keys()].filter((name) => name.endsWith('/resultado.json')), individual);
+  });
+});
 
 test('preserva todos os estados e classifica corretamente a evidência', async (t) => {
   const f = await fixture(t);

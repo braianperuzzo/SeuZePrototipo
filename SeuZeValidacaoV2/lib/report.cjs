@@ -491,4 +491,4 @@ async function writeReport({ outputDir, runInfo, results }) {
   return { htmlPath, jsonPath, csvPath, manifestPath, zipPath, zipSize, fileCount: records.length, summary };
 }
 
-module.exports = { writeReport, CLASSIFICATION };
+module.exports = { validateFile, writeReport, CLASSIFICATION };
