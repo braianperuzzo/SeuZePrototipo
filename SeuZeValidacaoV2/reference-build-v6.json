@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
   "release": "V6-12",
+  "referenceDate": "2026-12-02",
   "repository": "https://github.com/braianperuzzo/SeuZePrototipo",
   "sourceCommit": "b8f6abf15b776355fbf6c9bca41ee499822def4d",
   "sourceTree": "7035ec4e67803e23c661f542ace9e523b474c30c",

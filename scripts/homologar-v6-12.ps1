@@ -16,6 +16,8 @@ $localUrl = 'http://127.0.0.1:8186/'
 $kit = Join-Path $PWD 'SeuZeValidacaoV2'
 $referencia = Join-Path $kit 'reference-build-v6.json'
 $codigos = [ordered]@{}
+$encodingAnterior = [Console]::OutputEncoding
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 
 function Ler-Git([string[]]$Argumentos) {
     $saida = & git @Argumentos
@@ -88,7 +90,37 @@ function Registrar-Zip([string[]]$Anteriores) {
             if ($hashes.Count -gt 0) { throw 'O ZIP perdeu entradas do inventario.' }
         } finally { $sha.Dispose() }
         $identidade = (Ler-Entrada 'publicacao.json') | ConvertFrom-Json
+        $checkpoint = (Ler-Entrada 'checkpoint.json') | ConvertFrom-Json
         $esperada = (Get-Content -LiteralPath $referencia -Raw -Encoding utf8 | ConvertFrom-Json).candidateId
+        $problemas = @()
+        if ($checkpoint.runInfo.id -ne $zip.BaseName -or $checkpoint.results.Count -ne $consolidado.results.Count) {
+            $problemas += 'Checkpoint difere do consolidado.'
+        }
+        $catalogo = (Get-Content -Raw -Encoding utf8 -LiteralPath (Join-Path $kit 'expectativas-eventos.json') | ConvertFrom-Json).PSObject.Properties.Name
+        foreach ($motor in 'chromium','firefox','webkit') {
+            $casos = @($consolidado.results | Where-Object { ($_.browser -split ' ')[0] -eq $motor })
+            $roteiros = @($casos | ForEach-Object { $_.id -replace "^$motor-[0-9]+-(light|dark|auto)-", '' })
+            if ($casos.Count -ne 40 -or (Compare-Object -ReferenceObject $catalogo -DifferenceObject $roteiros)) {
+                $problemas += "Catalogo incompleto ou repetido em $motor."
+            }
+        }
+        for ($i = 0; $i -lt $consolidado.results.Count; $i++) {
+            $caso = $consolidado.results[$i]
+            $metadados = @($caso.artifacts | Where-Object { $_.kind -eq 'metadata' -and $_.path -like '*/resultado.json' })
+            $registros = @($checkpoint.results[$i])
+            if ($metadados.Count -eq 1) {
+                $registros += (Ler-Entrada $metadados[0].path) | ConvertFrom-Json
+            } elseif ($caso.status -ne 'blocked') {
+                $problemas += "$($caso.browser)/$($caso.id) sem resultado individual unico."
+            }
+            foreach ($registro in $registros) {
+                if ($registro.id -ne $caso.id -or $registro.browser -ne $caso.browser -or $registro.status -ne $caso.status -or
+                    $registro.buildVerification.status -ne $caso.buildVerification.status -or
+                    $registro.buildVerification.verifiedCandidateId -ne $caso.buildVerification.verifiedCandidateId) {
+                    $problemas += "Divergencia em $($caso.browser)/$($caso.id)."
+                }
+            }
+        }
         $resumo = [ordered]@{
             rodada = $zip.BaseName
             entradasZip = $archive.Entries.Count
@@ -97,9 +129,11 @@ function Registrar-Zip([string[]]$Anteriores) {
             candidatoVerificado = $identidade.verifiedCandidateId
             corresponde = ($identidade.status -eq 'matched' -and $identidade.verifiedCandidateId -eq $esperada)
             resultados = $consolidado.summary
+            inconsistencias = $problemas
         }
         $resumo | ConvertTo-Json -Depth 5 | Set-Content "$PastaLogs/resumo-zip.json" -Encoding utf8
         if (-not $resumo.corresponde) { throw 'Identidade local da rodada insuficiente. Consulte publicacao.json no ZIP.' }
+        if ($problemas.Count) { throw 'Confira as inconsistencias em resumo-zip.json.' }
     } finally { $archive.Dispose() }
 }
 
@@ -108,7 +142,10 @@ try {
     Copy-Item -LiteralPath $referencia, '.\docs\consolidacao-v6-12.md' -Destination $PastaLogs
     $manual = Join-Path $PastaLogs 'manual'
     New-Item -ItemType Directory -Path $manual | Out-Null
-    'Item,Data,URL,Aparelho,Sistema,Navegador,Tema,Dimensoes,TecnologiaAssistiva,Observacao,Resultado,Evidencia' | Set-Content "$manual/inspecao.csv" -Encoding utf8
+    $itens = 'Acesso em sessao limpa','Canais e perfis','Teclado e temas','Formulario e retomada','Contratacao','Negociacao e reserva','Fechamento e avaliacao','Agenda M08 e remarcacao','Cancelamento e contestacao','Cadastro e recuperacao','Plano Pro','Operacao e indicadores','Reinicio','Tecnologia assistiva e aparelho fisico'
+    $itens | ForEach-Object {
+        [pscustomobject]@{ Item=$_; Data=''; URL=''; Aparelho=''; Sistema=''; Navegador=''; Tema=''; Dimensoes=''; TecnologiaAssistiva=''; Observacao=''; Resultado='pendente'; Evidencia='' }
+    } | Export-Csv "$manual/inspecao.csv" -NoTypeInformation -Encoding utf8
     Registrar-Fontes 'antes'
     Registrar-Node 'node-versao' @('--version')
     Registrar-Node 'playwright-raiz' @('-p',"require('playwright/package.json').version")
@@ -149,14 +186,18 @@ try {
             $depois = Join-Path $PastaLogs ($formato -f 'depois')
             if ((Get-FileHash -LiteralPath $antes).Hash -ne (Get-FileHash -LiteralPath $depois).Hash) {
                 $formato
-                Compare-Object @(Get-Content -LiteralPath $antes) @(Get-Content -LiteralPath $depois) | Out-String -Width 4096
+                Compare-Object -ReferenceObject ([string[]]@(Get-Content -LiteralPath $antes)) -DifferenceObject ([string[]]@(Get-Content -LiteralPath $depois)) | Out-String -Width 4096
             }
         }
         if ($alterados) { $alterados | Set-Content "$PastaLogs/alteracoes.txt" -Encoding utf8; Write-Warning 'O checkpoint mudou. Analise alteracoes.txt.' }
         else { 'Fontes, HEAD, indice e estado Git estaveis.' | Set-Content "$PastaLogs/estabilidade.txt" }
     } finally {
+        [Console]::OutputEncoding = $encodingAnterior
         Stop-Transcript | Out-Null
         Compress-Archive -Path "$PastaLogs/*" -DestinationPath "$PastaLogs.zip"
         Write-Host "Evidencias complementares em $PastaLogs.zip"
     }
+}
+if ($alterados -or @($codigos.Values | Where-Object { $_ -ne 0 }).Count) {
+    throw 'Coleta encerrada com pendencias. Confira codigos.json, logs e eventuais alteracoes antes do aceite.'
 }

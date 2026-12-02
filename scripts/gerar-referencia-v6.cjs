@@ -34,7 +34,7 @@ function generate(sourceCommit) {
     return file;
   }).sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
   return {
-    schemaVersion: 1, release: "V6-12", repository: "https://github.com/braianperuzzo/SeuZePrototipo",
+    schemaVersion: 1, release: "V6-12", referenceDate: "2026-12-02", repository: "https://github.com/braianperuzzo/SeuZePrototipo",
     sourceCommit, sourceTree: tree, sourceSubtree: "public/", sourceCommitDate: git("log", "-1", "--format=%cI", sourceCommit).toString().trim(),
     candidateId: inventoryId(files), fileCount: files.length, totalBytes: files.reduce((sum, file) => sum + file.size, 0),
     scope: "Candidato V6-12. Inventário de public/ no commit indicado. A raiz serve index.html. A única substituição prevista é export-subst em js/versao.js.",
