@@ -1188,8 +1188,10 @@ test("V6-08: sessão vencida retoma revisão na conta do prestador e recusa cont
  * materiais; o restante usa os botões e o formulário visíveis. O caso com
  * sinal (R$ 150, R$ 30 e saldo de R$ 420) está em tests/dialog.test.js.
  */
-for (const [nome, viewport] of [["desktop claro", { largura: 1280, altura: 860 }], ["360 × 640 escuro", { largura: 360, altura: 640, esquema: "dark" }]]) {
-  test(`V6-12 revisão (${nome}): Solicitar revisão abre o formulário, fecha sem enviar e envia pelo teclado`, async () => {
+// Fechamento V6-12: os três motores do projeto, em desktop claro e em 360 × 640 escuro.
+for (const navegador of ["chromium", "firefox", "webkit"]) for (const [nome, viewport] of [["desktop claro", { largura: 1280, altura: 860 }], ["360 × 640 escuro", { largura: 360, altura: 640, esquema: "dark" }]]) {
+  test(`V6-12 revisão (${navegador}, ${nome}): Solicitar revisão abre o formulário, fecha sem enviar e envia pelo teclado`, async (contexto) => {
+    if (!navegadores[navegador]) return contexto.skip(falhasDeMotor[navegador]);
     await abrir(async (pagina) => {
       const sessao = () => pagina.evaluate(() => window.SeuZe.app.sessao());
       await cenario(pagina, "Serviço passou, falta concluir");
@@ -1282,7 +1284,7 @@ for (const [nome, viewport] of [["desktop claro", { largura: 1280, altura: 860 }
       assert.deepEqual(Object.values(fin.cobrancas).map((c) => [c.finalidade, c.valor]), [["servico", 45000]]);
       await tocar(pagina, "Ver pagamento");
       await verTextoEm(pagina.locator("#folha"), "R$ 450");
-    }, { http: true, busca: QUARTA, ...viewport });
+    }, { http: true, busca: QUARTA, navegador, ...viewport });
   });
 }
 

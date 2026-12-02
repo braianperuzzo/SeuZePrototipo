@@ -187,3 +187,46 @@ test("valor e nota digitados", () => {
   assert.equal(nlu.lerNota("nota 4"), 4);
   assert.equal(nlu.lerNota("cinco estrelas"), 5);
 });
+
+// D12c (OBS-E06-01): "continua" era corrigido para "cortina" e a continuação virava pedido de reparos.
+test("D12c: palavras de continuidade não viram serviço, dia ou período pelo corretor", () => {
+  for (const palavra of ["continua", "continuam", "continue", "continuando", "seguindo", "seguimos", "aguardando", "conversa", "conversar", "certinho"]) {
+    assert.equal(nlu.corrigirPalavra(palavra), palavra, palavra);
+  }
+  // Erros de digitação reais continuam corrigidos.
+  assert.equal(nlu.corrigirPalavra("tornera"), "torneira");
+  assert.equal(nlu.corrigirPalavra("chuvero"), "chuveiro");
+  assert.equal(nlu.corrigirPalavra("eletrisista"), "eletricista");
+  assert.equal(ler("sigo aguardando, segue certinho").pedidos.length, 0, "nem segunda-feira nem cedinho");
+});
+
+test("D12c: continuação de pedido sem oferta não troca a área; outra área sem marca é troca implícita", () => {
+  const pedido = { categoria: "hidraulica", problemaId: "torneira", regiao: "4214706", urgencia: false, quando: { dia: "2026-12-03", periodo: "tarde" } };
+  const contexto = { pedido, etapa: "sem_opcoes" };
+  const continua = ler("O conserto continua em Rio dos Cedros. O que posso fazer?", contexto);
+  assert.equal(continua.pedidos[0].problemaId, null);
+  assert.equal(continua.pedidos[0].categoria, null);
+  assert.equal(continua.pedidos[0].regiao, "4214706");
+  assert.equal(continua.mudancaDeAssunto, false);
+  assert.equal(continua.trocaImplicita, false);
+  assert.equal(ler("Ainda preciso do conserto da torneira.", contexto).trocaImplicita, false);
+
+  const implicita = ler("E a cortina?", contexto);
+  assert.equal(implicita.pedidos[0].problemaId, "cortina");
+  assert.equal(implicita.mudancaDeAssunto, true, "o sinal anterior continua para pedidos já enviados");
+  assert.equal(implicita.trocaImplicita, true);
+  assert.equal(ler("quero instalar uma cortina", contexto).trocaImplicita, true);
+  assert.equal(esquema.validar(implicita).valida, true);
+
+  for (const explicita of ["Esquece a torneira, quero instalar uma cortina.", "na verdade é a cortina", "em vez da torneira, a cortina"]) {
+    const saida = ler(explicita, contexto);
+    assert.equal(saida.mudancaDeAssunto, true, explicita);
+    assert.equal(saida.trocaImplicita, false, explicita);
+  }
+  assert.equal(ler("a descarga não para de correr", contexto).trocaImplicita, false, "mesma área segue o caminho anterior");
+
+  const estragada = structuredClone(implicita);
+  estragada.trocaImplicita = "sim";
+  assert.equal(esquema.validar(estragada).valida, false);
+  assert.equal(esquema.vazia().trocaImplicita, false);
+});

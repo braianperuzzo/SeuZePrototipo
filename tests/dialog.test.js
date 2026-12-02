@@ -1315,3 +1315,118 @@ test("V6-07: o acesso aberto não executa uma escolha substituída em outra aba"
   assert.equal(c.fluxo.aplicado, false);
   assert.deepEqual(negocioDaConversa(c), antes);
 });
+
+// D12c (OBS-E06-01, SIM-C10): continuação depois de uma busca sem oferta.
+const RIO_DOS_CEDROS = "4214706";
+const TIMBO = "4218202";
+
+function semOfertaEmRioDosCedros() {
+  const c = new Conversa(QUARTA, "helena");
+  c.texto("Minha torneira está pingando em Rio dos Cedros, amanhã à tarde.");
+  const pedido = c.pedido();
+  assert.equal(pedido.estado, "draft");
+  assert.equal(pedido.categoria, "hidraulica");
+  assert.equal(pedido.problemaId, "torneira");
+  assert.equal(pedido.regiao, RIO_DOS_CEDROS);
+  assert.ok(!c.ultimas.some((m) => m.acoes.some((a) => /^Pedir (à|ao) /.test(a.titulo))), "sem encanador elegível");
+  return { c, pedido };
+}
+
+function botoesDePedir(c) {
+  return c.ultimas.flatMap((m) => m.acoes.map((a) => a.titulo)).filter((titulo) => /^Pedir (à|ao) /.test(titulo));
+}
+
+test("D12c: continuar depois da busca sem oferta mantém torneira, hidráulica e Rio dos Cedros", () => {
+  const { c, pedido } = semOfertaEmRioDosCedros();
+  const antes = negocioDaConversa(c);
+  const eventos = c.sessao.eventos.length;
+  for (const frase of ["O conserto continua em Rio dos Cedros. O que posso fazer?", "Ainda preciso do conserto da torneira.", "O que eu faço agora?"]) {
+    c.texto(frase);
+    const texto = c.textos().join(" ");
+    assert.doesNotMatch(texto, /cortina|Marta/i, frase);
+    assert.match(texto, /Seu pedido continua para a torneira em Rio dos Cedros, amanhã à tarde\./, frase);
+    assert.match(texto, /Ainda não enviei a ninguém e nada foi cobrado\./, frase);
+    assert.match(texto, /não tenho profissional de hidráulica cadastrado em Rio dos Cedros/, frase);
+    assert.match(texto, /Timbó/, "a cobertura vizinha vem do cadastro");
+    assert.deepEqual(botoesDePedir(c), [], frase);
+    assert.equal(c.pedido().id, pedido.id, frase);
+    assert.deepEqual(negocioDaConversa(c), antes, `${frase}: pedido, agenda, financeiro e propostas sem mudança`);
+    assert.equal(c.sessao.eventos.length, eventos, `${frase}: nenhum evento novo, nem outro sem_oferta`);
+  }
+  assert.ok(!c.sessao.eventos.some((e) => e.tipo === "oferta_exibida"));
+});
+
+test("D12c: mudar só o horário ou a cidade preserva o serviço", () => {
+  const { c, pedido } = semOfertaEmRioDosCedros();
+  c.texto("Pode ser sexta de manhã?");
+  assert.equal(c.pedido().id, pedido.id);
+  assert.equal(c.pedido().problemaId, "torneira");
+  assert.equal(c.pedido().regiao, RIO_DOS_CEDROS);
+  assert.deepEqual([c.pedido().preferencia.dia, c.pedido().preferencia.periodo], ["2026-12-04", "manha"]);
+  assert.deepEqual(botoesDePedir(c), []);
+  c.texto("E em Timbó?");
+  assert.equal(c.pedido().id, pedido.id);
+  assert.equal(c.pedido().categoria, "hidraulica");
+  assert.equal(c.pedido().problemaId, "torneira");
+  assert.equal(c.pedido().regiao, TIMBO);
+  assert.equal(c.pedido().estado, "draft", "mostrar opções não envia o pedido");
+  assert.ok(botoesDePedir(c).length > 0, "Timbó tem encanador cadastrado");
+  assert.deepEqual(Object.keys(c.sessao.financeiro.cobrancas), []);
+});
+
+test("D12c: outro serviço sem marca de troca pede confirmação; manter preserva e trocar segue o caminho existente", () => {
+  const { c, pedido } = semOfertaEmRioDosCedros();
+  const antes = negocioDaConversa(c);
+  c.texto("E a cortina?");
+  assert.match(c.textos().join(" "), /Seu pedido atual é para a torneira em Rio dos Cedros\. Você quer trocar para a cortina ou manter o pedido atual\?/);
+  assert.deepEqual(c.ultimas.flatMap((m) => m.acoes.map((a) => a.titulo)), ["Trocar o serviço", "Manter o atual"]);
+  assert.deepEqual(negocioDaConversa(c), antes, "a pergunta não troca nem cria pedido");
+  c.tocar("Manter o atual");
+  assert.match(c.textos().join(" "), /Tudo bem, mantive o pedido para a torneira em Rio dos Cedros\./);
+  assert.deepEqual(negocioDaConversa(c), antes);
+  assert.deepEqual(botoesDePedir(c), []);
+
+  c.texto("Quero instalar uma cortina.");
+  assert.deepEqual(negocioDaConversa(c), antes);
+  c.tocar("Trocar o serviço");
+  assert.match(c.textos().join(" "), /deixei a torneira de lado; agora é a cortina/);
+  const novo = c.pedido();
+  assert.notEqual(novo.id, pedido.id);
+  assert.equal(novo.categoria, "reparos");
+  assert.equal(novo.problemaId, "cortina");
+  assert.equal(novo.regiao, RIO_DOS_CEDROS, "a cidade é herdada");
+  assert.deepEqual([novo.preferencia.dia, novo.preferencia.periodo], ["2026-12-03", "tarde"], "o horário é herdado");
+  assert.equal(novo.estado, "draft", "a troca só mostra opções");
+  assert.equal(c.sessao.pedidos.find((p) => p.id === pedido.id).estado, "cancelled", "o rascunho anterior sai");
+  assert.deepEqual(Object.keys(c.sessao.financeiro.cobrancas), []);
+});
+
+test("D12c: troca explícita continua direta e a resposta por texto também confirma", () => {
+  const direta = semOfertaEmRioDosCedros();
+  direta.c.texto("Esquece a torneira, quero instalar uma cortina.");
+  assert.match(direta.c.textos().join(" "), /deixei a torneira de lado; agora é a cortina/);
+  assert.equal(direta.c.pedido().problemaId, "cortina");
+  assert.ok(!direta.c.ultimas.some((m) => m.acoes.some((a) => a.titulo === "Trocar o serviço")));
+
+  const texto = semOfertaEmRioDosCedros();
+  texto.c.texto("E a cortina?");
+  texto.c.texto("não");
+  assert.equal(texto.c.pedido().id, texto.pedido.id);
+  assert.equal(texto.c.pedido().problemaId, "torneira");
+  texto.c.texto("E a cortina?");
+  texto.c.texto("sim");
+  assert.equal(texto.c.pedido().problemaId, "cortina");
+});
+
+test("D12c: com pedido já enviado, outro serviço continua abrindo pedido separado", () => {
+  const c = new Conversa(QUARTA, "mariana");
+  c.texto(REFERENCIA);
+  c.tocar("Pedir à Lia");
+  const enviado = c.pedido();
+  assert.equal(enviado.estado, "pending");
+  c.texto("quero instalar uma cortina");
+  assert.ok(!c.ultimas.some((m) => m.acoes.some((a) => a.titulo === "Trocar o serviço")), "a confirmação vale só para rascunho");
+  const original = c.sessao.pedidos.find((p) => p.id === enviado.id);
+  assert.equal(original.estado, "pending");
+  assert.equal(original.problemaId, enviado.problemaId);
+});

@@ -4,7 +4,7 @@ O Seu Zé é um protótipo web acadêmico da ZeTech para o Startup One, do MBA e
 
 Use dados inventados. Contas, cobranças, repasses e assinaturas são demonstrativos. A aplicação funciona no navegador, sem integração com WhatsApp, provedor real de pagamentos, autenticação de produção ou servidor multiusuário.
 
-A demonstração existente pode ser aberta em janela privada. A correspondência com o candidato V6-12 está pendente de homologação. [Abrir Seu Zé](https://zetech.pythonanywhere.com/).
+A demonstração publicada pode ser aberta em janela privada. Ela serve a referência homologada em 2 de dezembro de 2026, com a correção TM01: commit `1454d91`, tags `v6-12-homologacao` e `v6-12-publico`. A comparação HTTP da mesma data deu `matched`. Na história atual da `main`, o commit equivalente é `77334ef`. Depois dela vieram a corretiva da revisão do valor (`37d9ed6`, manifesto em `c2545eb`) e a correção D12c da continuidade após busca sem oferta. As duas formam o candidato final, que ainda não foi homologado nem publicado. [Situação do candidato](docs/consolidacao-v6-12.md#candidato-final-e-situação-da-publicação) · [Abrir Seu Zé](https://zetech.pythonanywhere.com/).
 
 ## Executar localmente
 
@@ -82,7 +82,7 @@ A homologação final usa o roteiro de duas janelas PowerShell, com 40 cenários
 
 ## Documentação e evidências
 
-- **V6-12** · [Consolidação, TM01 e checklist](docs/consolidacao-v6-12.md) · [Corretiva da revisão do valor](docs/consolidacao-v6-12-revisao-valor.md) · [Mapa de telas](docs/mapa-de-telas.md) · [Guia do kit](SeuZeValidacaoV2/LEIA-ME.md)
+- **V6-12** · [Consolidação, TM01 e checklist](docs/consolidacao-v6-12.md) · [Corretiva da revisão do valor](docs/consolidacao-v6-12-revisao-valor.md) · [D12c, continuidade sem oferta](docs/consolidacao-v6-12.md#d12c--continuidade-após-busca-sem-oferta) · [Mapa de telas](docs/mapa-de-telas.md) · [Guia do kit](SeuZeValidacaoV2/LEIA-ME.md)
 - **Histórico da V6** · [Auditoria intermediária](docs/auditoria-intermediaria-v6.md) · [V6-03 a V6-05](docs/consolidacao-v6-03-a-05.md) · [V6-07](docs/consolidacao-v6-07.md) · [V6-08](docs/consolidacao-v6-08.md) · [V6-09](docs/consolidacao-v6-09.md) · [V6-10](docs/consolidacao-v6-10.md) · [Refinamento de experiência](docs/consolidacao-v6-refinamento-experiencia.md) · [V6-11](docs/consolidacao-v6-11.md)
 - **Histórico da V5** · [Especificação](docs/especificacao-v5.md) · [Arquitetura](docs/arquitetura-v5.md) · [Aceite e evidências](docs/status-v5.md)
 - **Histórico da V2 à V4** · [V2](docs/decisoes-v2.md) · [V3](docs/decisoes-v3.md) · [V4](docs/decisoes-v4.md) · [Roteiro](docs/roteiro-demonstracao.md) · [Fichas de usabilidade](docs/validacao-usabilidade.md)

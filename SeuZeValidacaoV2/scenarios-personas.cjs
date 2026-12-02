@@ -424,18 +424,46 @@ module.exports = [
 
   attach("C10", "Município reconhecido sem encanador disponível", ["A07","A09"], [], "Luciana usa Helena, com Rio dos Cedros informado explicitamente", async h => {
     await start(h,"helena");
+    let base;
+    // D12c: o serviço, a área e a cidade do pedido sem oferta continuam os mesmos; nenhum pedido, oferta ou cobrança nasce da continuação.
+    const conservado = async (rotulo) => {
+      const s=(await h.state()).sessao;const p=current(s);
+      h.check(`${rotulo}: mesmo pedido de torneira em Rio dos Cedros`,p?.id===base.id&&p.problemaId==="torneira"&&p.categoria==="hidraulica"&&p.regiao==="4214706"&&p.estado==="draft");
+      h.check(`${rotulo}: nenhum pedido novo, oferta exibida ou cobrança`,s.pedidos.length===base.pedidos&&Object.keys(s.financeiro?.cobrancas||{}).length===base.cobrancas
+        &&!(s.eventos||[]).some(e=>e.tipo==="oferta_exibida"));
+      h.check(`${rotulo}: nenhum botão de pedir ativo`,(await activeOffers(h)).length===0);
+      return s;
+    };
     await h.step("Solicitar hidráulica em Rio dos Cedros", "Reconhecer município e explicar ausência de oferta", async () => {
       await h.send("Minha torneira está pingando em Rio dos Cedros, amanhã à tarde.");
-      h.check("Destino reconhecido é Rio dos Cedros",current((await h.state()).sessao)?.regiao==="4214706");
+      const s=(await h.state()).sessao;const p=current(s);
+      h.check("Destino reconhecido é Rio dos Cedros",p?.regiao==="4214706");
+      h.check("Pedido identificado como torneira, hidráulica",p?.problemaId==="torneira"&&p?.categoria==="hidraulica");
       h.check("Não há encanador elegível oferecido",(await activeOffers(h)).length===0);
+      base={id:p?.id,pedidos:s.pedidos.length,cobrancas:Object.keys(s.financeiro?.cobrancas||{}).length};
       await h.capture("Luciana: município sem oferta hidráulica");
     });
-    await h.step("Reafirmar o destino e conferir alternativas", "Nenhuma oferta de Timbó é herdada sem mudar o lugar", async () => {
+    await h.step("Reafirmar o destino e conferir alternativas", "Nenhuma oferta de Timbó é herdada sem mudar o lugar e o serviço continua hidráulico", async () => {
       await h.send("O conserto continua em Rio dos Cedros. O que posso fazer?");
-      const s=(await h.state()).sessao;
+      const s=await conservado("Continuação");
       h.check("Não há pedido enviado nem reserva inventada",!s.pedidos.some(p=>["pending","reserved"].includes(p.estado)));
       h.check("Destino não foi trocado para Timbó",current(s)?.regiao==="4214706");
+      const resposta=await lastBot(h);
+      h.check("Resposta não troca para cortina nem oferece Marta",!/cortina|Marta/i.test(resposta));
+      h.check("Resposta retoma a torneira em Rio dos Cedros e diz que nada foi cobrado",/torneira em Rio dos Cedros/.test(resposta)&&/nada foi cobrado/.test(resposta));
+      h.check("Resposta explica a falta de cobertura hidráulica na cidade",/não tenho profissional de hidráulica cadastrado em Rio dos Cedros/.test(resposta));
       await h.capture("Luciana: orientação após falta de oferta");
+    });
+    await h.step("Citar outro serviço sem marca de troca", "Seu Zé pergunta antes de trocar e mantém o pedido quando a cliente escolhe manter", async () => {
+      await h.send("E a cortina?");
+      h.check("Há escolha explícita entre trocar e manter",await visible(h,"Trocar o serviço")&&await visible(h,"Manter o atual"));
+      await conservado("Pergunta de troca");
+      await h.capture("Luciana: confirmação antes de trocar o serviço");
+      await h.click("Manter o atual");
+      await conservado("Pedido mantido");
+      const conversa=await h.page.locator("#mensagens").innerText();
+      h.check("Confirmação de que o pedido de torneira foi mantido",/mantive o pedido para a torneira em Rio dos Cedros/.test(conversa));
+      await h.capture("Luciana: pedido de torneira mantido");
     });
   }),
 

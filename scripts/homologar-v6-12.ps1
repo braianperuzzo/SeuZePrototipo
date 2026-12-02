@@ -150,6 +150,7 @@ try {
     New-Item -ItemType Directory -Path $manual | Out-Null
     $itens = 'Acesso em sessao limpa','Canais e perfis','Teclado e temas','Formulario e retomada','Contratacao','Negociacao e reserva','Fechamento e avaliacao','Agenda M08 e remarcacao','Cancelamento e contestacao','Cadastro e recuperacao','Plano Pro','Operacao e indicadores','Reinicio','Tecnologia assistiva e aparelho fisico'
     $itens += 'TM01: Bruno e Elias, revisao apos recarga, saldo, liquidacao e avaliacao','TM01: recusa, mediacao e aceite das partes'
+    $itens += 'Revisao do valor: Bruno e Joana, R$ 450, saldo R$ 420, comissao R$ 45 e repasse R$ 405','D12c: Luciana, torneira em Rio dos Cedros sem oferta e continuidade'
     $itens | ForEach-Object {
         [pscustomobject]@{ Item=$_; Data=''; URL=''; Aparelho=''; Sistema=''; Navegador=''; Tema=''; Dimensoes=''; TecnologiaAssistiva=''; Observacao=''; Resultado='pendente'; Evidencia='' }
     } | Export-Csv "$manual/inspecao.csv" -NoTypeInformation -Encoding utf8

@@ -95,7 +95,142 @@ Os resultados abaixo são os da **nova execução** a preencher. A decisão hist
 
 A revisão também abrangeu os limites de anexos e a ausência de handlers inline no HTML de entrada, as máscaras para senha/código, as restrições de caminho e symlink do empacotador e as exclusões Git para dependências, resultados e logs. O inventário público contém HTML, CSS, JavaScript, imagens, fonte e licença. Os registros de execução ficam fora dessa árvore. A revisão estática não certifica segurança de produção ou conformidade integral de acessibilidade.
 
+### D12c · Continuidade após busca sem oferta
+
+**Problema.** A observação OBS-E06-01 foi refeita no cenário SIM-C10 do kit. Luciana pediu o conserto de uma torneira em Rio dos Cedros/SC e soube que não havia oferta. Depois escreveu "O conserto continua em Rio dos Cedros. O que posso fazer?". A mensagem virou pedido de cortina, e o Seu Zé ofereceu Marta, de reparos. O pedido de torneira foi trocado sem confirmação.
+
+**Causa.** Três pontos combinados, reproduzidos no estado de `c2545eb`:
+
+1. O corretor ortográfico de `nlu.js` aceita distância 2 em palavras de oito letras e trocou "continua" por "cortina", que está no léxico de serviços. O mesmo risco existia em "seguindo" (segunda), "certinho" (cedinho), "conversa" (conserta) e "aguardando" (agarrando).
+2. Em `dialog.js`, outra área citada sem marca de troca substituía o rascunho em silêncio. Em `interpretacao-regras.js`, a marca de troca explícita não reconhecia "em vez da" nem "em vez do".
+3. Sem a troca, a continuação recebia "Isso já está assim no pedido." ou um convite para tocar em horários que não existiam.
+
+**Correção.** É geral e não tem regra por persona nem por cenário.
+
+- As palavras de continuidade entram na lista de palavras que o corretor não altera. Erros de digitação de serviço continuam corrigidos, como "tornera", "chuvero" e "eletrisista".
+- A interpretação marca `trocaImplicita` quando a mensagem cita outra área sem "esquece", "em vez de", "na verdade" ou correção. O esquema valida o campo. A marca de troca passa a aceitar "em vez da/do/das/dos" e "ao invés da/do".
+- Diante de um rascunho, a troca implícita pergunta se a pessoa quer trocar o serviço ou manter o pedido atual, com os botões **Trocar o serviço** e **Manter o atual**. "Sim" e "não" digitados também respondem.
+  - **Trocar o serviço** segue o caminho da troca explícita: cancela o rascunho e herda cidade e horário.
+  - **Manter o atual** conserva o pedido.
+  - Com um pedido já enviado, outra área continua abrindo pedido separado, como antes.
+  - A troca explícita continua direta.
+- Depois da busca sem oferta, a continuidade, a pergunta sobre o que fazer e a repetição do mesmo dado recebem uma orientação. Ela confirma serviço, cidade e horário e informa que nada foi enviado nem cobrado.
+  - Se nenhum profissional da área atende a cidade, a resposta diz que outro dia ou horário não muda o resultado. Cita as cidades do mesmo recorte com profissionais da área cadastrados e pergunta pela cidade se o serviço for em outro lugar. Oferece também **Falar com a equipe**.
+  - Se há cobertura e falta vaga, mostra os horários alternativos da agenda ou informa que também não há vaga nos próximos dias.
+  - As cidades vêm do cadastro. Nenhuma oferta, profissional ou cobertura é inventada.
+- A orientação não registra evento nem grava estado. Não cria pedido, reserva ou cobrança. Mudar só o horário ou só a cidade refaz a busca com o mesmo serviço. A primeira mensagem sem oferta não mudou.
+
+**Arquivos alterados.**
+
+- Aplicação: `public/js/nlu.js`, `public/js/interpretacao-regras.js`, `public/js/esquema-interpretacao.js` e `public/js/dialog.js`.
+- Testes: `tests/correcoes.test.js` e `tests/dialog.test.js`.
+- Kit: `SeuZeValidacaoV2/scenarios-personas.cjs` e `SeuZeValidacaoV2/expectativas-eventos.json`.
+- Roteiro: a linha D12c da ficha manual em `scripts/homologar-v6-12.ps1`.
+
+| Teste ou cenário | Cobre |
+|---|---|
+| `D12c: palavras de continuidade não viram serviço, dia ou período pelo corretor` | Palavras protegidas, correções de serviço mantidas e frase de continuidade sem pedido. |
+| `D12c: continuação de pedido sem oferta não troca a área; outra área sem marca é troca implícita` | Continuidades, troca implícita, três formas explícitas, mesma área e esquema. |
+| `D12c: continuar depois da busca sem oferta mantém torneira, hidráulica e Rio dos Cedros` | Três frases de continuidade, o mesmo pedido e nenhum evento novo. |
+| `D12c: mudar só o horário ou a cidade preserva o serviço` | Sexta de manhã. Timbó com opções, ainda em rascunho e sem cobrança. |
+| `D12c: outro serviço sem marca de troca pede confirmação; manter preserva e trocar segue o caminho existente` | Os dois botões, manter e trocar com cidade e horário herdados. |
+| `D12c: troca explícita continua direta e a resposta por texto também confirma` | "Esquece a torneira…" e respostas "não" e "sim" digitadas. |
+| `D12c: com pedido já enviado, outro serviço continua abrindo pedido separado` | O pedido pendente permanece intacto. |
+| SIM-C10, `persona-c10-luciana` | Passo 2 sem cortina nem Marta e com a orientação. Passo 3 novo: "E a cortina?" e **Manter o atual**. Mesmo pedido, sem oferta, pedido ou cobrança novos, nos três motores. |
+| Navegador, `V6-12 revisão (motor, desktop claro / 360 × 640 escuro)` | Corretiva da revisão do valor em Chromium, Firefox e WebKit. Antes rodava só no Chromium. |
+
+As regressões a executar são:
+
+- SIM-C09, `persona-c09-eduardo` (Pinhais);
+- as suítes de diálogo, interpretação e correções;
+- os percursos de contratação, negociação e reserva;
+- a matriz de 40 casos.
+
+A expectativa de eventos de `persona-c10-luciana` passa de `sem_oferta` e `oferta_exibida` para apenas `sem_oferta`. A oferta exibida só existia por causa do defeito. O registro da V6-10 conserva o valor da época.
+
+**Limitação conhecida.** Um rascunho sem ofertas anteriores não é retomado depois de recarregar a página, porque a retomada só restaura rascunhos com ofertas. Depois da recarga, a mesma frase de continuidade pede o serviço de novo, sem inventar outro. O comportamento já existia antes da D12c e não mudou.
+
+**Critérios de aceite.**
+
+- Depois da busca sem oferta, a continuidade mantém torneira, hidráulica, Rio dos Cedros e o mesmo rascunho. Não aparecem cortina nem Marta.
+- Continuidade e mensagem ambígua não criam pedido enviado, reserva, cobrança ou oferta exibida.
+- "E a cortina?" mostra **Trocar o serviço** e **Manter o atual**. Manter preserva o pedido. Trocar cria o pedido de cortina com a cidade e o horário anteriores.
+- A troca explícita continua direta.
+- SIM-C09, os percursos de contratação, negociação e reserva e os 40 casos passam nos três motores sem regressão.
+
+**Situação.** Implementação e testes estão preparados na árvore de trabalho sobre `c2545eb`. O diagnóstico usou um script de reprodução avulso no Node local. Nenhuma suíte, jornada do kit ou verificação em navegador foi executada nesta preparação. Validação, commits e publicação ficam com Braian.
+
+## Candidato final e situação da publicação
+
+| Referência | Commit | Árvore `public/` | Situação |
+|---|---|---|---|
+| Homologada e publicada, com TM01 | `1454d91d9f1c9a598f045ef64b9388e0fdd6d3d6`. Tags `v6-12-homologacao` (`223435f`) e `v6-12-publico` (`1454d91`). | `81161b9993aeb59a5608d7666e77b136cdb1a6d3` | Homologação `v6-12-20261202-083433856`, com todos os códigos 0. Comparação HTTP `matched` em 02/12/2026 às 12h03 UTC, candidato `local-sha256-f4b62f15…`. Depois da reorganização do histórico, o commit e as tags ficaram fora da `main`. |
+| Equivalente na `main` | `77334efbd3b56fc1647f1901b3211cfedc8b0fe3` | `81161b99…` | Mesma árvore pública de `1454d91`. |
+| Corretiva da revisão do valor | `37d9ed6104545bd7017a8f1d119f5dc231dde926`, manifesto em `c2545eb4161cf6f544416c320d81f746245bf90b` | `c80524996427c12d038bf4bac39da315680c31d6` | Candidato `local-sha256-5341e9a8…`, 71 arquivos, 1.763.943 bytes. Foi substituída pelo candidato final antes de ser homologada ou publicada. |
+| Candidato final, com D12c | Commit a criar sobre `c2545eb` | Prevista `938fcaa210ef3dc04ec15a285065ad4683af149b` | Previsão: 71 arquivos, 1.769.553 bytes, candidato `local-sha256-0b7e34cdd002bf120d6cfc5bbad2fdb63bd9faebb7a6a2c982fe147306b4cd32`. Faltam commit, manifesto, homologação e publicação. |
+
+Os valores previstos foram calculados sobre os bytes da árvore de trabalho, pela mesma regra do gerador. Se `public/` não mudar antes do commit, o gerador produz os mesmos valores. O `candidateId` não depende do SHA. Só a forma exportada de `js/versao.js` carrega o SHA abreviado.
+
+**Registro.** O primeiro commit leva aplicação, testes, kit, roteiro e documentos. O manifesto é gerado para esse commit num arquivo novo e registrado num segundo commit, que não muda `public/`. Na raiz do checkout, depois do primeiro commit:
+
+```powershell
+$v12Fonte = (git rev-parse HEAD).Trim()
+$v12Novo = Join-Path ([IO.Path]::GetTempPath()) ("seuze-v6-" + [guid]::NewGuid() + ".json")
+node .\scripts\gerar-referencia-v6.cjs $v12Fonte $v12Novo
+if ($LASTEXITCODE -ne 0) { throw "Falha na geração, código $LASTEXITCODE" }
+$v12Manifesto = Get-Content -Raw -Encoding utf8 -LiteralPath $v12Novo | ConvertFrom-Json
+if ($v12Manifesto.sourceCommit -ne $v12Fonte) { throw 'O manifesto não aponta para o HEAD.' }
+if ($v12Manifesto.sourceTree -ne (git rev-parse 'HEAD:public').Trim()) { throw 'A árvore pública diverge.' }
+Copy-Item -LiteralPath $v12Novo -Destination .\SeuZeValidacaoV2\reference-build-v6.json
+$v12Manifesto | Select-Object sourceCommit,sourceTree,candidateId,fileCount,totalBytes | Format-List
+```
+
+**Publicação no PythonAnywhere.** Só depois da homologação aprovada, do push dos dois commits e da autorização de Braian. Os blocos abaixo rodam num console Bash do PythonAnywhere.
+
+- O destino é o padrão do script, `~/seuze-publicado`. Confira antes, em **Web → Static files**, que a URL `/` aponta para essa pasta. Se apontar para outra, pare.
+- O script recusa um checkout com commits locais fora da `origin/main`. Isso acontece com uma cópia anterior à reorganização do histórico. O alinhamento abaixo guarda essa ponta numa branch de backup local, mantém a verificação de ancestralidade do script e só roda com a árvore limpa.
+
+1. Localizar o checkout e conferir o estado. O critério é exatamente um caminho impresso, branch `main` e nenhuma alteração rastreada.
+
+```bash
+SEUZE_SCRIPTS="$(find "$HOME" -maxdepth 4 -type f -path '*/scripts/publicar.sh' 2>/dev/null)"; printf '%s\n' "$SEUZE_SCRIPTS"
+[ "$(printf '%s\n' "$SEUZE_SCRIPTS" | grep -c .)" -eq 1 ] && SEUZE_REPO="$(cd "$(dirname "$SEUZE_SCRIPTS")/.." && pwd -P)" && echo "Checkout: $SEUZE_REPO"
+cd "${SEUZE_REPO:?Checkout não identificado: pare e confira}" && git rev-parse --abbrev-ref HEAD && git status --short --untracked-files=no && git fetch origin && git rev-parse HEAD origin/main && git rev-list --left-right --count origin/main...main
+```
+
+2. Alinhar a `main` local à `origin/main`, preservando a ponta anterior. O critério é ver a branch de backup criada e `main` igual a `origin/main` no final.
+
+```bash
+cd "${SEUZE_REPO:?Checkout não identificado}" && [ "$(git rev-parse --abbrev-ref HEAD)" = main ] && [ -z "$(git status --porcelain --untracked-files=no)" ] && SEUZE_BACKUP="backup/main-antes-v6-12-final-$(date +%Y%m%d-%H%M%S)" && git branch "$SEUZE_BACKUP" main && echo "Backup: $SEUZE_BACKUP $(git rev-parse "$SEUZE_BACKUP")" && git switch -C main origin/main && git rev-parse main origin/main
+```
+
+3. Conferir o candidato e a publicação em uso. O critério é ancestral `sim`, `public` igual `sim` e o mesmo `candidateId` da homologação aprovada. A pasta atual deve ter a marca `seuze-publicado` e a versão `1454d91`.
+
+```bash
+cd "${SEUZE_REPO:?Checkout não identificado}" && SEUZE_FONTE="$(python3 -c "import json;print(json.load(open('SeuZeValidacaoV2/reference-build-v6.json',encoding='utf-8'))['sourceCommit'])")" && echo "Fonte: $SEUZE_FONTE"
+python3 -c "import json;d=json.load(open('SeuZeValidacaoV2/reference-build-v6.json',encoding='utf-8'));print(d['sourceTree'],d['candidateId'],d['fileCount'],d['totalBytes'])"
+git merge-base --is-ancestor "$SEUZE_FONTE" origin/main && echo "ancestral: sim"; [ "$(git rev-parse "$SEUZE_FONTE:public")" = "$(git rev-parse origin/main:public)" ] && echo "public igual: sim"
+cat "$HOME/seuze-publicado/.publicado-pelo-script"; grep -o "[0-9a-f]\{7\}" "$HOME/seuze-publicado/js/versao.js" | head -n 1; ls -ld "$HOME/seuze-publicado" "$HOME/seuze-publicado.anterior" 2>&1
+```
+
+4. Publicar e conferir os arquivos. O critério é a linha "Publicado:" com o SHA abreviado da fonte, `SHA256SUMS: ok` e 71 linhas no inventário. Depois, use **Reload** na aba **Web**.
+
+```bash
+cd "${SEUZE_REPO:?Checkout não identificado}" && SEUZE_COMMIT_PUBLICO="$(python3 -c "import json;print(json.load(open('SeuZeValidacaoV2/reference-build-v6.json',encoding='utf-8'))['sourceCommit'])")" bash scripts/publicar.sh
+(cd "$HOME/seuze-publicado" && sha256sum --check --quiet SHA256SUMS && echo "SHA256SUMS: ok"); grep -c . "$HOME/seuze-publicado/SHA256SUMS"
+```
+
+5. Na máquina Windows, rode a [comparação por GET](#publicação-existente) numa pasta nova. O critério é saída 0, `matched` e `verifiedCandidateId` igual ao `candidateId` do manifesto. Abra também em janela privada e faça o percurso curto.
+
+**Restauração.** O script guardou a versão anterior em `~/seuze-publicado.anterior` e imprimiu esse caminho. Em **Web → Static files**, aponte a URL `/` para essa pasta e use **Reload**.
+
+- Para conferir, rode a comparação por GET numa pasta nova. O resultado esperado é `mismatch` contra o manifesto final. Os hashes observados devem ser iguais aos da coleta `test-results\gravacao-personas-20261202-090100904\publicacao-depois\publicacao.json`.
+- Não use `bash scripts/publicar.sh` com `1454d91` para restaurar. O commit está fora da `origin/main` e o script recusa, como previsto.
+- Uma restauração de arquivos mantém o IndexedDB do navegador.
+
 ## Identidade e congelamento
+
+> Registro do candidato `1454d91`, homologado e publicado em 02/12/2026. A identidade do candidato atual está em [Candidato final e situação da publicação](#candidato-final-e-situação-da-publicação).
 
 O [manifesto da referência V6](../SeuZeValidacaoV2/reference-build-v6.json) identifica **71 arquivos e 1.754.546 bytes** antes da substituição Git. O candidato local é `local-sha256-f4b62f1539b9261caf93985a46294864e2cc9a44d5075b9a449f5fcb4a987187`. É o SHA-256 do JSON compacto dos pares ordenados de caminho e SHA-256 de conteúdo. O commit local da aplicação e das regressões é `1454d91d9f1c9a598f045ef64b9388e0fdd6d3d6`, com árvore `public/` em `81161b9993aeb59a5608d7666e77b136cdb1a6d3`. O manifesto foi gerado depois desse commit em 02/12/2026.
 
@@ -221,9 +356,11 @@ if (Test-Path -LiteralPath (Join-Path $v12SaidaHttp 'publicacao.json')) {
 
 **Somente para B, depois da homologação e da autorização.** Usar a aplicação existente no PythonAnywhere. Conferir na aba **Web → Static files** o caminho efetivamente servido, o destino configurado do script e a cópia recuperável da versão em uso. Guardar o mapeamento e a versão anterior antes da troca. Quando o destino já é gerido pelo script, a troca mantém a versão que estava ativa em `.anterior`. Se for um destino legado não marcado, preservar a pasta anterior e validar a restauração antes de qualquer alteração de mapeamento. Não executar a operação em uma pasta não reconhecida.
 
-No console Bash usado pelo procedimento existente, a partir de um checkout limpo em `main` com a versão revisada de `scripts/publicar.sh` disponível e autorizada, o comando de preparação/troca é o seguinte. Conserve o `SEUZE_DESTINO` aprovado para a instalação atual. O script usa apenas a subárvore pública do SHA registrado e escreve o inventário na cópia publicada. O fechamento desta tarefa não envia a ferramenta para o servidor.
+No console Bash usado pelo procedimento existente, a partir de um checkout limpo em `main` com a versão revisada de `scripts/publicar.sh` disponível e autorizada, o comando de preparação/troca da época foi o seguinte. Conserve o `SEUZE_DESTINO` aprovado para a instalação atual. O script usa apenas a subárvore pública do SHA registrado e escreve o inventário na cópia publicada. O fechamento desta tarefa não envia a ferramenta para o servidor.
 
-```bash
+> **Registro histórico, não execute.** O `1454d91` saiu da história de `origin/main` com a reorganização do histórico, e o script recusa esse SHA. Para o candidato final, use o [procedimento atual](#candidato-final-e-situação-da-publicação), que lê o SHA do manifesto.
+
+```text
 SEUZE_COMMIT_PUBLICO=1454d91d9f1c9a598f045ef64b9388e0fdd6d3d6 bash scripts/publicar.sh
 ```
 
@@ -243,7 +380,7 @@ Abra o [Seu Zé](https://zetech.pythonanywhere.com/) em uma janela privada. A de
 
 Preencha `manual/inspecao.csv` na pasta da homologação. Use uma linha por item e equipamento, indicando data, URL local ou pública, aparelho, sistema, navegador e versão, tema, dimensões conhecidas, tecnologia assistiva efetivamente usada, observado, resultado e caminho de captura. Valores possíveis incluem **aprovado**, **parcial**, **falhou**, **indisponível** e **pendente**.
 
-A ficha já inclui duas linhas TM01, uma para Bruno e Elias até a avaliação e outra para recusa, mediação e aceite das partes. Use o protocolo e as capturas de cada rodada nas respectivas linhas.
+A ficha já inclui duas linhas TM01, uma para Bruno e Elias até a avaliação e outra para recusa, mediação e aceite das partes. Use o protocolo e as capturas de cada rodada nas respectivas linhas. A ficha traz também uma linha para a revisão do valor de Bruno e Joana, com o [roteiro manual próprio](consolidacao-v6-12-revisao-valor.md#roteiro-manual), e uma para a D12c, com o item abaixo.
 
 - [ ] Abrir a publicação em sessão limpa, observar entrada, imagens e avatar, nome e perfil dos dois canais, recursos quebrados, carregamento e controle de reinício.
 - [ ] Testar claro e escuro, tela pequena, rolagem até a última ação, abertura/fechamento de formulários, mensagem de erro, foco visível, Tab, Shift+Tab e Esc. Recarregar e retomar o mesmo pedido. Inspecionar o aviso de simulação e o acesso à privacidade.
@@ -252,6 +389,7 @@ A ficha já inclui duas linhas TM01, uma para Bruno e Elias até a avaliação e
 - [ ] Conferir cadastro/recuperação e retomada na conta correta, plano gratuito/Pro, contestação, protocolo, revisão pela contraparte e indicadores da Operação.
 - [ ] **TM01 · Bruno e Elias.** Em sessão local isolada, carregue **Cliente novo com cadastro** e selecione modo **Moderado**. O cenário começa em 02/12/2026, quarta-feira às 10h. Substitua a mensagem preenchida pelo pedido de instalação de prateleira em Caxias do Sul, amanhã à tarde. Escolha Elias e conclua o cadastro fictício de Bruno. Aceite o pedido como Elias, negocie **R$ 170** como Bruno, aceite a proposta como Elias e confirme o sinal de **R$ 34** como Bruno. Avance para depois do serviço. Como Elias, toque em **Concluí → Outro valor**, informe **R$ 200** de mão de obra e acrescente **R$ 60** de materiais fora da composição original. Como Bruno, toque em **Confirmar realização**, recarregue, toque em **Solicitar revisão**, que abre o formulário, e use **Enviar solicitação**. Verifique que o saldo segue bloqueado. Como Elias, confira **Corrigir valor** e **Justificar valor**. Na revisão justificando R$ 260, compare acordo original, rubricas, total, sinal e **R$ 226** de saldo, e aceite as condições da revisão vigente como Bruno. Pague no simulador, acompanhe a liquidação, recarregue e avalie. Confira na Operação e na conversa os **R$ 30** de comissão, os **R$ 230** de repasse total e a ausência de duplicidade de conclusão, sinal, saldo, comissão ou repasse. Registre os valores observados e o protocolo. Se a sessão original da V6-11 estiver disponível, faça o reteste de retomada numa cópia preservada.
 - [ ] **TM01 · Recusa e mediação.** Em outra rodada, recuse a revisão, guarde o protocolo e confira a pausa da cobrança. Proponha uma revisão na Operação. Verifique a exigência de aceite de Elias e de Bruno antes de liberar a cobrança. Em um percurso de recusa, confirme que o sinal permanece e que a ocorrência pode voltar à mediação.
+- [ ] **D12c · Luciana.** Em rodada própria, carregue **Cliente novo com cadastro** em **Cenários de teste** e use o modo **Moderado**. Em **Menu de Demonstração → Conversar como → Cliente → Trocar conta**, escolha **Helena Martins** e envie "Minha torneira está pingando em Rio dos Cedros, amanhã à tarde.". Depois da resposta sem oferta, envie "O conserto continua em Rio dos Cedros. O que posso fazer?". Confira a torneira em Rio dos Cedros e a mensagem de que nada foi cobrado. Não podem aparecer cortina nem Marta. Envie "E a cortina?", toque em **Manter o atual** e confira o pedido mantido. Em outra rodada, compare com "Esquece a torneira, quero instalar uma cortina.", que troca direto.
 - [ ] Em aparelho físico disponível, anotar teclado virtual, orientação, rolagem, zoom e eventuais recursos utilizados, como VoiceOver ou TalkBack. Registrar equipamento indisponível e viewport simulado com essas classificações. Uma inspeção estática ou automatizada não registra uso de tecnologia assistiva.
 
 Os viewports programados são 360 × 640, 375 × 812, 412 × 915 e 1280 × 860 em uma distribuição de temas. A inspeção visual e a demonstração da banca complementam essa amostra. A repetição manual dos 40 roteiros é dispensável.

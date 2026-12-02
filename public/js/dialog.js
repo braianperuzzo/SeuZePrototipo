@@ -1365,6 +1365,43 @@
     mensagemOpcoes(ctx, pedido, resultado, cabecalho, opcoes.retomada);
   }
 
+  /*
+   * D12c: depois de uma busca sem oferta, a continuidade ("o conserto
+   * continua em Rio dos Cedros, o que posso fazer?") mantém serviço, cidade e
+   * horário e diz o que a pessoa pode fazer. A cobertura vem do cadastro.
+   * Não cria pedido, reserva ou cobrança nem registra outro sem_oferta.
+   */
+  function orientarSemOferta(ctx, pedido, prefixo = "") {
+    const estado = fluxo(ctx, pedido);
+    const regiao = regiaoDe(ctx, pedido.regiao);
+    const categoria = ctx.catalogo.categorias[pedido.categoria];
+    const inicio = `${prefixo}Seu pedido continua ${paraProblema(ctx, pedido)}${regiao ? ` ${lugarDe(ctx, pedido)}` : ""}, ${quandoTexto(ctx, pedido)}. Ainda não enviei a ninguém e nada foi cobrado.`;
+    const cobre = (id) => ctx.lista.some((item) => item.ativo !== false && item.categoria === pedido.categoria && item.regioes.includes(id));
+    if (regiao && categoria && !cobre(pedido.regiao)) {
+      const juntar = (lista) => (lista.length > 1 ? `${lista.slice(0, -1).join(", ")} e ${lista[lista.length - 1]}` : lista[0]);
+      const outras = ctx.catalogo.regioesDoRecorte(regiao.recorte).filter((id) => id !== pedido.regiao && cobre(id)).map((id) => regiaoDe(ctx, id).nome);
+      const vizinhas = outras.length ? ` Na mesma região, há profissionais de ${categoria.minuscula} cadastrados em ${juntar(outras)}, com vaga conforme a agenda.` : "";
+      zeBotoes(ctx, `${inicio} Por enquanto, não tenho profissional de ${categoria.minuscula} cadastrado ${regiao.em}, então outro dia ou horário não muda o resultado.${vizinhas} Se o serviço for em outra cidade, me diga qual. Se preferir, fale com a equipe da ZeTech.`, [
+        { titulo: "Falar com a equipe", comando: { tipo: "falar_equipe" } },
+      ], null);
+      return;
+    }
+    const alternativas = agenda.alternativas(pedido, contextoAgenda(ctx, { excluir: [...estado.excluir] }));
+    if (alternativas.length) {
+      zeBotoes(ctx, `${inicio} Não achei horário livre nesse período. Toque num destes horários ou escreva outro dia.`, alternativas.map((alternativa) => ({
+        titulo: alternativa.titulo.slice(0, LIMITES.TITULO_BOTAO), comando: { tipo: "alternativa", dia: alternativa.dia, periodo: alternativa.periodo },
+      })), vinculoPedido(pedido, ["draft", "declined"]));
+      return;
+    }
+    ze(ctx, `${inicio} Nos próximos dias também não tenho horário nessa região. Você pode escrever outro dia ou outra cidade.`);
+  }
+
+  // Sem oferta, repetir o serviço ou a cidade não altera o pedido: a resposta é a orientação.
+  function jaEstaAssim(ctx, pedido) {
+    if (pedido.estado === "draft" && fluxo(ctx, pedido).etapa === "sem_opcoes") orientarSemOferta(ctx, pedido);
+    else ze(ctx, "Isso já está assim no pedido.");
+  }
+
   // Detalhes de um profissional, a pedido do cliente (até 6 linhas, com o botão de pedir).
   function detalhes(ctx, pedido, profissionalId) {
     const item = pessoa(ctx, profissionalId);
@@ -2857,7 +2894,7 @@
       const etapa = fluxo(ctx, pedido).etapa;
       if (["opcoes", "sem_opcoes"].includes(etapa)) {
         if (fluxo(ctx, pedido).opcoes.length) mensagemOpcoes(ctx, pedido, fluxo(ctx, pedido).opcoes);
-        else ze(ctx, REFORMULACOES.sem_opcoes);
+        else orientarSemOferta(ctx, pedido);
         return;
       }
       if (["escolhido", "enviado"].includes(etapa)) return;
@@ -2923,6 +2960,10 @@
         return;
       }
       naoEntendido(ctx);
+      return;
+    }
+    if (analise.interpretacao.trocaImplicita && pedido.estado === "draft") {
+      confirmarTrocaDeServico(ctx, pedido, analise);
       return;
     }
     if (analise.interpretacao.mudancaDeAssunto) {
@@ -3017,6 +3058,29 @@
     receberProblema(ctx, novo, analise, false, `Certo, deixei ${antes} de lado${agora && agora !== antes ? `; agora é ${agora}` : ""}. `);
   }
 
+  /*
+   * D12c: outra área citada sem "esquece", "em vez de" ou "na verdade" não
+   * substitui o rascunho em silêncio. Guarda só os campos estruturados e
+   * pergunta. Nada é enviado, reservado ou cobrado até a resposta.
+   */
+  function confirmarTrocaDeServico(ctx, pedido, analise) {
+    const campos = analise.campos;
+    const token = novoToken(ctx);
+    ctx.s.confirmacao = { tipo: "trocar_servico", token, pedidoId: pedido.id, versao: pedido.versao, estado: pedido.estado, campos };
+    const novo = NOME_CURTO[campos.problemaId] || `o serviço de ${ctx.catalogo.categorias[campos.categoria].minuscula}`;
+    const lugar = pedido.regiao ? ` ${lugarDe(ctx, pedido)}` : "";
+    zeBotoes(ctx, `Seu pedido atual é ${paraProblema(ctx, pedido)}${lugar}. Você quer trocar para ${novo} ou manter o pedido atual?`, [
+      { titulo: "Trocar o serviço", comando: { tipo: "confirmacao", aceitar: true } },
+      { titulo: "Manter o atual", comando: { tipo: "confirmacao", aceitar: false } },
+    ], vinculoPedido(pedido, [pedido.estado], { confirmacao: token }));
+  }
+
+  // Troca confirmada: mesmo caminho de "esquece a torneira, agora é a cortina", a partir dos campos guardados.
+  function trocarServicoConfirmado(ctx, pedido, campos) {
+    const referencias = { profissionalAnterior: null, enderecoSalvo: false, pedidoAnterior: null, pronome: null };
+    mudarDeAssunto(ctx, pedido, { campos, interpretacao: { pedidos: [{}], referencias, confiancaProblema: campos.problemaId ? 1 : 0 }, tipos: [] });
+  }
+
   function etapaDraft(ctx, pedido, analise) {
     const estado = fluxo(ctx, pedido);
     const etapa = estado.etapa;
@@ -3035,6 +3099,11 @@
       }
       if (intencao === "sim" && estado.opcoes.length) {
         mensagemOpcoes(ctx, pedido, estado.opcoes);
+        return;
+      }
+      // D12c: "e agora?", "o que posso fazer?" depois da busca sem oferta.
+      if (etapa === "sem_opcoes") {
+        orientarSemOferta(ctx, pedido);
         return;
       }
       naoEntendido(ctx);
@@ -3172,7 +3241,7 @@
   function alterarPedido(ctx, pedido, campos) {
     const patch = patchDeCampos(pedido, campos, { correcao: true });
     if (!Object.keys(patch).length) {
-      ze(ctx, "Isso já está assim no pedido.");
+      jaEstaAssim(ctx, pedido);
       return;
     }
     if (enviadoAoProfissional(pedido) && !exigir(ctx, "remarcar", { tipo: "alterar_campos", pedidoId: pedido.id, campos: camposParaComando(campos) }, pedido)) return;
@@ -3186,7 +3255,7 @@
     const item = pessoa(ctx, pedido.profissionalId);
     switch (resultado.efeito) {
       case "sem_mudanca":
-        ze(ctx, "Isso já está assim no pedido.");
+        jaEstaAssim(ctx, pedido);
         return;
       case "bloqueado":
         intencaoAlterar(ctx, { campos: { preferencia: {} } });
@@ -3542,6 +3611,13 @@
       case "trocar":
         if (aceitar) trocar(ctx, pedido, true);
         else ze(ctx, `Tudo bem, mantive como está. ${fraseStatus(ctx)}`);
+        return;
+      case "trocar_servico":
+        if (aceitar) trocarServicoConfirmado(ctx, pedido, confirmacao.campos);
+        else {
+          ze(ctx, `Tudo bem, mantive o pedido ${paraProblema(ctx, pedido)}${pedido.regiao ? ` ${lugarDe(ctx, pedido)}` : ""}.`);
+          retomar(ctx, true);
+        }
         return;
       case "novo":
         if (aceitar) {

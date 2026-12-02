@@ -38,6 +38,7 @@
       correcoes: [],
       ambiguidades: [],
       mudancaDeAssunto: false,
+      trocaImplicita: false,
       faltando: [...FALTANDO],
       confianca: 0,
       confiancaProblema: 0,
@@ -110,6 +111,7 @@
     if (!Array.isArray(saida.ambiguidades) || saida.ambiguidades.some((item) => !item || !CAMPOS_AMBIGUIDADE.includes(item.campo)
       || !Array.isArray(item.opcoes) || item.opcoes.length > 10 || item.opcoes.some((opcao) => typeof opcao !== "string" || !ID.test(opcao)))) lista.push("ambiguidades inválidas");
     if (typeof saida.mudancaDeAssunto !== "boolean") lista.push("mudancaDeAssunto inválido");
+    if (!nuloOu(saida.trocaImplicita, (valor) => typeof valor === "boolean")) lista.push("trocaImplicita inválida");
     if (!Array.isArray(saida.faltando) || saida.faltando.some((item) => !FALTANDO.includes(item))) lista.push("faltando inválido");
     if (!numero01(saida.confianca)) lista.push("confianca fora de 0 a 1");
     if (!nuloOu(saida.valor, (valor) => Number.isInteger(valor) && valor >= 0 && valor <= 100000)) lista.push("valor inválido");

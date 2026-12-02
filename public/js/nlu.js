@@ -49,7 +49,9 @@
     + "resolver resolve resolvido precisava chegando chegou ligando ligar ligou aparece apareceu mandei mandou falei falou "
     + "disse comprei fiquei esperando trabalhar cadastro cadastrar avaliado avaliada avaliados avaliadas "
     + "volta voltar ferido ferida feridos feridas machucado machucada choque sinto sente forte fogao cuidado perigo "
-    + "sentir gelo pouca pouco tanto conta certo ponto pontos lugar lugares mesma vamos manda falta faltando").split(" "));
+    + "sentir gelo pouca pouco tanto conta certo ponto pontos lugar lugares mesma vamos manda falta faltando "
+    // D12c: continuidade da conversa. "continua" virava "cortina", "seguindo" virava "segunda" e "certinho" virava "cedinho".
+    + "continua continuam continue continuando seguindo seguimos sigo aguardando aguardo conversa conversar certinho").split(" "));
 
   // Também nunca corrigidas: serviços que não atendemos (C5), bairros fictícios e cidades reais.
   const PROTEGIDAS = (() => {

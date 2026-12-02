@@ -56,9 +56,9 @@ A contestação antes da confirmação (**Tem algo errado**, **Serviço incomple
 | `V6-12 revisão: Joana justifica R$ 450, Bruno aceita, paga R$ 420 e a Joana recebe R$ 405` | Percurso de referência com sinal de R$ 30, comissão de R$ 45, aceite repetido e contagem de eventos. |
 | `V6-12 revisão: Tem algo errado continua sendo contestação antes da confirmação` | Contestação anterior à confirmação. |
 | `D1: fechamento com material guarda a composição sem criar cobrança ou comissão` | Ajustado ao novo rótulo e à nova mensagem. |
-| `V6-12 revisão (desktop claro / 360 × 640 escuro): …` | Foco inicial e devolvido, ausência de **Voltar**, fechamento, reabertura e envio pelo teclado, erro acessível, recarga, resposta da profissional, aceite e cobrança. O cenário de navegador não tem sinal; o caso com sinal está no teste Node. |
+| `V6-12 revisão (motor, desktop claro / 360 × 640 escuro): …`, em Chromium, Firefox e WebKit | Foco inicial e devolvido, ausência de **Voltar**, fechamento, reabertura e envio pelo teclado, erro acessível, recarga, resposta da profissional, aceite e cobrança. O cenário de navegador não tem sinal; o caso com sinal está no teste Node. |
 
-Na preparação, as rodadas dirigidas Node e a do navegador Chromium passaram no ambiente local. A suíte Node completa teve uma única falha esperada, `tests/publicar.test.js`, porque o manifesto V6 ainda descreve os bytes públicos anteriores. A correspondência volta com a regeneração do manifesto depois do commit, pelo gerador existente. Suítes completas, outros motores, matriz, verificador e inspeção manual ficam com Braian.
+Na preparação, as rodadas dirigidas Node e a do navegador Chromium passaram no ambiente local. A suíte Node completa teve uma única falha esperada, `tests/publicar.test.js`, porque o manifesto V6 ainda descreve os bytes públicos anteriores. A correspondência volta com a regeneração do manifesto depois do commit, pelo gerador existente. Suítes completas, outros motores, matriz, verificador e inspeção manual ficam com Braian. No fechamento D12c, o teste de navegador passou a cobrir os três motores, sem execução nesta preparação.
 
 ## Critérios de aceite
 
@@ -88,20 +88,15 @@ Use janela privada e uma rodada própria. O avanço de horário usa o relógio d
 
 ## Publicação e manifesto
 
-Nada foi publicado. A versão pública continua a anterior. A corretiva muda bytes públicos e só deve ser publicada depois da validação e da autorização de Braian.
+Nada foi publicado. A versão pública continua a referência `1454d91`, com TM01. A corretiva muda bytes públicos e só deve ser publicada depois da validação e da autorização de Braian.
 
-1. Registrar a corretiva num commit próprio e obter o SHA.
-2. Gerar o manifesto para esse SHA com `scripts/gerar-referencia-v6.cjs` num arquivo novo e substituir `SeuZeValidacaoV2/reference-build-v6.json` num segundo commit. O `candidateId` vem do gerador; o roteiro de homologação o lê do manifesto.
-3. Executar a homologação de duas janelas contra o candidato local.
-4. Com autorização, no PythonAnywhere: `SEUZE_COMMIT_PUBLICO=<SHA> bash scripts/publicar.sh`, `sha256sum --check SHA256SUMS`, **Reload** e comparação por GET com `comparar-publicacao.cjs`.
-5. Restauração pela cópia `.anterior` em **Static files**, como na [publicação existente](consolidacao-v6-12.md#publicação-existente).
+A corretiva foi registrada em `37d9ed6104545bd7017a8f1d119f5dc231dde926`. O manifesto gerado para esse commit entrou em `c2545eb4161cf6f544416c320d81f746245bf90b`, com 71 arquivos, 1.763.943 bytes e candidato `local-sha256-5341e9a82104aadee70bafc0333fad375c4a416b8e8b7473a12adba168fc181a`. Uma nova geração estática para `37d9ed6` reproduziu o arquivo byte a byte.
 
-A comparação HTTP só vale contra o manifesto regenerado. A referência anterior descreve outra árvore pública.
+A correção D12c muda outros quatro arquivos públicos e substitui esse candidato antes da homologação. A homologação e a publicação valem para o candidato final, que reúne a corretiva e a D12c. Registro, manifesto, publicação e restauração estão em [Candidato final e situação da publicação](consolidacao-v6-12.md#candidato-final-e-situação-da-publicação). Para publicar, nenhum comando usa `37d9ed6`: o SHA vem do manifesto vigente.
 
 ## Pendências
 
-- Execução das suítes completas, do navegador nos três motores, da matriz e do verificador.
-- Regeneração do manifesto após o commit.
+- Execução das suítes completas, do navegador nos três motores, da matriz e do verificador, no candidato final.
 - Inspeção manual em aparelhos e com tecnologia assistiva.
 - Decisão sobre a abertura direta para o profissional, mantida em duas etapas.
 

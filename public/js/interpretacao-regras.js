@@ -19,7 +19,7 @@
   const nlu = dep("nlu", "./nlu.js");
   const localizacao = dep("localizacao", "./negocio/localizacao.js");
 
-  const MARCA_TROCA = /\b(esquece|esquecer|deixa|nao e mais|em vez d|ao inves d|pensando bem|muda tudo|mudei de ideia|cancela (essa|esse|a|o) (busca|pedido)|nao quero mais|na verdade o problema|prefiro resolver|melhor trocar)\b/;
+  const MARCA_TROCA = /\b(esquece|esquecer|deixa|nao e mais|em vez d[aoe]s?|ao inves d[aoe]s?|pensando bem|muda tudo|mudei de ideia|cancela (essa|esse|a|o) (busca|pedido)|nao quero mais|na verdade o problema|prefiro resolver|melhor trocar)\b/;
   const MARCA_NOVO = /\b(tambem|outra coisa|mais uma coisa|aproveitando|alem disso)\b/;
   const REF_PESSOA = /\b(mesm[oa] (profissional|encanador\w*|eletricista\w*|montador\w*|pessoa|moca|moco|rapaz|cara|tecnic[oa]|senhor\w*)|(o|a) mesm[oa] (da|de|do) (ultima vez|antes|sempre|mes passado)|aquel[ea] (profissional|encanador\w*|eletricista|montador\w*|moca|moco|rapaz|cara|senhor\w*|pessoa)|(a|o) (moca|moco|rapaz|cara|pessoa|profissional|senhor\w*|encanador\w*|eletricista|montador\w*) que (veio|fez|montou|consertou|arrumou|instalou|trocou|atendeu|esteve))\b/;
   const REF_COM_NOME = /\b(de novo|novamente|outra vez|da ultima vez|chama|chamar|quero|queria|pode voltar|volta|voltar)\b/;
@@ -228,6 +228,9 @@
         else mudancaDeAssunto = true;
       }
     }
+    // D12c: outra área sem marca de troca ou de correção é troca implícita. A orquestração confirma antes de trocar um rascunho.
+    const trocaImplicita = mudancaDeAssunto && !troca && !campos.correcao
+      && Boolean(novo && novo.categoria && atual && atual.categoria && novo.categoria !== atual.categoria);
     if (atual && !mudancaDeAssunto && !novoPedido) {
       const antes = atual.quando || {};
       // Só é correção quando o campo já tinha valor; preencher um campo vazio é resposta, não correção.
@@ -305,6 +308,7 @@
       correcoes,
       ambiguidades,
       mudancaDeAssunto,
+      trocaImplicita,
       faltando,
       confianca: itens.length ? confiancaProblema : intencoes[0].confianca,
       confiancaProblema,
