@@ -3,13 +3,13 @@
   "release": "V6-12",
   "referenceDate": "2026-12-02",
   "repository": "https://github.com/braianperuzzo/SeuZePrototipo",
-  "sourceCommit": "37d9ed6104545bd7017a8f1d119f5dc231dde926",
-  "sourceTree": "c80524996427c12d038bf4bac39da315680c31d6",
+  "sourceCommit": "28e638a395696e1f61a4922a678004756fd3fcd1",
+  "sourceTree": "938fcaa210ef3dc04ec15a285065ad4683af149b",
   "sourceSubtree": "public/",
-  "sourceCommitDate": "2026-12-02T10:00:39-03:00",
-  "candidateId": "local-sha256-5341e9a82104aadee70bafc0333fad375c4a416b8e8b7473a12adba168fc181a",
+  "sourceCommitDate": "2026-12-02T11:14:59-03:00",
+  "candidateId": "local-sha256-0b7e34cdd002bf120d6cfc5bbad2fdb63bd9faebb7a6a2c982fe147306b4cd32",
   "fileCount": 71,
-  "totalBytes": 1763943,
+  "totalBytes": 1769553,
   "scope": "Candidato V6-12. Inventário de public/ no commit indicado. A raiz serve index.html. A única substituição prevista é export-subst em js/versao.js.",
   "files": [
     {
@@ -234,13 +234,13 @@
     },
     {
       "path": "js/dialog.js",
-      "size": 341769,
-      "sha256": "fe745e06f2f251fc30d9aee45e2e19dfce635d3066401750e6325be79629ada9"
+      "size": 346631,
+      "sha256": "3c930ea2aa995d4e430172553c143f33bcf63e223758a0151c57a5b4e7acff6a"
     },
     {
       "path": "js/esquema-interpretacao.js",
-      "size": 8690,
-      "sha256": "b1f1e74f9e13b1cebfd342c1ea7aff68d010ac0adf0514a04ad7243792a52d92"
+      "size": 8837,
+      "sha256": "d23ea28642803d06fd72a864599107546c984059b3de9c09112f4f1b722de346"
     },
     {
       "path": "js/flows.js",
@@ -249,8 +249,8 @@
     },
     {
       "path": "js/interpretacao-regras.js",
-      "size": 19719,
-      "sha256": "9fe27c18d9a15ff7f98c6692a1f3c10d0345c45652be0fd42e5337c7ab4edd14"
+      "size": 20074,
+      "sha256": "3f057a6389885008334b0b6457a4842d11d8f13a604597435858244bde7ca7d3"
     },
     {
       "path": "js/interpretacao.js",
@@ -304,8 +304,8 @@
     },
     {
       "path": "js/nlu.js",
-      "size": 55249,
-      "sha256": "b9d968663e34871e2b71e38ca6ad3488387c92cd0bd31a02b0ddd128741eb84d"
+      "size": 55495,
+      "sha256": "150473b2433ec4eceb3950a6c661ff8e0e3b00e8a3201cd4d3c7f66e0db2f147"
     },
     {
       "path": "js/pedidos.js",
@@ -375,7 +375,7 @@
         {
           "form": "git-archive-substitution",
           "size": 180,
-          "sha256": "40fbd435a11fade7d2609ef2123dcbcdbee082e9d395716432e7cecaab1b9862"
+          "sha256": "be9ab33a2f8dab232ba89541a1c96cee61cfcdb6ed9910faeda61c387262b5a7"
         }
       ]
     }
