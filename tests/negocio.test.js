@@ -451,10 +451,11 @@ test("R37: funil por pedidos distintos com denominadores explícitos; seed e coo
 
 test("A11: CSV por lista positiva, pseudônimos, fórmulas neutralizadas e sem dados pessoais", () => {
   const sessao = { rodada: { runId: "R0007", scenarioId: "principal", participante: "humano" } };
-  eventos.registrar(sessao, { tipo: "pedido_criado", pedidoId: "P1", persona: "=cmd|' /C calc'!A0", municipioId: "4218202", valor: 19000 });
-  const csv = eventos.exportarCsv(sessao, { build: "abc123" });
+  eventos.registrar(sessao, { tipo: "pedido_criado", pedidoId: "P1", persona: "=cmd|' /C calc'!A0", municipioId: "4218202", valor: 19000, build: "abc123" });
+  const csv = eventos.exportarCsv(sessao);
   const [cabecalho, linha] = csv.replace(/^﻿/, "").trim().split("\r\n");
   assert.equal(cabecalho, eventos.COLUNAS.join(","));
+  assert.match(linha, /^abc123,/);
   assert.doesNotMatch(csv, /P1,/, "pedido pseudônimo");
   assert.doesNotMatch(linha, /cmd/, "persona pseudonimizada");
   assert.match(eventos.celula("=cmd"), /^'=cmd/, "fórmula neutralizada");

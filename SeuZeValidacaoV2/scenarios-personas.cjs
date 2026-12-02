@@ -394,7 +394,7 @@ module.exports = [
       h.check("Cliente recebe opção de aceitar R$ 165",await visible(h,/^Aceitar R\$\s*165/));
       await h.capture("Júlia: contraproposta recebida");
     });
-    await h.step("Aceitar a revisão e confirmar a reserva", "Acordo de R$ 165 às 16h, sem lançamento financeiro antes do serviço", async () => {
+    await h.step("Aceitar a revisão e confirmar a reserva", "A negociação e a prévia preservam o caixa. O aceite fixa R$ 165 às 16h. O sinal de teste de R$ 33 confirma a reserva se o contexto continuar válido. O saldo previsto é de R$ 132.", async () => {
       await h.click(/^Aceitar R\$\s*165/); await h.click("Seguir com a reserva");
       const s=(await h.state()).sessao;const p=s.pedidos.find(p=>p.id===orderId);
       h.check("Negociar não produz caixa",ofOrder(s.financeiro?.lancamentos,orderId).length===0 && p.estado === "accepted");

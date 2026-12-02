@@ -480,7 +480,7 @@
       sabado: typeof e.sabado === "boolean" ? e.sabado : null, domingo: typeof e.domingo === "boolean" ? e.domingo : null,
       feriado: entre(e.feriado, ["ficticio", "desconhecido"], null),
       nota: ehInteiro(e.nota) && e.nota >= 1 && e.nota <= 5 ? e.nota : null,
-      versao: e.versao === 2 ? 2 : null, chave: cod(e.chave), contaId: cod(e.contaId), profissionalId: cod(e.profissionalId), clienteId: cod(e.clienteId), ambiente: cod(e.ambiente),
+      versao: e.versao === 2 ? 2 : null, chave: cod(e.chave), contaId: cod(e.contaId), profissionalId: cod(e.profissionalId), clienteId: cod(e.clienteId), ambiente: cod(e.ambiente), build: eventos.identificarBuild(e.build),
       documento: cod(e.documento), relogio: cod(e.relogio),
       participante: entre(e.participante, eventos.PARTICIPANTES, "desconhecido"),
       origem: entre(e.origem, eventos.ORIGENS, "desconhecida"),

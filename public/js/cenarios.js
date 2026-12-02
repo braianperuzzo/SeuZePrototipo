@@ -149,7 +149,7 @@
     // A interface passa o relógio real; sem ele (testes sem navegador), vale o instante do próprio cenário.
     const real = typeof contexto.agoraRealSessao === "number" ? contexto.agoraRealSessao : fim;
     sessao.rodada = eventos.novaRodada(cenario.id, real, contexto.rodada);
-    const opcoes = { config: contexto.config, aleatorio: () => 0.3712, agoraReal: real, origemEventos: "seed" };
+    const opcoes = { config: contexto.config, build: contexto.build, aleatorio: () => 0.3712, agoraReal: real, origemEventos: "seed" };
     sessao = dialog.responder(sessao, { tipo: "sistema", acao: "iniciar" }, { ...opcoes, agora: instante }).sessao;
     for (const passo of cenario.passos) {
       if (passo.em) instante = clock.dataDaChave(dia, passo.em);

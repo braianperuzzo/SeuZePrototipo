@@ -7,6 +7,7 @@ const { randomBytes } = require("node:crypto");
 const { writeReport } = require("./lib/report.cjs");
 const { createHarness } = require("./lib/browser.cjs");
 const { verifyBuild } = require("./lib/build.cjs");
+const { localTarget, prepareLocalBuild } = require("./lib/local-build.cjs");
 const { createCoverage, CASES, MANUAL_M01 } = require("./lib/coverage.cjs");
 const personas = require("./personas.cjs");
 const BASE_LINKS = {
@@ -47,6 +48,7 @@ function argumentsFor(argv) {
     if (["--desktop", "--matrix", "--headless", "--list", "--help"].includes(flag)) options[flag.slice(2)] = true;
     else if (flag === "--gravacao-tecnica") options.gravacaoTecnica = true;
     else if (flag === "--skip-build") options.skipBuild = true;
+    else if (flag === "--local-build") options.localBuild = true;
     else if (["--browser", "--suite", "--theme", "--url", "--expected-commit", "--scenario", "--timeout"].includes(flag)) {
       const value = argv[++i];
       if (!value || value.startsWith("--")) throw new Error(`Informe o valor de ${flag}.`);
@@ -60,12 +62,15 @@ function argumentsFor(argv) {
   if (!Number.isFinite(options.timeout) || options.timeout < 10000 || options.timeout > 600000) throw new Error("--timeout deve estar entre 10000 e 600000 milissegundos.");
   const url = new URL(options.url);
   if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw new Error("Use uma URL HTTP(S) sem credenciais.");
-  options.url = url.href;
+  if (options.localBuild && (!options.skipBuild || argv.includes("--expected-commit"))) {
+    throw new Error("Use --local-build com --skip-build e sem --expected-commit.");
+  }
+  options.url = options.localBuild ? localTarget(url) : url.href;
   return options;
 }
 
 function help() {
-  console.log(`Seu Zé V5 | validação TCC, pacote 2\n\nUso: node run.cjs [opções]\n  --list                    Lista todos os cenários e suas baterias\n  --suite NOME              tcc (padrão, 31), personas, regressao, base ou completa\n  --desktop                 Todos em 1280 x 860\n  --matrix                  Repete a bateria em 360, 375, 412 e 1280 pixels\n  --theme NOME              mixed (padrão), light, dark ou auto\n  --browser NOME            chromium (padrão), firefox, webkit ou all\n  --headless                Executa sem janela visível\n  --scenario ID,ID          Executa apenas os cenários informados\n  --url URL                 Alvo explícito (padrão ${DEFAULT_URL})\n  --expected-commit SHA     Referência para conferir versão publicada\n  --gravacao-tecnica         Inclui vídeo e trace brutos com os dados fictícios digitados\n  --skip-build              Dispensa comparação dos arquivos publicados\n  --timeout MILISSEGUNDOS   Limite por cenário (padrão 240000)\n\nPor padrão, as personas alternam dimensões e temas para ampliar a amostra visual. Isso não é uma matriz completa de compatibilidade.\nSaída: resultados, relatório e ZIP por rodada.`);
+  console.log(`Seu Zé | validação TCC, pacote 2\n\nUso: node run.cjs [opções]\n  --list                    Lista todos os cenários e suas baterias\n  --suite NOME              tcc (padrão, 31), personas, regressao, base ou completa\n  --desktop                 Todos em 1280 x 860\n  --matrix                  Repete a bateria em 360, 375, 412 e 1280 pixels\n  --theme NOME              mixed (padrão), light, dark ou auto\n  --browser NOME            chromium (padrão), firefox, webkit ou all\n  --headless                Executa sem janela visível\n  --scenario ID,ID          Executa apenas os cenários informados\n  --url URL                 Alvo explícito (padrão ${DEFAULT_URL})\n  --expected-commit SHA     Referência para conferir versão publicada\n  --gravacao-tecnica         Inclui vídeo e trace brutos com os dados fictícios digitados\n  --skip-build              Dispensa comparação dos arquivos publicados\n  --local-build             Confere a pasta public local via HTTP antes e depois (com --skip-build)\n  --timeout MILISSEGUNDOS   Limite por cenário (padrão 240000)\n\nPor padrão, as personas alternam dimensões e temas para ampliar a amostra visual. Isso não é uma matriz completa de compatibilidade.\nSaída: resultados, relatório e ZIP por rodada.`);
 }
 
 async function executeScenario({ browser, browserName, profile, scenario, options, outputDir, targetUrl, ordinal, buildVerification }) {
@@ -114,7 +119,11 @@ async function executeScenario({ browser, browserName, profile, scenario, option
     page = await context.newPage();
     page.setDefaultTimeout(10000);
     page.setDefaultNavigationTimeout(45000);
-    await context.addInitScript(() => { window.SEUZE_RELOGIO_KIT = true; });
+    await context.addInitScript(({ candidateId, origin }) => {
+      if (window.location.origin !== origin) return;
+      window.SEUZE_RELOGIO_KIT = true;
+      window.SEUZE_CANDIDATO_KIT = candidateId;
+    }, { candidateId: buildVerification.candidateId ?? null, origin: new URL(targetUrl).origin });
     await page.clock.install({ time: new Date("2026-12-02T10:00:00-03:00") });
     harness = createHarness({ page, result, outputDir, artifactDir });
     const work = async () => {
@@ -235,17 +244,34 @@ async function main() {
     scopeSummary: "Avaliação por perfis de ensaio e roteiros de regressão. Perfis, casos técnicos, dispositivos e participação humana têm contagens distintas.",
   };
   const results = [];
-  console.log(`\nSeu Zé V5 | execução automatizada\nAlvo: ${target.href}\nSaída: ${outputDir}\n`);
+  console.log(`\nSeu Zé | execução automatizada\nAlvo: ${target.href}\nSaída: ${outputDir}\n`);
   console.log("Dados fictícios e pagamentos simulados. Não interaja com a janela durante o roteiro.\n");
   console.log("Conferindo os arquivos públicos para identificar a publicação...");
-  if (options.skipBuild) {
+  const publicDir = path.resolve(__dirname, "../public");
+  const local = options.localBuild ? await prepareLocalBuild(publicDir) : null;
+  const verifyLocal = async (stage) => {
+    const request = await playwright.request.newContext();
+    try { return await local.verify({ request, baseUrl: target.href, outputDir: path.join(outputDir, stage) }); }
+    finally { await request.dispose(); }
+  };
+  if (local) {
+    const before = await verifyLocal("candidato-antes");
+    runInfo.buildVerification = {
+      status: before.status === "matched" ? "partial" : before.status, sourceCommit: null,
+      scope: "candidato_local", inventoryId: local.candidateId,
+      candidateId: before.status === "matched" ? local.candidateId : null,
+      before: { status: before.status, total: before.total, evidence: "candidato-antes/publicacao.json" },
+      reason: "Comparação da publicação dispensada. O resultado local depende das verificações antes e depois.",
+    };
+    await fs.writeFile(path.join(outputDir, "publicacao.json"), JSON.stringify(runInfo.buildVerification, null, 2));
+  } else if (options.skipBuild) {
     runInfo.buildVerification = { status: "partial", reason: "Comparação dispensada por --skip-build", sourceCommit: null };
     await fs.writeFile(path.join(outputDir, "publicacao.json"), JSON.stringify(runInfo.buildVerification, null, 2));
   } else {
     const request = await playwright.request.newContext();
     try { runInfo.buildVerification = await verifyBuild({ request, baseUrl: options.url, outputDir, expectedCommit: options.expectedCommit }); }
     catch (error) {
-      runInfo.buildVerification = { status: "partial", reason: error.message, sourceCommit: EXPECTED_COMMIT };
+      runInfo.buildVerification = { status: "partial", reason: error.message, sourceCommit: null, requestedCommit: options.expectedCommit };
       await fs.writeFile(path.join(outputDir, "publicacao.json"), JSON.stringify(runInfo.buildVerification, null, 2));
     } finally { await request.dispose(); }
   }
@@ -267,7 +293,7 @@ async function main() {
     try {
       for (const [index, scenario] of selected.entries()) for (const profile of settingsFor(scenario, index)) {
         console.log(`[INÍCIO] ${browserName} / ${profile.id} / ${scenario.id}`);
-        const result = await executeScenario({ browser, browserName, profile, scenario, options, outputDir, targetUrl: target.href, ordinal: ++ordinal, buildVerification: { status: runInfo.buildVerification.status, sourceCommit: runInfo.buildVerification.sourceCommit, evidence: "publicacao.json" } });
+        const result = await executeScenario({ browser, browserName, profile, scenario, options, outputDir, targetUrl: target.href, ordinal: ++ordinal, buildVerification: { status: runInfo.buildVerification.status, sourceCommit: runInfo.buildVerification.sourceCommit, candidateId: runInfo.buildVerification.candidateId ?? null, evidence: "publicacao.json" } });
         results.push(result);
         console.log(`[${STATUS[result.status]}] ${scenario.title} (${Math.round(result.durationMs / 1000)}s)`);
         if (result.errors.length) console.log(`  ${result.errors[0].split("\n")[0]}`);
@@ -275,6 +301,31 @@ async function main() {
         await fs.writeFile(path.join(outputDir, "checkpoint.json"), JSON.stringify({ runInfo, results }, null, 2), "utf8");
       }
     } finally { await browser.close(); }
+  }
+  if (local) {
+    const verification = runInfo.buildVerification;
+    try {
+      const after = await verifyLocal("candidato-depois");
+      const afterDisk = await prepareLocalBuild(publicDir);
+      const sameInventory = afterDisk.candidateId === local.candidateId;
+      verification.after = { status: after.status, total: after.total, sameInventory, evidence: "candidato-depois/publicacao.json" };
+      verification.status = !sameInventory || [verification.before.status, after.status].includes("mismatch") ? "mismatch"
+        : verification.before.status === "matched" && after.status === "matched" ? "matched" : "partial";
+    } catch (error) {
+      verification.after = { status: "partial", error: error.message };
+    }
+    verification.verifiedCandidateId = verification.status === "matched" ? local.candidateId : null;
+    verification.reason = verification.verifiedCandidateId
+      ? "Candidato local conferido via HTTP antes e depois. A comparação da publicação foi dispensada."
+      : "Identidade local integral não demonstrada. A comparação da publicação foi dispensada.";
+    await fs.writeFile(path.join(outputDir, "publicacao.json"), JSON.stringify(verification, null, 2));
+    for (const result of results) {
+      if (result.buildVerification) {
+        result.buildVerification.status = verification.status;
+        result.buildVerification.verifiedCandidateId = verification.verifiedCandidateId;
+      }
+    }
+    console.log(`Identificação local final: ${verification.status}`);
   }
   runInfo.finishedAt = new Date().toISOString();
   runInfo.coverage = createCoverage(scenarios, results);

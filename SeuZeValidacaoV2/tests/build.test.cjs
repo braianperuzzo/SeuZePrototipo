@@ -7,6 +7,7 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const { createBuildVerifier } = require("../lib/build.cjs");
+const { prepareLocalBuild } = require("../lib/local-build.cjs");
 const realReference = require("../reference-build.json");
 
 const COMMIT = "cbb59deae90bee144e530270eaa9f1b21b4a7894";
@@ -37,7 +38,7 @@ function mockRequest(bodies, calls = [], { responses = {}, delayMs = 0, onActive
       active += 1; onActive(active);
       try {
         if (delayMs) await new Promise((resolve) => setTimeout(resolve, delayMs));
-        const pathname = decodeURIComponent(new URL(url).pathname).replace(/^\/prototipo\//, "");
+        const pathname = decodeURIComponent(new URL(url).pathname).replace(/^\/(?:prototipo\/)?/, "");
         const name = pathname || "index.html";
         const chosen = responses[name];
         if (chosen instanceof Error) throw chosen;
@@ -49,6 +50,31 @@ function mockRequest(bodies, calls = [], { responses = {}, delayMs = 0, onActive
     },
   };
 }
+
+test("V6-11: candidato local identifica bytes binários e caminhos Unicode, sem atribuir commit", async t => {
+  const folder = await temporary(t);
+  const publicDir = path.join(folder, "public");
+  const bodies = fixture({ "avatares/João.png": Buffer.from([0, 255, 13, 10, 10]) }).bodies;
+  for (const [name, content] of Object.entries(bodies)) {
+    const absolute = path.join(publicDir, name);
+    await fs.mkdir(path.dirname(absolute), { recursive: true });
+    await fs.writeFile(absolute, content);
+  }
+  const build = await prepareLocalBuild(publicDir);
+  assert.match(build.candidateId, /^local-sha256-[a-f0-9]{64}$/);
+  assert.equal((await prepareLocalBuild(publicDir)).candidateId, build.candidateId);
+  const calls = [];
+  const args = { baseUrl: "http://127.0.0.1:8186/", outputDir: path.join(folder, "output") };
+  const matched = await build.verify({ ...args, request: mockRequest(bodies, calls) });
+  assert.equal(matched.status, "matched");
+  assert.equal(matched.sourceCommit, null);
+  assert.ok(calls.some(({ url, options }) => url.endsWith("avatares/Jo%C3%A3o.png") && options.maxRedirects === 0));
+  const different = { ...bodies, "avatares/João.png": Buffer.from([0, 255, 10, 10]) };
+  assert.equal((await build.verify({ ...args, request: mockRequest(different) })).status, "mismatch");
+  await fs.writeFile(path.join(publicDir, "avatares", "João.png"), different["avatares/João.png"]);
+  assert.notEqual((await prepareLocalBuild(publicDir)).candidateId, build.candidateId);
+  assert.throws(() => build.verify({ ...args, baseUrl: "https://example.invalid/" }), /127\.0\.0\.1/);
+});
 
 test("manifesto real tem 66 caminhos únicos e documenta as duas formas da versão", () => {
   assert.equal(realReference.sourceCommit, COMMIT);

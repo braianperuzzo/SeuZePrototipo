@@ -680,7 +680,14 @@ dialog::backdrop { background: rgba(11, 20, 26, 0.45); }
   border-bottom: 1px solid var(--wa-linha);
 }
 .folha-titulo { font-size: 18px; font-weight: 500; }
-.folha-corpo { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 4px 0 16px; }
+.folha-corpo {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scroll-padding-block: 8px;
+  padding: 4px 0 max(16px, env(safe-area-inset-bottom));
+}
 .folha-rodape { flex: none; display: flex; justify-content: flex-end; padding: 8px 16px 16px; border-top: 1px solid var(--wa-linha); }
 .lista-secao { margin: 0; padding: 14px 20px 6px; font-size: 14px; font-weight: 500; color: var(--wa-verde); }
 .linha-lista {

@@ -20,8 +20,8 @@ function normalizedBaseUrl(value) {
   return url;
 }
 
-function validateReference(reference) {
-  if (!reference || !/^[a-f0-9]{40}$/i.test(reference.sourceCommit || "") || !Array.isArray(reference.files) || !reference.files.length) {
+function validateReference(reference, local) {
+  if (!reference || !(local ? reference.sourceCommit === null : /^[a-f0-9]{40}$/i.test(reference.sourceCommit || "")) || !Array.isArray(reference.files) || !reference.files.length) {
     throw new TypeError("Manifesto de referência inválido.");
   }
   const paths = new Set();
@@ -44,7 +44,7 @@ function validateReference(reference) {
 // A fábrica permite testar o mesmo algoritmo com corpos pequenos conhecidos,
 // sem empacotar uma cópia do protótipo nem acessar a internet nos testes.
 function createBuildVerifier(reference, options = {}) {
-  const manifest = validateReference(JSON.parse(JSON.stringify(reference)));
+  const manifest = validateReference(JSON.parse(JSON.stringify(reference)), options.local);
   const budgetMs = Math.max(1, Math.min(Number(options.budgetMs) || 60000, 60000));
   const requestTimeoutMs = Math.max(1, Math.min(Number(options.requestTimeoutMs) || 15000, 15000));
   const concurrency = Math.max(1, Math.min(Math.floor(Number(options.concurrency) || 4), 4));
@@ -57,7 +57,7 @@ function createBuildVerifier(reference, options = {}) {
     const deadline = started + budgetMs;
     const rows = new Map();
     const requestedCommit = expectedCommit == null ? manifest.sourceCommit : String(expectedCommit);
-    const referenceMatchesRequested = requestedCommit.toLowerCase() === manifest.sourceCommit.toLowerCase();
+    const referenceMatchesRequested = requestedCommit?.toLowerCase() === manifest.sourceCommit?.toLowerCase();
     let rawVersionDeclaration = null;
     let rawVersionFileSha256 = null;
     let versionForm = null;
@@ -69,7 +69,9 @@ function createBuildVerifier(reference, options = {}) {
       "A declaração de versão é lida como texto, sem executar ou avaliar JavaScript.",
     ];
 
-    const targetUrl = (file) => file.path === "index.html" ? base.href
+    const entry = new URL(base.href);
+    if (options.local) entry.search = new URL(baseUrl).search;
+    const targetUrl = (file) => file.path === "index.html" ? entry.href
       : new URL(file.path.split("/").map(encodeURIComponent).join("/"), base).href;
     const emptyRow = (file, status, error) => ({
       path: file.path, status, httpStatus: null, expectedSha256: file.sha256, observedSha256: null,
@@ -94,6 +96,7 @@ function createBuildVerifier(reference, options = {}) {
         // Não descartamos o contexto, pois ele pertence ao chamador.
         const response = await bounded(request.get(row.requestedUrl, {
           timeout: Math.min(requestTimeoutMs, remaining), failOnStatusCode: false, maxRetries: 0,
+          ...(options.local ? { maxRedirects: 0 } : {}),
           headers: { "Cache-Control": "no-cache" },
         }));
         row.httpStatus = response.status();

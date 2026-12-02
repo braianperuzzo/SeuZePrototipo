@@ -6216,6 +6216,7 @@
     const metodo = { acao: "toque", texto: "texto", audio: "audio", flow_concluir: "toque", pagamento: "toque", operacao: "toque" }[entrada.tipo];
     for (const evento of ctx.s.eventos || []) {
       if (Number(evento.id.slice(1)) <= ultimoEvento) continue;
+      evento.build = eventosV5.identificarBuild(contexto?.build);
       evento.documento = contexto?.documento || null;
       evento.relogio = contexto?.relogio || null;
       if (ctx.origemEventos === "seed") evento.origem = "seed";

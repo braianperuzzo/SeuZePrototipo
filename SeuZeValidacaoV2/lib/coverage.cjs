@@ -36,13 +36,18 @@ const SPECIFIC_REMAINING = {
   A08: ["Recuperação e validação não substituem todos os casos de migração interrompida, armazenamento indisponível e isolamento."],
   A09: ["Microfone, GPS, transcrição real, permissões físicas e importações de mídia não são cobertos apenas por mensagens digitadas."],
   A10: ["Contestação e reabertura não cobrem automaticamente todas as regras de no-show, nota única e mudança de competência."],
-  A11: ["Os CSVs conhecidos têm lacunas: cadastro profissional e valor de comissao_recebida. A evidência complementar não deve ocultar essas ausências."],
+  A11: ["Conferir escopo por rodada, origem e relógio, identificação por conteúdo e vínculos financeiros. A cobertura automatizada não mede tempo ou usabilidade de participantes humanos."],
   A12: ["Quatro viewports e temas amostrados não equivalem a todas as combinações, zoom nativo, teclado virtual ou leitores de tela em aparelhos físicos."],
   A13: ["Esta bateria complementa a suíte do repositório. Resultados antigos de Node e navegador não são resultados desta rodada."],
   A14: ["Comparação de arquivos públicos é somente leitura. Identificador visível, mapeamento, compatibilidade e restauração operacional continuam com alcance próprio."],
 };
 
 function createCoverage(planned, results) {
+  const evidence = results.flatMap(result => result.eventos?.cobertura ? [result.eventos.cobertura] : []);
+  const count = key => evidence.reduce((total, item) => total + item[key], 0);
+  const a11 = evidence.length
+    ? `Em ${evidence.length} CSVs auditados, observaram-se ${count("cadastroProfissional")} eventos de cadastro profissional e ${count("comissaoComCentavos")} de ${count("comissaoRecebida")} registros de comissão recebida com centavos. Os totais refletem os roteiros selecionados.`
+    : "Sem CSV auditado nesta seleção para contar cadastro profissional e comissão recebida.";
   return reference.acceptanceGates.map((gate) => {
     const related = planned.filter((s) => (s.requirements || []).includes(gate.id));
     const executed = results.filter((r) => (r.requirements || []).includes(gate.id));
@@ -54,7 +59,7 @@ function createCoverage(planned, results) {
       passed: executed.filter((r) => r.status === "pass").length, partial, failed,
       scenarioIds: executed.map((r) => r.id),
       coverageStatus: !executed.length ? "Não exercitado nesta rodada" : failed ? "Há falha ou bloqueio em roteiro relacionado" : partial ? "Evidência parcial, com pontos para análise" : "Verificações relacionadas passaram; portão integral ainda exige revisão de alcance",
-      remaining: [...(SPECIFIC_REMAINING[gate.id] || []), gate.humanOrExternalLimitAnalysis],
+      remaining: [...(gate.id === "A11" ? [a11] : []), ...(SPECIFIC_REMAINING[gate.id] || []), gate.humanOrExternalLimitAnalysis],
     };
   });
 }

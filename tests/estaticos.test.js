@@ -137,7 +137,8 @@ test("innerHTML só recebe constantes (ícones SVG)", () => {
 
 test("CSP por meta tag e sem handlers inline", () => {
   // V5 (D6): media-src blob: só para ouvir o áudio gravado no próprio aparelho; rede continua fechada.
-  assert.ok(html.includes(`<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data:; media-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">`));
+  const hashCaptura = require("node:crypto").createHash("sha256").update("body {}").digest("base64");
+  assert.ok(html.includes(`<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'sha256-${hashCaptura}'; img-src 'self' blob: data:; media-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">`));
   assert.doesNotMatch(html, /\son[a-z]+=/i, "sem atributos on*");
   assert.doesNotMatch(html, /\sstyle=/i, "sem estilo inline");
   assert.doesNotMatch(html, /https?:\/\//, "sem recursos externos no HTML");

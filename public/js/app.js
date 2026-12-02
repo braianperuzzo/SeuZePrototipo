@@ -13,7 +13,10 @@
   // V5: IndexedDB transacional; lê a rodada ativa (e migra a V4) antes de montar a conversa.
   const armazenamento = await SeuZe.armazenamento.criarArmazenamento();
   const carregado = await armazenamento.carregar();
-  const store = SeuZe.store.criarStore({ relogio, config, armazenamento, carregado, relogioControlado: root.SEUZE_RELOGIO_KIT === true, perfilProfissionalInicial: "prestador" });
+  const relogioControlado = root.SEUZE_RELOGIO_KIT === true;
+  const build = SeuZe.eventos.identificarBuild(relogioControlado ? root.SEUZE_CANDIDATO_KIT : null)
+    || SeuZe.eventos.identificarBuild(root.SEUZE_VERSAO);
+  const store = SeuZe.store.criarStore({ relogio, config, armazenamento, carregado, build, relogioControlado, perfilProfissionalInicial: "prestador" });
   // Saídas do Seu Zé esperando a gravação terminar (cada resposta só aparece depois de guardada).
   let aguardandoGravacao = 0;
 
@@ -476,7 +479,7 @@
     const rodada = store.sessao().rodada?.runId;
     const sessao = await store.dadosConfirmados();
     if (!sessao || sessao.rodada?.runId !== rodada) return ui.folhas.aviso("A gravação da rodada não foi confirmada. Tente exportar novamente.");
-    const csv = SeuZe.eventos.exportarCsv(sessao, { build: String(root.SEUZE_VERSAO || "local").startsWith("$") ? "local" : root.SEUZE_VERSAO });
+    const csv = SeuZe.eventos.exportarCsv(sessao);
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
     const link = document.createElement("a");
     link.href = url;
@@ -1130,7 +1133,7 @@
     zerar();
     const sessao = store.sessao();
     const tema = sessao.aparelho.tema;
-    const montado = cenarios.montar(id, { config, agoraReal: clock.agoraMs(), agoraRealSessao: relogio.realMs(), perfis: sessao.aparelho, rodada: sessao.rodada });
+    const montado = cenarios.montar(id, { config, build, agoraReal: clock.agoraMs(), agoraRealSessao: relogio.realMs(), perfis: sessao.aparelho, rodada: sessao.rodada });
     montado.sessao.aparelho.tema = tema;
     if (montado.relogio === null) relogio.reiniciar();
     else relogio.definirCenario(montado.relogio);
