@@ -17,7 +17,6 @@ $kit = Join-Path $PWD 'SeuZeValidacaoV2'
 $referencia = Join-Path $kit 'reference-build-v6.json'
 $codigos = [ordered]@{}
 $encodingAnterior = [Console]::OutputEncoding
-[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 
 function Ler-Git([string[]]$Argumentos) {
     $saida = & git @Argumentos
@@ -137,16 +136,25 @@ function Registrar-Zip([string[]]$Anteriores) {
     } finally { $archive.Dispose() }
 }
 
-Start-Transcript -Path "$PastaLogs/execucao-local.txt" | Out-Null
+$transcriptAtivo = $false
+$inventarioInicialCompleto = $false
+$falhaPrincipal = $null
+$evidenciaInsuficiente = @()
+$alterados = @()
 try {
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+    Start-Transcript -Path "$PastaLogs/execucao-local.txt" | Out-Null
+    $transcriptAtivo = $true
     Copy-Item -LiteralPath $referencia, '.\docs\consolidacao-v6-12.md' -Destination $PastaLogs
     $manual = Join-Path $PastaLogs 'manual'
     New-Item -ItemType Directory -Path $manual | Out-Null
     $itens = 'Acesso em sessao limpa','Canais e perfis','Teclado e temas','Formulario e retomada','Contratacao','Negociacao e reserva','Fechamento e avaliacao','Agenda M08 e remarcacao','Cancelamento e contestacao','Cadastro e recuperacao','Plano Pro','Operacao e indicadores','Reinicio','Tecnologia assistiva e aparelho fisico'
+    $itens += 'TM01: Bruno e Elias, revisao apos recarga, saldo, liquidacao e avaliacao','TM01: recusa, mediacao e aceite das partes'
     $itens | ForEach-Object {
         [pscustomobject]@{ Item=$_; Data=''; URL=''; Aparelho=''; Sistema=''; Navegador=''; Tema=''; Dimensoes=''; TecnologiaAssistiva=''; Observacao=''; Resultado='pendente'; Evidencia='' }
     } | Export-Csv "$manual/inspecao.csv" -NoTypeInformation -Encoding utf8
     Registrar-Fontes 'antes'
+    $inventarioInicialCompleto = $true
     Registrar-Node 'node-versao' @('--version')
     Registrar-Node 'playwright-raiz' @('-p',"require('playwright/package.json').version")
     Push-Location $kit
@@ -178,26 +186,73 @@ try {
     Registrar-Node 'matriz' @('.\SeuZeValidacaoV2\run.cjs','--url',$localUrl,'--suite','completa','--browser','all','--headless','--skip-build','--local-build')
     Registrar-Node 'publicacao' @('.\SeuZeValidacaoV2\comparar-publicacao.cjs','https://zetech.pythonanywhere.com/',"$PastaLogs/publicacao")
     Registrar-Zip $anteriores
+} catch {
+    $falhaPrincipal = $_
+    throw
 } finally {
-    try {
-        Registrar-Fontes 'depois'
-        $alterados = foreach ($formato in 'fontes-{0}-sha256.txt','git-refs-{0}.txt','git-indice-{0}.patch','git-diff-{0}.patch','git-status-{0}.txt') {
-            $antes = Join-Path $PastaLogs ($formato -f 'antes')
-            $depois = Join-Path $PastaLogs ($formato -f 'depois')
-            if ((Get-FileHash -LiteralPath $antes).Hash -ne (Get-FileHash -LiteralPath $depois).Hash) {
-                $formato
-                Compare-Object -ReferenceObject ([string[]]@(Get-Content -LiteralPath $antes)) -DifferenceObject ([string[]]@(Get-Content -LiteralPath $depois)) | Out-String -Width 4096
-            }
+    if ($falhaPrincipal) {
+        $evidenciaInsuficiente += "Falha da coleta: $($falhaPrincipal.Exception.Message)"
+        $evidenciaInsuficiente += $falhaPrincipal.ScriptStackTrace
+    }
+    foreach ($etapa in 'node-versao','playwright-raiz','playwright-kit') {
+        if ($codigos.Contains($etapa) -and $codigos[$etapa] -ne 0) {
+            $evidenciaInsuficiente += "Falha na preparacao: $etapa retornou $($codigos[$etapa]). Consulte $etapa.log."
         }
-        if ($alterados) { $alterados | Set-Content "$PastaLogs/alteracoes.txt" -Encoding utf8; Write-Warning 'O checkpoint mudou. Analise alteracoes.txt.' }
-        else { 'Fontes, HEAD, indice e estado Git estaveis.' | Set-Content "$PastaLogs/estabilidade.txt" }
-    } finally {
+    }
+    try {
+        $formatos = 'fontes-{0}-sha256.txt','git-refs-{0}.txt','git-indice-{0}.patch','git-diff-{0}.patch','git-status-{0}.txt'
+        $faltam = @($formatos | ForEach-Object { $_ -f 'antes' } |
+            Where-Object { -not (Test-Path -LiteralPath (Join-Path $PastaLogs $_) -PathType Leaf) })
+        if (-not $inventarioInicialCompleto -or $faltam.Count) {
+            $evidenciaInsuficiente += "Inventario inicial ausente ou incompleto. Arquivos ausentes: $($faltam -join ', ')."
+        } else {
+            Registrar-Fontes 'depois'
+            $alterados = foreach ($formato in $formatos) {
+                $antes = Join-Path $PastaLogs ($formato -f 'antes')
+                $depois = Join-Path $PastaLogs ($formato -f 'depois')
+                if ((Get-FileHash -LiteralPath $antes).Hash -ne (Get-FileHash -LiteralPath $depois).Hash) {
+                    $formato
+                    Compare-Object -ReferenceObject ([string[]]@(Get-Content -LiteralPath $antes)) -DifferenceObject ([string[]]@(Get-Content -LiteralPath $depois)) | Out-String -Width 4096
+                }
+            }
+            if ($alterados) { $alterados | Set-Content "$PastaLogs/alteracoes.txt" -Encoding utf8; Write-Warning 'O checkpoint mudou. Analise alteracoes.txt.' -WarningAction Continue }
+            elseif (-not $falhaPrincipal) { 'Fontes, HEAD, indice e estado Git estaveis.' | Set-Content "$PastaLogs/estabilidade.txt" }
+        }
+    } catch {
+        $evidenciaInsuficiente += "Falha ao conferir os inventarios: $($_.Exception.Message)"
+    }
+    try {
+        if ($transcriptAtivo) { Stop-Transcript | Out-Null }
+    } catch {
+        $evidenciaInsuficiente += "Falha ao encerrar o transcript: $($_.Exception.Message)"
+    }
+    try {
         [Console]::OutputEncoding = $encodingAnterior
-        Stop-Transcript | Out-Null
+    } catch {
+        $evidenciaInsuficiente += "Falha ao restaurar a codificacao do console: $($_.Exception.Message)"
+    }
+    if ($evidenciaInsuficiente.Count) {
+        try {
+            $evidenciaInsuficiente | Set-Content "$PastaLogs/evidencia-insuficiente.txt" -Encoding utf8
+            Write-Warning "Evidencia insuficiente. Consulte $PastaLogs/evidencia-insuficiente.txt." -WarningAction Continue
+        } catch {
+            Write-Warning "Falha ao gravar evidencia-insuficiente.txt: $($_.Exception.Message)" -WarningAction Continue
+            Write-Warning ($evidenciaInsuficiente -join [Environment]::NewLine) -WarningAction Continue
+        }
+    }
+    try {
         Compress-Archive -Path "$PastaLogs/*" -DestinationPath "$PastaLogs.zip"
         Write-Host "Evidencias complementares em $PastaLogs.zip"
+    } catch {
+        $evidenciaInsuficiente += "Falha ao criar o ZIP complementar: $($_.Exception.Message)"
+        Write-Warning "$($evidenciaInsuficiente[-1]) Logs disponiveis em $PastaLogs." -WarningAction Continue
+        try {
+            $evidenciaInsuficiente | Set-Content "$PastaLogs/evidencia-insuficiente.txt" -Encoding utf8
+        } catch {
+            Write-Warning "Falha ao gravar evidencia-insuficiente.txt: $($_.Exception.Message)" -WarningAction Continue
+        }
     }
 }
-if ($alterados -or @($codigos.Values | Where-Object { $_ -ne 0 }).Count) {
-    throw 'Coleta encerrada com pendencias. Confira codigos.json, logs e eventuais alteracoes antes do aceite.'
+if ($evidenciaInsuficiente.Count -or $alterados -or @($codigos.Values | Where-Object { $_ -ne 0 }).Count) {
+    throw 'Coleta encerrada com pendencias. Confira codigos.json, logs e os registros de encerramento antes do aceite.'
 }
