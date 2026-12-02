@@ -1,8 +1,10 @@
-# Seu Zé · V6-11 preparada para validação local
+# Seu Zé · V6-12 preparada para homologação final
 
 O Seu Zé é o protótipo navegável da ZeTech para o Startup One, do MBA em Gestão de TI da FIAP. O visitante descreve um problema de hidráulica, eletricidade ou pequenos reparos, consulta até três profissionais elegíveis e acompanha o atendimento. Cliente, profissional e Operação ZeTech consultam o mesmo pedido no navegador.
 
 Use dados inventados. Todo serviço, cobrança, repasse e assinatura é de teste.
+
+**Para a banca e o grupo**, abra a publicação em uma janela privada. Use **Menu de Demonstração → Recursos avançados → Cenários de teste → Demonstração principal → Carregar cenário**. O roteiro abaixo começa com um perfil fictício ativo. A identidade da publicação aguarda a comparação da V6-12. [Abrir Seu Zé](https://zetech.pythonanywhere.com/).
 
 ## Abrir e testar
 
@@ -22,7 +24,9 @@ Acesse [localhost:8000](http://localhost:8000/). A opção `?relogio=2026-12-02T
 4. **Operação.** No cenário **Pós-serviço**, toque em **Tem algo errado**, guarde o protocolo e abra **Operação ZeTech** em **Recursos avançados**. A equipe pode examinar e resolver a divergência. As conversas recebem o retorno conforme a ação registrada.
 5. **Plano Pro.** Em **Seu Zé | Prestadores**, pergunte pelo Pro ou abra **Minha conta → Plano Pro → Gerenciar plano**. Uma conta habilitada pode assinar por R$ 39,90 mensais. O provedor simulado confirma o pagamento antes de liberar agenda em lote, perfil ampliado e indicadores mensais. A renovação é manual. O cancelamento mantém os extras até o fim do período pago. Pedidos, agenda básica, ganhos e histórico continuam disponíveis no gratuito.
 
-Em modo **Individual**, o simulador pode responder pela parte ausente, com origem registrada. Os controles permitem escolher recorte de avaliação, cenário e tipo de participante e exportar os eventos em CSV. A consolidação da etapa reúne comandos locais, diagnóstico CSP e checklist. O kit Playwright funciona separadamente da aplicação estática. [Consolidação da V6-11](docs/consolidacao-v6-11.md) · [Kit de validação](SeuZeValidacaoV2/LEIA-ME.md).
+Para mostrar as duas decisões, selecione **Configurar avaliação → Modo → Moderado** em **Recursos avançados**. Em **Individual**, o simulador pode responder pela parte ausente e registra sua origem. No menu, **Reiniciar demonstração → Reiniciar interface** limpa a conversa da tela e mantém contas e pedidos. **Restaurar demonstração** apaga a rodada atual e mantém o tema. **Encerrar teste** apaga todas as rodadas e o tema. Exporte os eventos antes de restaurar uma sessão que precise guardar.
+
+Para homologar, use as instruções de duas janelas, o checklist e os critérios da consolidação. [Fechamento da V6-12](docs/consolidacao-v6-12.md) · [Kit de validação](SeuZeValidacaoV2/LEIA-ME.md).
 
 ## Contas, localização e mídia
 
@@ -47,10 +51,9 @@ Requer Node.js 20 ou superior. Os testes de domínio e conversa usam o executor 
 
 ```bash
 node --test tests/*.test.js
-node --test tests/auditoria-v5.test.js
 ```
 
-O conjunto independente imprime um relatório para cada frase. Qualquer divergência das 32 expectativas faz o executor terminar com erro.
+A suíte de domínio já inclui persistência, interpretação, corpus e regressões históricas.
 
 ```bash
 npm install --no-save --package-lock=false playwright@1.62.1
@@ -71,4 +74,4 @@ No Linux, os navegadores também precisam das bibliotecas do sistema listadas pe
 
 O roteiro de demonstração e as fichas acadêmicas da V4 foram preservados como registros daquela etapa. Para apresentar a versão atual, use os percursos e as regras de acesso descritos neste README.
 
-Quando houver autorização para publicar, siga o [procedimento manual e a restauração da versão anterior](docs/status-v5.md#publicação-manual). O script prepara a cópia de `origin/main`, o identificador do build e o inventário `SHA256SUMS`.
+A comparação por GET determina se a publicação atual precisa de atualização. O procedimento condicional preserva o endereço existente, fixa o commit público e descreve como restaurar a cópia anterior. [Decisão e restauração](docs/consolidacao-v6-12.md#publicação-existente).

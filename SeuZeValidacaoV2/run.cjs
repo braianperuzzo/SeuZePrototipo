@@ -24,7 +24,7 @@ const BASE_LINKS = {
 const baseline = require("./scenarios.cjs").map((item) => ({ ...item, group: "base", ...BASE_LINKS[item.id] }));
 const scenarios = [...baseline, ...require("./scenarios-personas.cjs"), ...require("./scenarios-regression.cjs")];
 
-const EXPECTED_COMMIT = "cbb59deae90bee144e530270eaa9f1b21b4a7894";
+const EXPECTED_COMMIT = require("./reference-build-v6.json").sourceCommit;
 const DEFAULT_URL = "https://zetech.pythonanywhere.com/";
 const SERVICE_CLOCK = "2026-12-02T10:00";
 const STATUS = { pass: "APROVADO", fail: "FALHOU", blocked: "BLOQUEADO", partial: "PARCIAL" };

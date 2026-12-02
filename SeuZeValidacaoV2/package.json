@@ -2,7 +2,7 @@
   "name": "seuze-validacao-tcc-v2",
   "version": "2.0.0",
   "private": true,
-  "description": "Validacao do Seu Ze V5 com 21 perfis de ensaio, regressao e evidencias rastreaveis",
+  "description": "Validação do Seu Zé com 21 perfis de ensaio, regressões e evidências rastreáveis",
   "engines": { "node": ">=20" },
   "scripts": {
     "test": "node run.cjs --suite tcc",

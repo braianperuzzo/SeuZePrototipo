@@ -3,7 +3,6 @@
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { createHash } = require("node:crypto");
-const referenceBuild = require("../reference-build.json");
 
 const sha256 = (body) => createHash("sha256").update(body).digest("hex");
 const errorText = (error) => String(error?.message || error).slice(0, 2000);
@@ -96,7 +95,7 @@ function createBuildVerifier(reference, options = {}) {
         // Não descartamos o contexto, pois ele pertence ao chamador.
         const response = await bounded(request.get(row.requestedUrl, {
           timeout: Math.min(requestTimeoutMs, remaining), failOnStatusCode: false, maxRetries: 0,
-          ...(options.local ? { maxRedirects: 0 } : {}),
+          ...(options.local || manifest.release === "V6-12" ? { maxRedirects: 0 } : {}),
           headers: { "Cache-Control": "no-cache" },
         }));
         row.httpStatus = response.status();
@@ -106,6 +105,7 @@ function createBuildVerifier(reference, options = {}) {
           return row;
         }
         const body = await bounded(response.body());
+        row.observedSize = body.length;
         row.observedSha256 = sha256(body);
         const variant = (file.variants || []).find((item) => item.sha256.toLowerCase() === row.observedSha256);
         row.status = row.observedSha256 === file.sha256.toLowerCase() || variant ? "matched" : "mismatch";
@@ -151,13 +151,15 @@ function createBuildVerifier(reference, options = {}) {
     const files = manifest.files.map((file) => rows.get(file.path));
     const counts = { matched: 0, mismatch: 0, unavailable: 0, skipped: 0 };
     files.forEach((file) => { counts[file.status] += 1; });
-    const status = counts.mismatch > 0 ? "mismatch"
-      : counts.matched === files.length && referenceMatchesRequested ? "matched" : "partial";
+    const status = !referenceMatchesRequested ? "partial" : counts.mismatch > 0 ? "mismatch"
+      : counts.matched === files.length ? "matched" : "partial";
     if (!referenceMatchesRequested) limitations.push(`O commit solicitado (${requestedCommit}) difere da referência embarcada (${manifest.sourceCommit}); a correspondência dos arquivos não confirma o commit solicitado.`);
     const result = {
       schemaVersion: 1, status, startedAt: new Date(started).toISOString(), finishedAt: new Date().toISOString(),
       durationMs: Date.now() - started, baseUrl: base.href, total: files.length, counts,
       repository: manifest.repository || null, sourceCommit: manifest.sourceCommit,
+      ...(manifest.candidateId ? { referenceCandidateId: manifest.candidateId,
+        verifiedCandidateId: status === "matched" ? manifest.candidateId : null } : {}),
       comparisonReference: { requestedCommit, sourceCommit: manifest.sourceCommit, matchesRequestedCommit: referenceMatchesRequested, sourceSubtree: manifest.sourceSubtree || "public/" },
       rawVersionDeclaration, rawVersionFileSha256, versionForm, stopReason,
       policy: { method: "GET", concurrency, requestTimeoutMs, globalBudgetMs: budgetMs }, limitations, files,
@@ -168,5 +170,10 @@ function createBuildVerifier(reference, options = {}) {
   };
 }
 
-const verifyBuild = createBuildVerifier(referenceBuild);
+function verifyBuild(options) {
+  const historical = require("../reference-build.json");
+  const manifest = options.expectedCommit?.toLowerCase() === historical.sourceCommit
+    ? historical : require("../reference-build-v6.json");
+  return createBuildVerifier(manifest)(options);
+}
 module.exports = { verifyBuild, createBuildVerifier };

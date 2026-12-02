@@ -1,6 +1,6 @@
 # Verificação do pacote 2 antes da entrega
 
-A validação local da V6-11 aguarda Braian. Siga a [seleção e a lista de arquivos para devolução](../docs/consolidacao-v6-11.md). O verificador executa testes de catálogo, relatório e comparação de conteúdo. A opção `--local-build --skip-build` inclui os resultados de comparação local anterior e posterior no ZIP. O resultado de publicação continua separado. A rodada aceita da corretiva é `r-20261202003242972-a3b4`.
+A V6-11 foi aceita na rodada dirigida `r-20261202012838368-3980` (DEC39/F45). A V6-12 aguarda as suítes integrais, o verificador, a matriz de 40 cenários em três motores e a comparação da publicação com `reference-build-v6.json`. No ZIP principal, leia a identificação local em `publicacao.json` e as duas comparações em `candidato-antes/` e `candidato-depois/`. O comparativo do PythonAnywhere fica no ZIP complementar em `publicacao/publicacao.json`. O roteiro PowerShell identifica a rodada pelo caminho anunciado no próprio log e confere os hashes internos do ZIP. [Execução, checklist e evidências da V6-12](../docs/consolidacao-v6-12.md).
 
 A partir da seção seguinte, as verificações e os comandos descrevem a preparação histórica do pacote com a referência V5.
 

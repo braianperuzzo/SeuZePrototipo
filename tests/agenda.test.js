@@ -56,6 +56,18 @@ function nomes(opcoes) {
   return opcoes.map((opcao) => profissionais.porId(opcao.profissionalId).nome);
 }
 
+test("M08: feriado normal substitui o adicional semanal e domingo pode ter adicional próprio", () => {
+  const regras = { sabado: { modo: "acrescimo", valor: 2000 }, domingo: { modo: "acrescimo", valor: 1800 }, feriado: { modo: "normal" } };
+  const profissional = { id: "h1", agenda: { 6: ["09:00"], 0: ["09:00"] }, datasEspeciais: regras };
+  const vagas = agenda.gerarVagas(profissional, em("2026-12-05T07:00"), config, [], TIMBO);
+  const sabado = vagas.find(v => v.dia === "2026-12-05");
+  const domingo = vagas.find(v => v.dia === "2026-12-06");
+  assert.deepEqual([sabado.classeData, sabado.acrescimoData], ["feriado", 0]);
+  assert.deepEqual([domingo.classeData, domingo.acrescimoData], ["domingo", 1800]);
+  regras.feriado = { modo: "indisponivel" };
+  assert.ok(!agenda.gerarVagas(profissional, em("2026-12-05T07:00"), config, [], TIMBO).some(v => v.dia === sabado.dia));
+});
+
 /*
  * V5 (D6): a V4 tinha 3 profissionais por zona fictícia e categoria. Com
  * cidades reais, a cobertura é desigual de propósito (percursos 1 a 10):
