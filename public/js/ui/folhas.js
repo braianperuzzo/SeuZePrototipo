@@ -457,6 +457,8 @@
       corpo.appendChild(el("p", "pagamento-estado", "Pagamento estornado."));
     } else if (dados.emAnalise) {
       corpo.appendChild(el("p", "pagamento-estado", "Este pagamento está em análise. Confira a atualização na conversa."));
+    } else if (dados.preReservaEncerrada) {
+      corpo.appendChild(el("p", "pagamento-estado", "Esta pré-reserva foi encerrada. Confira a proposta atual na conversa."));
     } else if (dados.finalidade === "assinatura" && dados.estado === "cancelada") {
       corpo.appendChild(el("p", "pagamento-estado", "Adesão cancelada. Este código foi encerrado."));
     } else if (dados.estado === "pendente" && dados.solicitadaEm != null) {

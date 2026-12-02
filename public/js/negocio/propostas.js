@@ -44,6 +44,8 @@
    */
   function enviar(sessao, { pedidoId, autorPapel, autorId, destinatarioId, maoDeObra, vaga, em, validadeMs, revisaoBase = null, origem = "participante", inicial = false, finalidade = "condicoes", termos = null }) {
     garantir(sessao);
+    if (!autorId || !destinatarioId || autorId === destinatarioId || !["cliente", "profissional"].includes(autorPapel)) return { ok: false, motivo: "sem_permissao" };
+    if (finalidade === "condicoes" && financeiro.preReservaConfirmada(sessao.financeiro || {}, pedidoId)) return { ok: false, motivo: "sinal_confirmado" };
     if (!Number.isSafeInteger(maoDeObra) || maoDeObra <= 0) return { ok: false, motivo: "valor_invalido" };
     let composicao;
     try {
@@ -53,6 +55,7 @@
     }
     const atual = vigente(sessao, pedidoId);
     if ((atual?.rev ?? null) !== revisaoBase) return { ok: false, motivo: "revisao_antiga", vigente: atual };
+    if (atual && em >= atual.validaAte) return { ok: false, motivo: "expirada", vigente: atual };
     if (atual && (atual.destinatarioId !== autorId || atual.autorId !== destinatarioId)) return { ok: false, motivo: "sem_permissao" };
     const lista = doPedido(sessao, pedidoId);
     const ultima = lista[lista.length - 1] || null;
@@ -81,6 +84,7 @@
       return { ok: false, motivo: "expirada", proposta };
     }
     if (proposta.estado !== "enviada") return { ok: false, motivo: proposta.estado, proposta };
+    if (vigente(sessao, proposta.pedidoId)?.id !== proposta.id || typeof aceitar !== "boolean") return { ok: false, motivo: "revisao_antiga", proposta };
     proposta.estado = aceitar ? "aceita" : "recusada";
     proposta.respondidaEm = em;
     return { ok: true, proposta };
