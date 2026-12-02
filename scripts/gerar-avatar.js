@@ -1,20 +1,11 @@
 "use strict";
 
 /*
- * Gera as imagens do avatar do Seu Zé.
- *
- * Com a imagem do personagem fornecida pelo responsável (seção 8.3 da v4):
+ * Use o retrato fornecido pelo responsável (seção 8.3 da V4):
  *   node scripts/gerar-avatar.js "Retrato 3D de Seu Zé.png"
- * gera, em public/assets/avatar/, seu-ze-1024.webp, seu-ze-512.webp e
- * seu-ze-192.webp, e os ícones da aba favicon-32.png e favicon-192.png.
- * A imagem não é redesenhada: só é reduzida (em etapas, para não perder
- * nitidez), sem recorte, mantendo o enquadramento quadrado original.
- *
- * Sem argumento, gera como antes o PNG do monograma (192 px), que
- * continua como alternativa técnica se o personagem não estiver disponível.
- *
- * Requer Playwright instalado só para esta tarefa; a conversão usa o canvas
- * do Chromium, sem nenhuma requisição de rede.
+ * O script recorta pelo centro quando a entrada não é quadrada e reduz
+ * em etapas para preservar a nitidez. Sem argumento, gera o monograma.
+ * A conversão usa o canvas do Chromium via Playwright, sem acesso à rede.
  */
 const { readFile, writeFile } = require("node:fs/promises");
 const { resolve, extname } = require("node:path");

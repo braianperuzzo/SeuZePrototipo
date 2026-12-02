@@ -177,11 +177,11 @@ O limite padrão é de **240 segundos por cenário**. Ao atingir esse limite, o 
 
 ## Evidência anterior e o que ainda falta executar
 
-A [rodada original enviada no chat](https://chatgpt.com/library?file_id=libfile_8bd11efccad8819182b3e062dca6437c&account_id=6ceb016a-66fd-4e28-bb03-bc96fc9ea17a), arquivo `rodada-2026-11-30T23-37-06-400Z-d1fa86.zip`, contém **9 cenários, 58 verificações aprovadas e 53 capturas reais**. Os nove resultados de cenário foram classificados como parciais na versão anterior. Essas contagens pertencem àquela rodada, não à bateria nova.
+A rodada original, compartilhada pelo chat, foi arquivada como `rodada-2026-11-30T23-37-06-400Z-d1fa86.zip`. Contém **9 cenários, 58 verificações aprovadas e 53 capturas reais**. Os nove resultados foram classificados como parciais naquela versão. Para localizar o ZIP original, use o nome do arquivo no acervo da equipe.
 
 A corretiva aceita foi executada em 120 jornadas locais. A seleção V6-11 foi aceita em 21/21 jornadas nos três motores. A bateria integral e a identidade pública V6-12 aguardam execução. [Verificação e organização do pacote](VERIFICACAO-DO-PACOTE.md).
 
-O [documento de análise e ajustes no Drive](https://docs.google.com/document/d/13fZ3Jy09YXQkSkHTZ-soZu4zCfKHxHHy-6n1GtGEjwA/edit) reúne o registro complementar do trabalho. Os arquivos de análise e planejamento que acompanham este pacote ajudam a revisar as evidências, mas não substituem o ZIP gerado pela próxima rodada.
+O documento de análise e ajustes no Drive da equipe reúne o registro complementar. O kit inclui a análise e o planejamento da rodada original. A próxima execução produz seu próprio ZIP. [Análise da primeira rodada](ANALISE-DA-PRIMEIRA-RODADA.html) · [Plano de validação](PLANO-DE-VALIDACAO.html).
 
 ## Limites para o TCC
 

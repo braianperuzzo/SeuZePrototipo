@@ -1,5 +1,27 @@
 # Seu Zé · V6-12 · candidato para homologação final
 
+## D12b · Revisão documental
+
+Em 2 de dezembro de 2026, a `main`, HEAD e `origin/main` local estavam em `1684b3692f018f3d7f90829626183edafad6850c`. A consulta autenticada confirmou a mesma ponta no GitHub. Índice e árvore estavam limpos, sem arquivos novos visíveis ao Git. Entre os ignorados estavam os diretórios de dependências, resultados e worktrees locais. A inspeção da árvore principal e dos diretórios superiores aplicáveis não encontrou `AGENTS.md`. O diff do aceite da V6-11 até esse HEAD tem 28 arquivos, 1.308 inserções e 60 exclusões. Consulte também o [diff acumulado nos objetos Git](https://github.com/braianperuzzo/SeuZePrototipo/compare/b8f6abf15b776355fbf6c9bca41ee499822def4d...1684b3692f018f3d7f90829626183edafad6850c).
+
+O estado já incluía o manifesto pós-TM01 e as atualizações do guia e da consolidação no commit `1684b36`. A preparação foi integrada em `49810fb` e `f754777`. O commit `1454d91`, ancestral do HEAD, contém oito arquivos públicos e as três regressões TM01 em dois arquivos de teste. A árvore pública do HEAD é a mesma desse commit. A revisão documental usa esse checkpoint público e conserva o marcador `export-subst`, LF, o manifesto V6 e o [manifesto histórico V5](../SeuZeValidacaoV2/reference-build.json), nome usado neste repositório.
+
+| Área revisada | Resultado |
+| --- | --- |
+| Aplicação pública, testes e fixtures | Conferência da organização, dependências de entrada, comentários de domínio e diff TM01. Preservados os comentários sobre centavos, idempotência, reconciliação, projeção de campos, transações e migração do IndexedDB. Sem mudança de bytes públicos, suítes ou fixtures. |
+| Kit V2, kit histórico e evidências | Conferência da coleta, do catálogo, da comparação e dos artefatos. O guia ativo identifica a rodada histórica pelo nome do ZIP e aponta para a análise e o plano do pacote. Identificadores de links internos deixaram de constar nesse guia. Os registros históricos conservam seus resultados e referências de origem. |
+| Ferramentas e raiz | Condensado o comentário de geração do avatar e corrigida a descrição do recorte central. Mantidos comandos, execução e dependências. O retrato original do avatar é insumo do gerador. Os dois retratos de origem e os assets públicos foram mantidos, inclusive arquivos usados por cabeçalhos, perfis e variantes. |
+| Documentação | O README agora descreve arquitetura, limitações, atribuições, execução e o índice das versões. A consolidação registra atribuição e reteste TM01, o congelamento e a rodada complementar de vídeo. Os documentos históricos, inclusive comandos específicos dos ambientes de origem, permanecem como referência da época. Nenhum arquivo removido. |
+| Histórico e GitHub | Contextualização dos commits e proposta de metadados e de PRs, preparada em leitura. [Auditoria de histórico e GitHub](auditoria-historico-github.md). |
+
+### Limites e pendências da revisão estática
+
+- O roteiro automatizado guarda os comparativos HTTP locais anterior e posterior e valida o resultado consolidado no ZIP. Para o aceite, confirme `matched` nos dois JSONs de fase e compare o `verifiedCandidateId` do consolidado com o manifesto. Revise também `codigos.json` e os resultados funcionais.
+- Se uma falha de preparação ocorrer antes de o roteiro concluir o inventário inicial, o bloco final ainda procura os arquivos de antes. Um erro secundário de arquivo ausente pode aparecer no terminal. Nessa situação, conserve o transcript e localize a primeira falha de preparação. O roteiro permanece com a implementação anterior.
+- O catálogo de 40 casos já tem regressões gerais de contestação. Os três casos específicos de TM01 estão nas suítes de domínio e diálogo. A experiência da interação e a recuperação de uma sessão pré-correção permanecem itens de reteste manual.
+- A conferência dos links relativos encontrou os destinos locais de Markdown e HTML. Links históricos para ZIPs, capturas e logs em diretórios ignorados dependem do acervo local e podem ficar indisponíveis em outro checkout. A licença geral segue sem declaração na raiz. A fonte Inter e os dados do IBGE mantêm seus avisos.
+- A triagem textual de padrões comuns de segredo apontou uma fixture deliberada do teste estático. A revisão cobriu arquivos rastreados do checkout atual e não certifica a ausência de segredos em binários, dependências, resultados ignorados ou commits antigos.
+
 ## Ponto de partida
 
 Em 1º de dezembro de 2026, antes da primeira edição, a branch `main`, HEAD e a referência **local** de `origin/main` apontavam para `b8f6abf15b776355fbf6c9bca41ee499822def4d`. Índice, arquivos rastreados e relação de arquivos novos estavam limpos. O diff desde o commit aceito estava vazio. A subárvore Git de `public/` era `7035ec4e67803e23c661f542ace9e523b474c30c`. A inspeção usou o histórico local, sem fetch. Nenhuma instrução AGENTS.md foi encontrada no projeto.
@@ -8,9 +30,9 @@ O histórico passa pela corretiva de experiência `b9d3ff6c646cbaccf9cd694d36806
 
 ## Resultado da revisão
 
-A V6-12 prepara a entrega acadêmica da aplicação estática existente. Após a preparação inicial, o teste manual de Braian no PythonAnywhere revelou um bloqueio no acerto pós-serviço. O candidato local inclui a correção abaixo. A identidade da versão que serviu o teste manual aguarda a comparação HTTP.
+A V6-12 prepara a entrega acadêmica da aplicação estática existente. O registro do projeto atribui a Reberson o relato do bloqueio no acerto pós-serviço, por indicação do responsável. Braian encaminhou as evidências do cenário observado no PythonAnywhere e realizará o reteste. O candidato local inclui a correção abaixo. A comparação HTTP posterior identifica os bytes servidos no momento da coleta.
 
-### Achado manual de Bruno e Elias · saldo após mudança da composição
+### TM01 · Saldo após mudança da composição de Bruno e Elias
 
 Bruno tinha um sinal confirmado de R$ 34. Elias declarou R$ 200 de mão de obra e R$ 60 de materiais. Ao tocar em **Está certo**, Bruno recebeu o impedimento financeiro e Elias recebeu uma confirmação de aprovação. Bruno ficou sem ação para prosseguir. Na V6-11, `aprovarFechamento()` admitia o aceite comercial com rubricas fora do acordo, enquanto `retomar()` reapresentava apenas o aviso. A cobrança continuava impedida pela comparação com a composição original.
 
@@ -89,9 +111,9 @@ $v12Refeito = (Get-FileHash -LiteralPath $v12ReferenciaRefeita -ErrorAction Stop
 if ($v12Original -ne $v12Refeito) { throw 'A referência reproduzida divergiu.' }
 ```
 
-A preparação inicial passou por `49810fb` e foi incorporada até `f754777`, base limpa da correção. O commit local `1454d91` contém a mudança funcional e as três regressões. O manifesto e os documentos de homologação identificam esse commit. A publicação da correção depende de homologação e autorização próprias.
+A preparação inicial passou por `49810fb` e foi incorporada até `f754777`, base limpa da correção. O commit `1454d91` contém a mudança funcional e as três regressões. O commit `1684b36` registrou o manifesto e os documentos de homologação. Após aprovação do diff D12b, Braian pode registrar a revisão documental com a mensagem `V6-12: revisa documentação e prepara o aceite final`. A referência pública continua em `1454d91`, pois a revisão conserva a árvore pública e as duas formas de `js/versao.js`. A publicação da correção depende de homologação e autorização próprias.
 
-| Conjunto congelado no disco | Arquivos | SHA-256 |
+| Conjunto registrado antes da D12b | Arquivos | SHA-256 |
 |---|---:|---|
 | Manifesto V6, bytes do JSON | 1 | `ea46ee498d6ea0bcba3499b5008be121d5e81cd7992e328819f60ceada685966` |
 | Kit `SeuZeValidacaoV2/` | 31 | `f533b5afffa91759b797d65c4ee7fd4281107f2a6a75bb257e1415b51a5936ba` |
@@ -100,39 +122,45 @@ A preparação inicial passou por `49810fb` e foi incorporada até `f754777`, ba
 
 Para os três diretórios, o resumo usa arquivos rastreados e novos não ignorados, ordenados por caminho relativo à raiz em ordem ordinal. Cada linha contém o SHA-256 minúsculo dos bytes, dois espaços, o caminho com barras e LF. O hash da tabela cobre essas linhas em UTF-8 sem BOM. Os inventários antes e depois da execução guardam também os hashes individuais. A conferência de diff acumulado com `git diff --check` teve saída zero.
 
+Na árvore de trabalho D12b, a leitura estática conferiu os 71 arquivos do manifesto nos bytes do checkout, nos blobs do commit fonte e na saída de `git archive`, incluindo a substituição em `js/versao.js`. O manifesto e o conjunto de testes mantiveram os hashes da tabela. O kit passou a `fe1df3a286fbc046662c97363db383ea2ccb08f14ad8c1c11936327af366d9a6` em 31 arquivos pelo guia revisado. Os scripts passaram a `99b3a8588c85d6c721eb62c104615b13e50634376c3b79dbc5d939b427da2a1e` em seis arquivos pelo comentário do gerador de avatar. Esses dois hashes documentam os bytes do checkout D12b. O inventário da rodada registrará os bytes efetivos no computador de homologação.
+
+Ao encerrar a D12b, HEAD e `origin/main` local seguem em `1684b36`, com índice vazio. Quatro arquivos rastreados estão editados, `README.md`, `SeuZeValidacaoV2/LEIA-ME.md`, esta consolidação e `scripts/gerar-avatar.js`. `docs/auditoria-historico-github.md` é novo. O diagnóstico CSP histórico está disponível no checkout, com SHA-256 igual ao valor fixado no roteiro. Suítes, navegador, diagnóstico novo, verificador, homologação e comparação HTTP estão pendentes.
+
+A leitura de sintaxe cobriu 103 arquivos JavaScript e JSON, o roteiro PowerShell e os blocos PowerShell dos guias editados. O diff local e o acumulado desde o aceite da V6-11 passaram em `git diff --check`.
+
 O Node disponível na preparação é 26.13.1. Os pacotes Playwright da raiz e do kit declaram 1.62.1. A dependência do kit está em `SeuZeValidacaoV2/package.json` e `package-lock.json`. O arquivo de lock não precisou de atualização. O roteiro registra as versões efetivas na execução.
 
 Braian confirma esse checkpoint antes de iniciar. Mantenha o código estável durante a rodada. Em caso de mudança, preserve os dois inventários, o diff, o checkpoint e ambos os ZIPs. Localize os arquivos e casos afetados, dê ao candidato revisto outra identificação e registre a decisão sobre revalidação. Empacotar evidências manuais depois é possível sem repetir a matriz.
 
 ## Homologação em duas janelas PowerShell
 
-Abra as duas janelas no mesmo computador. Na **janela do servidor**, execute o bloco e deixe-o ativo. A preparação encontrou o executável de fallback abaixo neste computador. O bloco confere sua existência no momento de uso. Se já houver um servidor nesta porta, reutilize-o somente se estiver servindo a pasta `public` deste candidato.
+Abra as duas janelas na raiz do checkout. Na **janela do servidor**, execute o bloco e deixe-o ativo. É necessário ter Python 3 instalado. O bloco procura o executável no PATH e admite o Python do runtime local quando identificável pelo Node desse runtime. Se já houver um servidor na porta 8186, confira que ele serve a pasta `public` deste candidato.
 
 ```powershell
-Set-Location 'C:\Users\brper\OneDrive\Documentos\GitHub\SeuZePrototipo'
+if (-not (Test-Path -LiteralPath .\public\index.html -PathType Leaf)) { throw 'Abra o PowerShell na raiz do checkout.' }
+$v12Instalacoes = @(Get-Command py.exe, python.exe, python3.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source)
+$v12Runtime = Get-Command node.exe -All -ErrorAction SilentlyContinue |
+    Where-Object Source -like '*CodexPrimaryRuntime*\dependencies\node\bin\node.exe' | Select-Object -First 1
+if ($v12Runtime) {
+    $v12Dependencias = Split-Path (Split-Path (Split-Path $v12Runtime.Source))
+    $v12Bundled = Join-Path $v12Dependencias 'python\python.exe'
+    if (Test-Path -LiteralPath $v12Bundled -PathType Leaf) { $v12Instalacoes += $v12Bundled }
+}
 $v12Python = $null
-foreach ($nome in 'py','python') {
-    $cmdPython = Get-Command $nome -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($cmdPython) {
-        & $cmdPython.Source --version
-        $v12VersaoPython = $LASTEXITCODE
-        if ($v12VersaoPython -eq 0) { $v12Python = $cmdPython.Source; break }
-    }
+foreach ($executavel in $v12Instalacoes) {
+    $v12Argumentos = @()
+    if ((Split-Path $executavel -Leaf) -eq 'py.exe') { $v12Argumentos = @('-3') }
+    $v12Versao = & $executavel @v12Argumentos --version
+    if ($LASTEXITCODE -eq 0 -and $v12Versao -match '^Python 3\.') { $v12Python = $executavel; break }
 }
-if (-not $v12Python) {
-    $v12Python = 'C:\Program Files\WindowsApps\OpenAI.CodexPrimaryRuntime.v26-1130-1169-0_26.1130.1169.0_x64__3k8sg7r9htsxt\dependencies\python\python.exe'
-    if (-not (Test-Path -LiteralPath $v12Python -PathType Leaf)) { throw 'Informe o caminho de um Python instalado.' }
-}
-& $v12Python -m http.server 8186 --bind 127.0.0.1 --directory .\public
-$v12SaidaServidor = $LASTEXITCODE
+if (-not $v12Python) { throw 'Instale Python 3 e disponibilize o executável no PATH.' }
+& $v12Python @v12Argumentos -m http.server 8186 --bind 127.0.0.1 --directory .\public
 ```
 
-Na **janela da homologação**, execute uma vez. O script cria a pasta com o timestamp fornecido e recusa reutilizá-la. O transcript e os logs das suítes ficam nessa pasta. O ambiente instalado é suficiente para iniciar a coleta se os três motores continuarem disponíveis.
+Na **janela da homologação**, execute uma vez. O script cria a pasta com o timestamp fornecido e recusa reutilizá-la. O transcript e os logs das suítes ficam nessa pasta. A D12b confirmou as versões locais do Node e do pacote Playwright. A abertura dos três motores será verificada na rodada.
 
 ```powershell
-Set-Location 'C:\Users\brper\OneDrive\Documentos\GitHub\SeuZePrototipo'
-$env:TZ = 'America/Sao_Paulo'
-$env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $env:LOCALAPPDATA 'ms-playwright'
+if (-not (Test-Path -LiteralPath .\scripts\homologar-v6-12.ps1 -PathType Leaf)) { throw 'Abra o PowerShell na raiz do checkout.' }
 $v12PastaLogs = Join-Path $PWD ('test-results\v6-12-' + (Get-Date -Format 'yyyyMMdd-HHmmssfff'))
 & .\scripts\homologar-v6-12.ps1 -PastaLogs $v12PastaLogs
 ```
@@ -160,6 +188,12 @@ Write-Host "Coleta CSP, saída $v12SaidaCsp"
 ```
 
 O caso do ZIP principal é escolhido pela única linha de saída dessa execução, pelo nome novo no diretório do kit e pelo ID no consolidado. Uma interrupção sem anúncio de ZIP preserva o log e, quando disponível, a pasta indicada em `Saída` e o `checkpoint.json`. Em tal situação, devolva esses dados com o complementar. O roteiro não substitui a rodada que faltou por um ZIP anterior.
+
+Para gravar vídeo depois da homologação, mantenha o servidor local e rode um caso com dados fictícios. O ZIP gerado tem ID próprio e inclui vídeo e trace brutos, que precisam de inspeção antes de compartilhar. Registre o ID, o motor, o caso, o motivo e o hash do ZIP como evidência complementar.
+
+```powershell
+node .\SeuZeValidacaoV2\run.cjs --url http://127.0.0.1:8186/ --scenario contestacao-valor-operacao --browser chromium --headless --skip-build --local-build --gravacao-tecnica
+```
 
 ## Publicação existente
 
@@ -212,6 +246,8 @@ Preencha `manual/inspecao.csv` na pasta da homologação. Use uma linha por item
 - [ ] Executar o percurso principal acima. Registrar o estado do pedido e o valor antes da negociação, depois do aceite, depois do sinal e após a quitação. Verificar recibo e avaliação.
 - [ ] Demonstrar agenda M08, horário ocupado, consulta de feriado desconhecido e remarcação consensual. Conferir o valor anteriormente aceito, a nova condição e o sinal preservado. Conferir cancelamento em rodada própria.
 - [ ] Conferir cadastro/recuperação e retomada na conta correta, plano gratuito/Pro, contestação, protocolo, revisão pela contraparte e indicadores da Operação.
+- [ ] **TM01 · Bruno e Elias.** Em sessão local isolada, carregue **Cliente novo com cadastro** e selecione modo **Moderado**. O cenário começa em 02/12/2026, quarta-feira às 10h. Substitua a mensagem preenchida pelo pedido de instalação de prateleira em Caxias do Sul, amanhã à tarde. Escolha Elias e conclua o cadastro fictício de Bruno. Aceite o pedido como Elias, negocie **R$ 170** como Bruno, aceite a proposta como Elias e confirme o sinal de **R$ 34** como Bruno. Avance para depois do serviço. Como Elias, toque em **Concluí → Outro valor**, informe **R$ 200** de mão de obra e acrescente **R$ 60** de materiais fora da composição original. Como Bruno, toque em **Está certo**, recarregue, confirme **Solicitar revisão** e verifique que o saldo segue bloqueado. Como Elias, confira **Corrigir valor** e **Justificar valor**. Na revisão justificando R$ 260, compare acordo original, rubricas, total, sinal e **R$ 226** de saldo, e aceite as condições da revisão vigente como Bruno. Pague no simulador, acompanhe a liquidação, recarregue e avalie. Confira na Operação e na conversa os **R$ 30** de comissão, os **R$ 230** de repasse total e a ausência de duplicidade de conclusão, sinal, saldo, comissão ou repasse. Registre os valores observados e o protocolo. Se a sessão original da V6-11 estiver disponível, faça o reteste de retomada numa cópia preservada.
+- [ ] **TM01 · Recusa e mediação.** Em outra rodada, recuse a revisão, guarde o protocolo e confira a pausa da cobrança. Proponha uma revisão na Operação. Verifique a exigência de aceite de Elias e de Bruno antes de liberar a cobrança. Em um percurso de recusa, confirme que o sinal permanece e que a ocorrência pode voltar à mediação.
 - [ ] Em aparelho físico disponível, anotar teclado virtual, orientação, rolagem, zoom e eventuais recursos utilizados, como VoiceOver ou TalkBack. Registrar equipamento indisponível e viewport simulado com essas classificações. Uma inspeção estática ou automatizada não registra uso de tecnologia assistiva.
 
 Os viewports programados são 360 × 640, 375 × 812, 412 × 915 e 1280 × 860 em uma distribuição de temas. A inspeção visual e a demonstração da banca complementam essa amostra. A repetição manual dos 40 roteiros é dispensável.
@@ -243,4 +279,4 @@ Para seleção acadêmica, priorize as capturas já produzidas de entrada e perf
 
 A pesquisa exploratória e os feedbacks efetivamente recebidos conservam as fontes originais. Os 21 perfis são fictícios, as 120 execuções planejadas são técnicas e as inspeções manuais terão autoria e equipamento próprios. A hipótese comercial e as finanças simuladas exigem validação diferente da aprovação técnica. A atualização de Business Plan, Business Deck, Pitch Investor e vídeo fica para depois do aceite.
 
-**V6-12 revisada e preparada para homologação final. Execução dos testes, confirmação da identidade da publicação existente e aceite final pendentes de Braian.**
+**V6-12 revisada e preparada para congelamento e homologação final. Revisão documental concluída no escopo informado. Aceite das alterações, aplicação autorizada de metadados GitHub, execução dos testes e confirmação da publicação pendentes de Braian.**
