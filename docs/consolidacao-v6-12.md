@@ -8,7 +8,26 @@ O histórico passa pela corretiva de experiência `b9d3ff6c646cbaccf9cd694d36806
 
 ## Resultado da revisão
 
-A V6-12 prepara a entrega acadêmica da aplicação estática existente. A revisão de fonte e contratos não identificou bloqueador funcional que justificasse alterar o conteúdo da aplicação. As mudanças concentram-se na identidade da versão, nas evidências e nas instruções. O visual e o catálogo aprovado de 40 roteiros e 21 perfis foram preservados. A situação da URL pública permanece **desconhecida** até a coleta HTTP.
+A V6-12 prepara a entrega acadêmica da aplicação estática existente. Após a preparação inicial, o teste manual de Braian no PythonAnywhere revelou um bloqueio no acerto pós-serviço. O candidato local inclui a correção abaixo. A identidade da versão que serviu o teste manual aguarda a comparação HTTP.
+
+### Achado manual de Bruno e Elias · saldo após mudança da composição
+
+Bruno tinha um sinal confirmado de R$ 34. Elias declarou R$ 200 de mão de obra e R$ 60 de materiais. Ao tocar em **Está certo**, Bruno recebeu o impedimento financeiro e Elias recebeu uma confirmação de aprovação. Bruno ficou sem ação para prosseguir. Na V6-11, `aprovarFechamento()` admitia o aceite comercial com rubricas fora do acordo, enquanto `retomar()` reapresentava apenas o aviso. A cobrança continuava impedida pela comparação com a composição original.
+
+No candidato revisto, **Está certo** confirma a realização e conserva o sinal. Quando há diferença fora das condições acordadas, **Solicitar revisão** abre o fluxo de contestação. Elias pode **Corrigir valor** ou **Justificar valor**. Bruno vê o combinado, as rubricas, o total, o sinal e o saldo antes de **Aceitar condições**. O aceite fica na revisão vigente, com a conta do cliente e a data. A revisão identifica quem a propôs. Uma proposta da Operação exige também o aceite de Elias. A reserva e o acordo original conservam seus valores.
+
+| Ponto de conferência local | Resultado esperado |
+|---|---|
+| Recarregar depois de **Está certo**, inclusive com um fechamento salvo pela V6-11 | Bruno pode solicitar revisão. Elias vê que a cobrança aguarda regularização. A Operação mostra o sinal e a pendência. |
+| Elias justifica os R$ 260 e Bruno aceita a revisão vigente | O sinal de R$ 34 mantém seu recibo. Há uma obrigação de saldo de **R$ 226**. A comissão é **R$ 30** sobre a mão de obra. Os R$ 60 de materiais integram o repasse. |
+| Confirmar o pagamento, liquidar e recarregar | Uma quitação, um repasse total de **R$ 230** após a liquidação e avaliação disponível para Bruno. Conferir a mesma revisão na Operação e o valor na conversa de Elias. |
+| Bruno escolhe **Continuo sem concordar** | O protocolo passa à Operação. Recusar também a proposta mediada conserva o sinal, a pausa da cobrança e a possibilidade de nova revisão. A equipe pode orientar as partes. |
+
+Três regressões foram preparadas. Em `tests/dialog.test.js`, os dois percursos usam Bruno e Elias e passam pela projeção e restauração da sessão. Conferem aceite, recusa, mediação, protocolo, sinais exibidos às partes e contagem de conclusões, obrigações e lançamentos. Em `tests/negocio.test.js`, a regressão exercita o bloqueio de cobrança direta, o aceite genérico, a conta incorreta, a revisão substituída e a proposta mediada. **Execução pendente de Braian.** Para a rodada dirigida, a partir da raiz:
+
+```powershell
+node --test --test-name-pattern='V6-12: (Bruno aceita|recusa da composição|só o aceite)' tests/dialog.test.js tests/negocio.test.js
+```
 
 ### Evidência histórica disponível
 
@@ -24,7 +43,7 @@ A V6-12 prepara a entrega acadêmica da aplicação estática existente. A revis
 | Classificação | Evidência | Tratamento na V6-12 |
 |---|---|---|
 | Rastreabilidade | O kit apontava para o manifesto V5 e o título do HTML ainda identificava V5. O texto de versão visível pode ser `local` mesmo com bytes conhecidos. | Referência V6 independente, padrão atualizado, comparação isolada reutilizando `lib/build.cjs`, título neutro e indicação da origem da identidade no relatório. O manifesto V5 continua disponível. |
-| Integridade do candidato | Com `core.autocrlf=true`, 31 textos públicos tinham CRLF no disco e LF nos blobs. A comparação local antiga identificava aqueles bytes de trabalho. | Fixado LF para textos públicos e para o manifesto V6. Os 31 textos foram materializados a partir do conteúdo corrente somente quando a conversão de fim de linha reproduzia exatamente o blob aprovado. O diff de conteúdo de `public/` contra o commit aceito é vazio. Uma coleta futura compara bytes estritamente. |
+| Integridade do candidato | Com `core.autocrlf=true`, 31 textos públicos tinham CRLF no disco e LF nos blobs. | Fixado LF para textos públicos e para o manifesto V6. A preparação inicial preservou o conteúdo da V6-11. A mudança funcional posterior tem commit e inventário próprios. |
 | Integridade da publicação | O script exportava a ponta de `origin/main`. Mesmo uma mudança posterior só em documentação alteraria o valor gravado por `export-subst`. | O modo opcional fixa o commit da referência, exige ancestralidade e a mesma árvore pública na referência remota obtida pelo script. Recusa divergência antes da troca. |
 | Relevância para a demonstração | Instruções vigentes ainda pediam validação dirigida da V6-11. O ZIP anterior precisou de conferência adicional por causa de um caminho digitado. | Guia de acesso atualizado, comandos em duas janelas, ID da rodada obtido do próprio log, conferência de inventário e encerramento com transcript e ZIP complementar. |
 | Refinamento de cobertura | O teste M08 exercitava feriado com adicional, bloqueio semanal, domingo indisponível e ocupação. Faltava uma asserção integrada de feriado normal suprimindo o adicional semanal, feriado bloqueado e domingo com adicional próprio. | Um teste de geração de vagas em `tests/agenda.test.js`. Os casos continuam fora do contador de 120 jornadas. |
@@ -54,15 +73,15 @@ A revisão também abrangeu os limites de anexos e a ausência de handlers inlin
 
 ## Identidade e congelamento
 
-O [manifesto definitivo da referência V6](../SeuZeValidacaoV2/reference-build-v6.json) identifica **71 arquivos e 1.750.270 bytes** antes da substituição Git. O identificador da aplicação é `local-sha256-a979b76588ccabdb91cbd234ca5c8276a39dd2a6948f415f76f814f3d732baff`. É o SHA-256 do JSON compacto dos pares ordenados de caminho relativo e SHA-256 de conteúdo. O tamanho e as variantes constam em campos separados. O commit público é `b8f6abf15b776355fbf6c9bca41ee499822def4d`. A referência foi preparada para o fechamento de 02/12/2026. O kit, os testes e este relatório incluem alterações locais posteriores.
+O [manifesto da referência V6](../SeuZeValidacaoV2/reference-build-v6.json) identifica **71 arquivos e 1.754.546 bytes** antes da substituição Git. O candidato local é `local-sha256-f4b62f1539b9261caf93985a46294864e2cc9a44d5075b9a449f5fcb4a987187`. É o SHA-256 do JSON compacto dos pares ordenados de caminho e SHA-256 de conteúdo. O commit local da aplicação e das regressões é `1454d91d9f1c9a598f045ef64b9388e0fdd6d3d6`, com árvore `public/` em `81161b9993aeb59a5608d7666e77b136cdb1a6d3`. O manifesto foi gerado depois desse commit em 02/12/2026.
 
-O comparador envia GET à raiz para obter `index.html` e a cada caminho inventariado. Em `js/versao.js`, aceita apenas os hashes do marcador literal `$Format:%h$` e da exportação do mesmo arquivo com `b8f6abf`. Um redirecionamento na conferência final requer análise. Sem resposta comparável, o arquivo fica indisponível. A classe `matched` exige todos os arquivos e a referência correspondente. O manifesto documenta os arquivos previstos e não permite enumerar arquivos extras do servidor remoto.
+O comparador envia GET à raiz para obter `index.html` e a cada caminho inventariado. Em `js/versao.js`, aceita apenas os hashes do marcador literal `$Format:%h$` e da exportação do mesmo arquivo com `1454d91`. Um redirecionamento na conferência final requer análise. Sem resposta comparável, o arquivo fica indisponível. A classe `matched` exige todos os arquivos e a referência correspondente. O manifesto documenta os arquivos previstos e não permite enumerar arquivos extras do servidor remoto.
 
 Para reproduzir **somente a geração** em outro arquivo, a partir da raiz, use o bloco abaixo. O gerador lê o commit por Git, aceita um destino novo e não grava em `public/`. O manifesto está fora da aplicação. Um commit posterior só de documentação e ferramentas pode registrar a referência sem criar autorreferência.
 
 ```powershell
 $v12ReferenciaRefeita = Join-Path ([IO.Path]::GetTempPath()) ("seuze-v6-" + [guid]::NewGuid() + ".json")
-node .\scripts\gerar-referencia-v6.cjs b8f6abf15b776355fbf6c9bca41ee499822def4d $v12ReferenciaRefeita
+node .\scripts\gerar-referencia-v6.cjs 1454d91d9f1c9a598f045ef64b9388e0fdd6d3d6 $v12ReferenciaRefeita
 $v12Geracao = $LASTEXITCODE
 if ($v12Geracao -ne 0) { throw "Falha na geração, código $v12Geracao" }
 $v12Original = (Get-FileHash -LiteralPath .\SeuZeValidacaoV2\reference-build-v6.json -ErrorAction Stop).Hash
@@ -70,17 +89,13 @@ $v12Refeito = (Get-FileHash -LiteralPath $v12ReferenciaRefeita -ErrorAction Stop
 if ($v12Original -ne $v12Refeito) { throw 'A referência reproduzida divergiu.' }
 ```
 
-A conferência final encontrou um avanço concorrente de `main` e da referência local de `origin/main` para `49810fb506fbfdfd019ef7c2de45d3e7c3316548`. Esse commit incorporou uma etapa intermediária da preparação em 18 arquivos. As subárvores públicas dos dois commits têm o mesmo objeto Git. O diff acumulado de `public/` contra `b8f6abf` está vazio. A referência V6 continua fixada no commit público aceito. O SHA posterior, sozinho, também não descreve o kit e o relatório finais.
-
-No estado final observado, o índice está limpo, não há arquivos novos fora do Git e há **quatro arquivos rastreados modificados fora do índice**: `SeuZeValidacaoV2/reference-build-v6.json`, `scripts/gerar-referencia-v6.cjs`, `scripts/homologar-v6-12.ps1` e este relatório. O manifesto e o gerador passaram a explicitar a data da referência. O script e o relatório receberam os procedimentos finais. O agente não executou commit, push, merge nem deploy.
-
-Em relação à abertura, os 13 arquivos rastreados alterados são `.gitattributes`, `README.md`, `scripts/publicar.sh`, `tests/agenda.test.js`, `tests/publicar.test.js` e, no kit V2, `LEIA-ME.md`, `VERIFICACAO-DO-PACOTE.md`, `package.json`, `run.cjs`, `lib/build.cjs`, `lib/local-build.cjs`, `lib/report.cjs` e `tests/build.test.cjs`. Os cinco acrescentados desde a abertura são este relatório, o manifesto V6, `SeuZeValidacaoV2/comparar-publicacao.cjs`, `scripts/gerar-referencia-v6.cjs` e `scripts/homologar-v6-12.ps1`.
+A preparação inicial passou por `49810fb` e foi incorporada até `f754777`, base limpa da correção. O commit local `1454d91` contém a mudança funcional e as três regressões. O manifesto e os documentos de homologação identificam esse commit. A publicação da correção depende de homologação e autorização próprias.
 
 | Conjunto congelado no disco | Arquivos | SHA-256 |
 |---|---:|---|
-| Manifesto V6, bytes do JSON | 1 | `75dfb934bb7d94b6323ae08f7ab7038852bac6133efa06eb9d1fb2c11b7a22fe` |
-| Kit `SeuZeValidacaoV2/` | 31 | `8a6145c7647e3aa96400f3cf0d3aaf9c1135e13f778c4521e2d12390bff17078` |
-| Testes e fixtures `tests/` | 25 | `35ce90b878eda5c7cb29fb78733299267cc5c16067772b71b66221b8c8b69eef` |
+| Manifesto V6, bytes do JSON | 1 | `ea46ee498d6ea0bcba3499b5008be121d5e81cd7992e328819f60ceada685966` |
+| Kit `SeuZeValidacaoV2/` | 31 | `f533b5afffa91759b797d65c4ee7fd4281107f2a6a75bb257e1415b51a5936ba` |
+| Testes e fixtures `tests/` | 25 | `b6a4c8b757642a764570a25fb71395aefe53b2e5952c226c76d896fd9c9dcdd8` |
 | Ferramentas `scripts/` | 6 | `31a23b95a9afb0170e499589680001219bfbcfc62a3c0a881f34ac9af9395daa` |
 
 Para os três diretórios, o resumo usa arquivos rastreados e novos não ignorados, ordenados por caminho relativo à raiz em ordem ordinal. Cada linha contém o SHA-256 minúsculo dos bytes, dois espaços, o caminho com barras e LF. O hash da tabela cobre essas linhas em UTF-8 sem BOM. Os inventários antes e depois da execução guardam também os hashes individuais. A conferência de diff acumulado com `git diff --check` teve saída zero.
@@ -173,7 +188,7 @@ if (Test-Path -LiteralPath (Join-Path $v12SaidaHttp 'publicacao.json')) {
 No console Bash usado pelo procedimento existente, a partir de um checkout limpo em `main` com a versão revisada de `scripts/publicar.sh` disponível e autorizada, o comando de preparação/troca é o seguinte. Conserve o `SEUZE_DESTINO` aprovado para a instalação atual. O script usa apenas a subárvore pública do SHA registrado e escreve o inventário na cópia publicada. O fechamento desta tarefa não envia a ferramenta para o servidor.
 
 ```bash
-SEUZE_COMMIT_PUBLICO=b8f6abf15b776355fbf6c9bca41ee499822def4d bash scripts/publicar.sh
+SEUZE_COMMIT_PUBLICO=1454d91d9f1c9a598f045ef64b9388e0fdd6d3d6 bash scripts/publicar.sh
 ```
 
 Na pasta publicada que o próprio script indicar, use `sha256sum --check SHA256SUMS`. Preserve o mesmo domínio e mapeamento quando ele já aponta para a pasta correta. Use **Reload** se necessário. Repita a comparação por GET e o acesso em sessão privada. Para restaurar, use **Static files** para voltar à cópia anterior identificada, faça **Reload** quando necessário e confira a versão restaurada contra o registro anterior. Uma restauração de arquivos mantém o IndexedDB do navegador. Use sessão isolada na conferência. Registre quem autorizou, quando houve troca e o resultado. [Publicação manual e restauração de origem](status-v5.md#publicação-manual).

@@ -125,7 +125,7 @@ Write-Host "Comparação da publicação, saída $v12SaidaPublicacao"
 | `partial` | A comparação está incompleta, foi dispensada ou a referência solicitada difere do manifesto do pacote |
 | `mismatch` | Foi encontrado conteúdo diferente da referência em pelo menos um arquivo comparável |
 
-Em `js/versao.js`, a V6 aceita o hash do arquivo com `$Format:%h$` e o hash da exportação desse mesmo arquivo com `b8f6abf`. A leitura da declaração não executa JavaScript. As demais entradas admitem apenas o SHA-256 inventariado.
+Em `js/versao.js`, a V6 aceita o hash do arquivo com `$Format:%h$` e o hash da exportação desse mesmo arquivo com o SHA abreviado de `sourceCommit` do manifesto. A leitura da declaração não executa JavaScript. As demais entradas admitem apenas o SHA-256 inventariado.
 
 O indicador visual `local` sozinho não informa se a publicação está desatualizada. Ele também não torna todos os cenários parciais. A identificação por conteúdo e o resultado funcional aparecem separadamente. Essa comparação cobre os arquivos públicos da referência, sem certificar o backend, a configuração ou os demais arquivos do servidor.
 
