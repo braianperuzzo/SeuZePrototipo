@@ -1171,9 +1171,10 @@ test("D1: fechamento com material guarda a composição sem criar cobrança ou c
   c.executar({ tipo: "texto", conversa: "profissional", texto: "40" });
   const fechamento = Object.values(c.sessao.financeiro.fechamentos)[0];
   assert.equal(fechamento.composicao.itens.materiais, 4000);
-  c.tocar("Está certo", "cliente");
-  assert.match(c.textos("cliente"), /valores fora das condições acordadas/i);
-  assert.equal(c.pedido(pedido.id).estado, "completed", "o serviço é confirmado com o aceite comercial explícito");
+  assert.match(c.textos("cliente"), /Confirmar a realização registra que o serviço foi feito\. O aceite dos novos valores acontece depois da revisão\./);
+  c.tocar("Confirmar realização", "cliente");
+  assert.match(c.textos("cliente"), /O valor de R\$ 230 ficou fora do combinado \(combinado: R\$ 190\) e precisa de revisão antes do pagamento\. Nenhuma cobrança do saldo foi criada\./);
+  assert.equal(c.pedido(pedido.id).estado, "completed", "o toque confirma só a realização");
   assert.deepEqual(Object.values(c.sessao.financeiro.cobrancas), []);
   assert.deepEqual(c.sessao.financeiro.lancamentos, []);
 });

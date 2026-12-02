@@ -82,7 +82,7 @@ A homologação final usa o roteiro de duas janelas PowerShell, com 40 cenários
 
 ## Documentação e evidências
 
-- **V6-12** · [Consolidação, TM01 e checklist](docs/consolidacao-v6-12.md) · [Mapa de telas](docs/mapa-de-telas.md) · [Guia do kit](SeuZeValidacaoV2/LEIA-ME.md)
+- **V6-12** · [Consolidação, TM01 e checklist](docs/consolidacao-v6-12.md) · [Corretiva da revisão do valor](docs/consolidacao-v6-12-revisao-valor.md) · [Mapa de telas](docs/mapa-de-telas.md) · [Guia do kit](SeuZeValidacaoV2/LEIA-ME.md)
 - **Histórico da V6** · [Auditoria intermediária](docs/auditoria-intermediaria-v6.md) · [V6-03 a V6-05](docs/consolidacao-v6-03-a-05.md) · [V6-07](docs/consolidacao-v6-07.md) · [V6-08](docs/consolidacao-v6-08.md) · [V6-09](docs/consolidacao-v6-09.md) · [V6-10](docs/consolidacao-v6-10.md) · [Refinamento de experiência](docs/consolidacao-v6-refinamento-experiencia.md) · [V6-11](docs/consolidacao-v6-11.md)
 - **Histórico da V5** · [Especificação](docs/especificacao-v5.md) · [Arquitetura](docs/arquitetura-v5.md) · [Aceite e evidências](docs/status-v5.md)
 - **Histórico da V2 à V4** · [V2](docs/decisoes-v2.md) · [V3](docs/decisoes-v3.md) · [V4](docs/decisoes-v4.md) · [Roteiro](docs/roteiro-demonstracao.md) · [Fichas de usabilidade](docs/validacao-usabilidade.md)

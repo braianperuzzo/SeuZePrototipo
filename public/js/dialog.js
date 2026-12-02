@@ -699,7 +699,8 @@
     ctx.s.flowTokens[proposito] = token;
     const retomaPendente = pendente?.proposito === flowId;
     if (retomaPendente) pendente.flowToken = token;
-    ctx.s.flowsAbertos[token] = { flowId, perfil, conversa, proposito, criadoEm: ctx.agora, vinculo, retomaPendente, acessoPorEmail: extra.acessoPorEmail === true, comandoValor: extra.comandoValor };
+    ctx.s.flowsAbertos[token] = { flowId, perfil, conversa, proposito, criadoEm: ctx.agora, vinculo, retomaPendente, acessoPorEmail: extra.acessoPorEmail === true, comandoValor: extra.comandoValor,
+      telaInicial: extra.telaInicial || null };
     return emitir(ctx, {
       conversa,
       profissionalId: conversa === "profissional" ? ctx.s.proAtivo : null,
@@ -724,16 +725,27 @@
     return pag().atualPara(ctx, pedido, comando);
   }
 
-  function abrirContestacao(ctx, conversa, pedido, comando, reabertura = null) {
+  /*
+   * Contestação do valor. Quando a realização já foi confirmada e a composição
+   * só aguarda regularização, o mesmo formulário abre direto na tela de
+   * solicitação de revisão: o botão do cartão é o próprio "Solicitar revisão".
+   */
+  function abrirContestacao(ctx, conversa, pedido, comando, reabertura = null, texto = null) {
     if (!pedido) return;
     const fechamento = financeiroV5.fechamentoVigente(financeiroV5.garantir(ctx.s), pedido.id);
     if (!fechamento) return;
+    const revisao = !reabertura && conversa === "cliente" && pag().aguardaSolicitacaoRevisao(ctx, pedido);
+    const total = financeiroV5.formatar(fechamento.composicao.total);
     const resumo = reabertura ? `Reabrir protocolo ${reabertura.protocolo} · pedido ${pedido.id}`
-      : `Pedido ${pedido.id} · valor apresentado: ${financeiroV5.formatar(fechamento.composicao.total)}`;
+      : revisao && fechamento.acordado != null ? `Pedido ${pedido.id} · combinado: ${financeiroV5.formatar(fechamento.acordado)} · valor apresentado: ${total}`
+        : `Pedido ${pedido.id} · valor apresentado: ${total}`;
     const comandoValor = reabertura ? { tipo: "reabrir_divergencia", ocorrenciaId: reabertura.id, versaoCaso: reabertura.versao ?? 0, fechamentoId: fechamento.id } : comando;
-    abrirFlow(ctx, conversa, "contestacao_valor", resumo, reabertura ? "Informar motivo" : "Contestar valor",
-      { resumo, reabertura: Boolean(reabertura), motivos: opcoesValor(ocorrenciasV5.MOTIVOS_VALOR) },
-      vinculoPedido(pedido, ["reserved", "completed"]), { comandoValor });
+    const item = pessoa(ctx, pedido.profissionalId);
+    const quem = item ? capitalizar(oNome(item)) : "O profissional";
+    const destino = `${quem} vai receber esta solicitação para corrigir ou justificar os valores. Depois você confere a resposta e decide se aceita.`;
+    abrirFlow(ctx, conversa, "contestacao_valor", texto || resumo, reabertura ? "Informar motivo" : revisao ? "Solicitar revisão" : "Contestar valor",
+      { resumo, destino, reabertura: Boolean(reabertura), motivos: opcoesValor(ocorrenciasV5.MOTIVOS_VALOR) },
+      vinculoPedido(pedido, ["reserved", "completed"]), { comandoValor, ...(revisao ? { telaInicial: "revisao", semVolta: true } : {}) });
   }
 
   function abrirCadastroCliente(ctx, extra = {}) {
@@ -4212,9 +4224,12 @@
         }
         const f = ctx.s.financeiro.fechamentos[comando.fechamentoId];
         const caso = ctx.s.ocorrencias[comando.ocorrenciaId];
-        const resumo = `Pedido ${pedido.id} · ${caso.protocolo}. Valor atual: ${financeiroV5.formatar(f.composicao.total)}.`;
+        const total = financeiroV5.formatar(f.composicao.total);
+        const resumo = `Pedido ${pedido.id} · ${caso.protocolo}. Valor atual: ${total}.`;
         const valores = Object.fromEntries(financeiroV5.RUBRICAS.map((r) => [r, String(f.composicao.itens[r] / 100).replace(".", ",")]));
-        abrirFlow(ctx, "profissional", "revisao_valor", resumo, "Abrir revisão", { ...valores, resumo, manter: comando.manter === true,
+        const efeito = comando.manter ? `Você mantém ${total} e escolhe a justificativa.` : `Você ajusta os itens de ${total} e confere o novo total.`;
+        const cartao = `${comando.manter ? "Justificar valor" : "Corrigir valor"} · ${resumo} ${efeito} ${capitalizar(nomeClienteDoPedido(ctx, pedido))} só recebe a revisão depois de Enviar revisão.`;
+        abrirFlow(ctx, "profissional", "revisao_valor", cartao, "Abrir revisão", { ...valores, resumo, manter: comando.manter === true,
           justificativas: opcoesValor(ocorrenciasV5.JUSTIFICATIVAS) }, vinculoPedido(pedido, ["reserved", "completed"]), { comandoValor: comando });
         return;
       }
@@ -5325,6 +5340,16 @@
   function fecharFlow(ctx, entrada) {
     const aberto = ctx.s.flowsAbertos[entrada.flowToken];
     if (!aberto || ctx.s.flowTokens[aberto.proposito] !== entrada.flowToken) return;
+    if (aberto.flowId === "contestacao_valor" && aberto.telaInicial === "revisao") {
+      // Fechar não envia nada: só lembra onde reabrir, sem repetir o mesmo aviso.
+      const pedido = pedidoPorId(ctx, aberto.vinculo?.pedidoId);
+      if (aberto.perfil !== perfilCliente(ctx) || !vinculoValorValido(ctx, pedido, aberto.comandoValor)) return;
+      const item = pessoa(ctx, pedido.profissionalId);
+      const texto = `A solicitação não foi enviada${item ? ` e ${oNome(item)} não foi avisad${item.genero === "f" ? "a" : "o"}` : ""}. Quando quiser, toque em Solicitar revisão.`;
+      const ultima = ctx.s.mensagens.findLast((m) => m.conversa === "cliente" && m.perfil === aberto.perfil && m.autor === "ze");
+      if (ultima?.texto !== texto) ze(ctx, texto);
+      return;
+    }
     const contaId = contasDemo.contaIdDe(aberto.perfil);
     const pendente = pendenteDe(ctx, contaId);
     if (!pendente || !["cadastro_cliente", "acesso", "cadastro_profissional"].includes(aberto.flowId)) return;
@@ -6056,7 +6081,7 @@
     if (!pagamentoConversa) {
       pagamentoConversa = conversaPagamento.criar({
         ze, zeBotoes, zeLista, proMsg, proBotoes, emitir, salvar, pessoa, pedidoPorId, naConversaDe, oNome, daONome, capitalizar, vinculoPedido, fluxo,
-        nomeClienteDoPedido, model, motorFlows, NOMES_NOTA, confirmarReserva, contextoAgenda,
+        nomeClienteDoPedido, model, motorFlows, NOMES_NOTA, confirmarReserva, contextoAgenda, abrirContestacao, respostaDeFlow,
       });
     }
     return pagamentoConversa;

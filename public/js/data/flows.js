@@ -345,6 +345,18 @@
         { tipo: "TextCaption", texto: "Os detalhes ficam nesta aba. Evite informar dados pessoais.", ocultoSe: "reabertura" },
       ],
       rodape: { rotulo: "Registrar", acao: { tipo: "complete", campos: ["motivo", "descricao"] } },
+    }, {
+      // Depois de confirmada a realização, a composição fora do acordo é regularizada
+      // com a mesma conclusão da contestação; muda só a apresentação ao cliente.
+      id: "revisao", titulo: "Solicitar revisão do valor",
+      componentes: [
+        { tipo: "TextBody", texto: "{{resumo}}" },
+        { tipo: "TextBody", texto: "{{destino}}" },
+        { tipo: "Dropdown", nome: "motivo", rotulo: "Motivo da revisão", obrigatorio: true, fonte: "motivos" },
+        { tipo: "TextInput", entrada: "text", formato: "livre", nome: "descricao", rotulo: "Detalhes (opcional)", maximo: 120 },
+        { tipo: "TextCaption", texto: "Nada é enviado antes de Enviar solicitação. Os detalhes ficam nesta aba. Evite informar dados pessoais." },
+      ],
+      rodape: { rotulo: "Enviar solicitação", acao: { tipo: "complete", campos: ["motivo", "descricao"] } },
     }],
   };
 
@@ -355,8 +367,10 @@
       id: "editar", titulo: "Revisar composição",
       componentes: [
         { tipo: "TextBody", texto: "{{resumo}}" },
+        { tipo: "TextBody", texto: "Os valores apresentados serão mantidos. Escolha a justificativa que o cliente vai conferir.", visivelSe: "manter" },
         ...camposValor.map(([nome, rotulo]) => ({ tipo: "TextInput", entrada: "text", formato: "moeda", nome, inicial: nome, rotulo, obrigatorio: true, ocultoSe: "manter" })),
         { tipo: "Dropdown", nome: "justificativa", rotulo: "Justificativa", obrigatorio: true, fonte: "justificativas" },
+        { tipo: "TextCaption", texto: "Você confere a revisão antes do envio. O cliente só a recebe depois de Enviar revisão." },
       ],
       rodape: { rotulo: "Conferir revisão", acao: { tipo: "data_exchange", nome: "previa_revisao", tela: "conferir", campos: camposRevisao } },
     }, {

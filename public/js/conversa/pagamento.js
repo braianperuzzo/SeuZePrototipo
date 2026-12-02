@@ -84,9 +84,31 @@
 
   function criar(kit) {
     const { ze, zeBotoes, zeLista, proMsg, proBotoes, emitir, salvar, pessoa, pedidoPorId, naConversaDe, oNome, capitalizar, vinculoPedido, fluxo,
-      nomeClienteDoPedido, model, motorFlows, confirmarReserva, contextoAgenda } = kit;
+      nomeClienteDoPedido, model, motorFlows, confirmarReserva, contextoAgenda, abrirContestacao, respostaDeFlow } = kit;
 
     const fin = (ctx) => financeiro.garantir(ctx.s);
+
+    // Nomes para as mensagens de quem precisa agir ("A Joana", "à Joana", "Bruno").
+    function nomesDoPedido(ctx, pedido) {
+      const item = pessoa(ctx, pedido.profissionalId);
+      const oPro = item ? oNome(item) : "o profissional";
+      const feminino = oPro.startsWith("a ");
+      return { oPro, Pro: capitalizar(oPro), aoPro: `${feminino ? "à" : "ao"} ${oPro.slice(2)}`, peloPro: `${feminino ? "pela" : "pelo"} ${oPro.slice(2)}`,
+        Cliente: capitalizar(nomeClienteDoPedido(ctx, pedido)) };
+    }
+
+    // Realização confirmada com composição fora do acordo, sem revisão solicitada nem pagamento registrado.
+    function aguardaSolicitacaoRevisao(ctx, pedido) {
+      const f = financeiro.fechamentoVigente(fin(ctx), pedido.id);
+      return Boolean(f?.estado === "aprovado" && financeiro.condicoesPendentes(f) && !ocorrencias.financeiraDoPedido(ctx.s, pedido.id)
+        && !financeiro.pagamentoRegistrado(fin(ctx), pedido.id));
+    }
+
+    // Ocorrência aberta por essa solicitação (e não por discordância antes da confirmação). Só orienta a apresentação.
+    function pedidoDeRegularizacao(ctx, caso) {
+      const contestada = caso?.motivo === "divergencia_valor" && fin(ctx).fechamentos[caso.contestadaId];
+      return Boolean(contestada && contestada.aprovadoEm != null && financeiro.condicoesPendentes(contestada));
+    }
 
     function registrar(ctx, tipo, pedido, extra = {}) {
       eventos.registrar(ctx.s, {
@@ -264,7 +286,7 @@
     }
 
     function mostrarFechamento(ctx, pedido, fechamento) {
-      const item = pessoa(ctx, pedido.profissionalId);
+      const { Pro } = nomesDoPedido(ctx, pedido);
       const c = fechamento.composicao;
       const pendente = financeiro.condicoesPendentes(fechamento);
       const caso = ocorrencias.financeiraDoPedido(ctx.s, pedido.id);
@@ -272,36 +294,59 @@
       const acordo = ctx.s.propostas?.[fechamento.acordoId || pedido.acordoId];
       const ajustes = pendente && fechamento.composicaoAcordada ? linhas(fechamento.composicaoAcordada).join(" · ")
         : acordo?.termos?.itens && linhas(financeiro.compor({ ...acordo.termos.itens, maoDeObra: acordo.maoDeObra })).join(" · ");
-      const resumoAcordo = fechamento.acordado == null ? "" : `Combinado: ${formatar(fechamento.acordado)}${ajustes ? ` (${ajustes})` : ""}\nDiferença do combinado: ${formatar(c.total - fechamento.acordado)}\n`;
+      const diferenca = fechamento.acordado == null ? "" : `Diferença do combinado: ${formatar(c.total - fechamento.acordado)}`;
+      // Na revisão, o combinado original vem primeiro e a diferença acompanha o total revisado.
+      const resumoAcordo = fechamento.acordado == null ? "" : `${caso ? "Combinado original" : "Combinado"}: ${formatar(fechamento.acordado)}${ajustes ? ` (${ajustes})` : ""}\n${caso ? "" : `${diferenca}\n`}`;
       const alterados = anterior && financeiro.RUBRICAS.filter((r) => anterior.composicao.itens[r] !== c.itens[r])
         .map((r) => `${financeiro.NOMES_RUBRICAS[r]}: ${formatar(anterior.composicao.itens[r])} → ${formatar(c.itens[r])}`).join(" · ");
-      const previa = anterior ? `Antes: ${formatar(anterior.composicao.total)} · diferença da revisão: ${formatar(c.total - anterior.composicao.total)}\n${alterados || "Mesmos itens e valores"}\nJustificativa: ${ocorrencias.JUSTIFICATIVAS[fechamento.justificativa]}\n` : "";
+      const justificativa = `Justificativa: ${ocorrencias.JUSTIFICATIVAS[fechamento.justificativa]}\n`;
+      const previa = !anterior ? "" : alterados
+        ? `Antes: ${formatar(anterior.composicao.total)} · diferença da revisão: ${formatar(c.total - anterior.composicao.total)}\n${alterados}\n${justificativa}`
+        : `${fechamento.autor === "profissional" ? `${Pro} manteve os mesmos itens e valores` : "Mesmos itens e valores"}.\n${justificativa}`;
       const dados = { pedidoId: pedido.id, fechamentoId: fechamento.id, ocorrenciaId: caso?.id, versaoCaso: caso?.versao };
-      const titulo = caso ? `Revisão ${fechamento.rev} · ${caso.protocolo}` : `${item ? capitalizar(oNome(item)) : "O profissional"} informou que terminou o serviço ✅`;
+      const titulo = !caso ? `${Pro} informou que terminou o serviço ✅`
+        : fechamento.autor === "operador" ? `Proposta de revisão da ZeTech, já aceita ${nomesDoPedido(ctx, pedido).peloPro}`
+          : pedidoDeRegularizacao(ctx, caso) ? `${Pro} respondeu à sua solicitação de revisão` : `${Pro} enviou a revisão do valor`;
       const sinal = financeiro.preReservaConfirmada(fin(ctx), pedido.id);
       const adiantamento = sinal ? `\nSinal confirmado: ${formatar(fin(ctx).cobrancas[sinal.cobrancaId].valor)}.` : "";
-      const confirmarServico = pedido.estado === "reserved" ? " Ao aprovar, você também confirma que o serviço foi realizado." : "";
+      // Fora das condições acordadas, o toque confirma só a realização; o valor espera a revisão.
+      const regularizar = pendente && !caso && pedido.estado === "reserved";
+      const pergunta = caso || regularizar ? "" : ` Está certo?${pedido.estado === "reserved" ? " Ao aprovar, você também confirma que o serviço foi realizado." : ""}`;
       const novoAceite = Boolean(caso && financeiro.podeAceitarNovasCondicoes(fin(ctx), fechamento));
       let aviso = "";
       if (novoAceite) {
         const { saldo } = financeiro.saldoDoPedido(fin(ctx), pedido.id, c.total);
-        aviso = ` Ao aceitar as novas condições desta revisão, você autoriza o acerto pelo total de ${formatar(c.total)}. Saldo a pagar: ${formatar(saldo)}.`;
+        aviso = `\nSaldo a pagar após o aceite: ${formatar(saldo)}.\nAo tocar em Aceitar condições, você aceita esta revisão pelo total de ${formatar(c.total)} e o saldo fica disponível para pagamento. Se não concordar, toque em Continuo sem concordar.`;
+      } else if (regularizar) {
+        aviso = "\nO valor apresentado ficou fora do combinado e precisa de revisão antes do pagamento. Confirmar a realização registra que o serviço foi feito. O aceite dos novos valores acontece depois da revisão.";
       } else if (pendente) {
         aviso = caso ? " A cobrança continua pausada. Peça ajuda à ZeTech para prosseguir." : ` ${POLITICA_PENDENTE} O pagamento depende de uma revisão com o prestador.`;
       }
-      const aprovacao = { titulo: novoAceite ? "Aceitar condições" : caso ? "Aprovar valor revisado" : "Está certo",
+      const aprovacao = { titulo: novoAceite ? "Aceitar condições" : caso ? "Aprovar valor revisado" : regularizar ? "Confirmar realização" : "Está certo",
         comando: { tipo: "aprovar_valor", ...dados, aceitarNovasCondicoes: novoAceite } };
-      zeBotoes(ctx, `${titulo}\n${resumoAcordo}${previa}${linhas(c).join("\n")}\nTotal: ${formatar(c.total)}.${adiantamento}${aviso}${!caso ? " Está certo?" : ""}${confirmarServico}`, [
+      const composicao = `${caso ? "Composição revisada:\n" : ""}${linhas(c).join("\n")}\nTotal: ${formatar(c.total)}.${caso && diferenca ? `\n${diferenca}.` : ""}`;
+      const referencia = caso ? `\nRevisão ${fechamento.rev} · protocolo ${caso.protocolo}` : "";
+      zeBotoes(ctx, `${titulo}\n${resumoAcordo}${previa}${composicao}${adiantamento}${aviso}${pergunta}${referencia}`, [
         ...(!caso || !pendente || novoAceite ? [aprovacao] : []),
         { titulo: caso ? "Continuo sem concordar" : "Tem algo errado", comando: { tipo: caso ? "ajuda_valor" : "contestar_valor", ...dados } },
         { titulo: caso ? "Pedir ajuda" : "Serviço incompleto", comando: { tipo: caso ? "ajuda_valor" : "servico_incompleto", ...dados, ajuda: true } },
       ], vinculoPedido(pedido, ["reserved", "completed"]), { fechamentoId: fechamento.id });
     }
 
+    /*
+     * Realização confirmada, composição à espera de revisão. O cartão já é o
+     * formulário: "Solicitar revisão" abre a tela de envio, e só "Enviar
+     * solicitação" registra o pedido. Fechar sem enviar mantém o cartão ativo.
+     */
     function solicitarRevisao(ctx, pedido, fechamento) {
-      zeBotoes(ctx, `${POLITICA_PENDENTE} Peça ao prestador que corrija ou justifique os itens. Você poderá conferir a revisão e aceitar ou pedir mediação.`, [
-        { titulo: "Solicitar revisão", comando: { tipo: "contestar_valor", pedidoId: pedido.id, fechamentoId: fechamento.id } },
-      ], vinculo(pedido));
+      const { aoPro } = nomesDoPedido(ctx, pedido);
+      const h = financeiro.preReservaConfirmada(fin(ctx), pedido.id);
+      const sinal = h && fin(ctx).cobrancas[h.cobrancaId];
+      const combinado = fechamento.acordado != null ? ` (combinado: ${formatar(fechamento.acordado)})` : "";
+      const texto = `Realização confirmada ✅\nO valor de ${formatar(fechamento.composicao.total)} ficou fora do combinado${combinado} e precisa de revisão antes do pagamento. Nenhuma cobrança do saldo foi criada.`
+        + `${sinal ? ` O sinal de ${formatar(sinal.valor)} continua registrado no recibo ${recibo(sinal)}.` : ""}`
+        + `\nToque em Solicitar revisão para pedir ${aoPro} que corrija ou justifique os valores. Nada é enviado antes de Enviar solicitação.`;
+      abrirContestacao(ctx, "cliente", pedido, { tipo: "contestar_valor", pedidoId: pedido.id, fechamentoId: fechamento.id }, null, texto);
     }
 
     function retomar(ctx, pedido) {
@@ -405,17 +450,21 @@
       for (const l of fin(ctx).lancamentos.slice(quantidadeLancamentos)) {
         registrar(ctx, l.tipo, atual, { origem: "automacao", valor: l.valor, lancamentoId: l.id, reverteId: l.reverteId, repasseId: l.repasseId, finalidade: "saldo", ...detalhe });
       }
-      if (caso) ze(ctx, `Você aprovou a revisão · ${caso.protocolo}.`);
+      const aceitas = resultado.fechamento.aceitouNovasCondicoes === true;
+      const { Cliente } = nomesDoPedido(ctx, atual);
+      if (caso) ze(ctx, aceitas ? `Condições da revisão aceitas ✅ O total de ${formatar(c.total)} passa a valer para este serviço. Protocolo ${caso.protocolo}.`
+        : `Você aprovou a revisão · ${caso.protocolo}.`);
       if (sinal && !resultado.politicaBloqueada) {
         solicitarDevolucoes(ctx, atual, { fechamentoId, autor: clienteId });
         processarAcerto(ctx, atual, financeiro.liberarAcerto(fin(ctx), atual.id, ctx.agora));
         exibirAcerto(ctx, atual, resultado.fechamento);
-        proMsg(ctx, atual.profissionalId, `Composição de ${formatar(c.total)} aprovada. ${resumoAcerto(ctx, atual, resultado.fechamento)} Repasse previsto: ${formatar(c.liquido)}.`);
+        proMsg(ctx, atual.profissionalId, `${aceitas ? `${Cliente} aceitou as condições da revisão de ${formatar(c.total)}.` : `Composição de ${formatar(c.total)} aprovada.`} ${resumoAcerto(ctx, atual, resultado.fechamento)} Repasse previsto: ${formatar(c.liquido)}.`);
         return;
       }
       if (resultado.politicaBloqueada && !paga) {
         solicitarRevisao(ctx, atual, resultado.fechamento);
-        proMsg(ctx, atual.profissionalId, `O cliente confirmou o serviço. A composição de ${formatar(c.total)} depende de revisão para liberar a cobrança. O cliente pode solicitar essa revisão.`);
+        proMsg(ctx, atual.profissionalId, `${Cliente} confirmou a realização do serviço. A composição de ${formatar(c.total)} ficou fora do combinado e depende de revisão antes da cobrança do saldo.`
+          + ` ${Cliente} ainda precisa enviar a solicitação de revisão. Quando ela chegar, você recebe as opções para responder.`);
         return;
       }
       if (paga) {
@@ -536,11 +585,16 @@
       }
     }
 
-    function fraseCaso(ctx, pedido, caso) {
+    function fraseCaso(ctx, pedido, caso, papel = "cliente") {
       const paga = financeiro.pagamentoRegistrado(fin(ctx), pedido.id);
       const cobranca = financeiro.cobrancaVigente(fin(ctx), pedido.id);
       const h = financeiro.preReservaConfirmada(fin(ctx), pedido.id);
       const sinal = h && fin(ctx).cobrancas[h.cobrancaId];
+      if (papel === "cliente" && caso.proximoPasso === "prestador" && !paga && pedidoDeRegularizacao(ctx, caso)) {
+        const { aoPro, oPro } = nomesDoPedido(ctx, pedido);
+        return `Solicitação de revisão enviada ${aoPro} ✅\nAgora ${oPro} precisa corrigir ou justificar os valores. Depois você poderá conferir a resposta e decidir.`
+          + ` A cobrança do saldo fica pausada até lá.${sinal ? ` O sinal de ${formatar(sinal.valor)} continua confirmado no recibo ${recibo(sinal)}.` : ""}\nProtocolo ${caso.protocolo} · pedido ${pedido.id}.`;
+      }
       const pagamento = paga?.estado === "estornada" ? "A devolução já registrada continua no histórico."
         : paga ? `O pagamento de ${formatar(paga.valor)} está confirmado. Recibo de teste ${recibo(paga)}.`
         : cobranca?.solicitadaEm != null && cobranca.estado === "pendente" ? "O Pix anterior já foi solicitado. A tentativa será conferida e novas cobranças ficam pausadas."
@@ -570,7 +624,9 @@
           return true;
         }
         if (atual?.estado === "aprovado" && financeiro.condicoesPendentes(atual)) {
-          proMsg(ctx, pedido.profissionalId, `O serviço foi confirmado. A composição de ${formatar(atual.composicao.total)} aguarda revisão. O cliente pode solicitá-la para vocês conferirem os itens.`);
+          const { Cliente } = nomesDoPedido(ctx, pedido);
+          proMsg(ctx, pedido.profissionalId, `${Cliente} confirmou a realização do serviço. A composição de ${formatar(atual.composicao.total)} aguarda revisão antes da cobrança do saldo.`
+            + ` ${Cliente} ainda precisa enviar a solicitação de revisão. Quando ela chegar, você recebe as opções para responder.`);
           return true;
         }
         if (atual?.aceitouNovasCondicoes && atual.estado === "aprovado") {
@@ -588,12 +644,17 @@
       const combinado = atual?.acordado;
       const linhasAcordo = ctx.s.propostas?.[atual?.acordoId || pedido.acordoId];
       const acordo = linhasAcordo && linhas(financeiro.compor({ ...linhasAcordo.termos?.itens, maoDeObra: linhasAcordo.maoDeObra })).join(" · ");
-      const resumo = [fraseCaso(ctx, pedido, caso), combinado != null && `Combinado: ${formatar(combinado)}${acordo ? ` (${acordo})` : ""}`,
-        contestada && `Contestado: ${formatar(contestada.composicao.total)} · ${linhas(contestada.composicao).join(" · ")}`,
+      const regularizacao = pedidoDeRegularizacao(ctx, caso);
+      const { Cliente } = nomesDoPedido(ctx, pedido);
+      const solicitacao = regularizacao && caso.proximoPasso === "prestador" && `${Cliente} confirmou a realização e solicitou a revisão do valor.`;
+      const resumo = [solicitacao, fraseCaso(ctx, pedido, caso, "profissional"), combinado != null && `Combinado: ${formatar(combinado)}${acordo ? ` (${acordo})` : ""}`,
+        contestada && `${regularizacao ? "Apresentado" : "Contestado"}: ${formatar(contestada.composicao.total)} · ${linhas(contestada.composicao).join(" · ")}`,
         contestada && combinado != null && `Diferença: ${formatar(contestada.composicao.total - combinado)}`,
         caso.motivoValor && `Motivo: ${ocorrencias.MOTIVOS_VALOR[caso.motivoValor]}`].filter(Boolean).join("\n");
       if (caso.proximoPasso === "prestador") {
-        proBotoes(ctx, pedido.profissionalId, resumo, [
+        const total = contestada ? formatar(contestada.composicao.total) : "o valor apresentado";
+        const opcoes = `Corrigir valor: você ajusta os itens. Justificar valor: você mantém ${total} e explica o motivo. Nas duas opções, você confere antes de enviar a ${Cliente}.`;
+        proBotoes(ctx, pedido.profissionalId, `${resumo}\n${opcoes}`, [
           { titulo: "Corrigir valor", comando: { tipo: "pro_revisar_valor", ...dados } },
           { titulo: "Justificar valor", comando: { tipo: "pro_revisar_valor", ...dados, manter: true } },
           { titulo: "Pedir ajuda à ZeTech", comando: { tipo: "pro_ajuda_valor", ...dados } },
@@ -610,6 +671,7 @@
     function contestar(ctx, pedido, comando, clienteId, motivo, descricao) {
       if (pedido.clienteId !== clienteId || !Object.hasOwn(ocorrencias.MOTIVOS_VALOR, motivo) || !atualPara(ctx, pedido, comando)) return false;
       const { fechamentoId } = comando;
+      const solicitacao = aguardaSolicitacaoRevisao(ctx, pedido);
       if (!financeiro.contestarFechamento(fin(ctx), { fechamentoId, clienteId, em: ctx.agora, motivo }).ok) return false;
       const { ocorrencia: caso } = ocorrencias.abrir(ctx.s, { pedidoId: pedido.id, autorId: clienteId, autorPapel: "cliente", partes: [contaPrestador(pedido)],
         motivo: "divergencia_valor", acaoEsperada: "revisar_valor", em: ctx.agora });
@@ -620,6 +682,7 @@
       const detalhe = { papel: "cliente", revisaoId: fechamentoId, protocolo: caso.protocolo };
       registrar(ctx, "valor_contestado", pedido, detalhe);
       registrar(ctx, "ocorrencia_aberta", pedido, detalhe);
+      if (solicitacao) respostaDeFlow(ctx, "cliente", "Solicitação de revisão enviada ✓", ocorrencias.MOTIVOS_VALOR[motivo]);
       mostrarCasoCliente(ctx, pedido, caso);
       retomarPrestador(ctx, pedido);
       return true;
@@ -638,7 +701,9 @@
     function reapresentar(ctx, pedido, caso, f, papel, autorId, acao) {
       mudarCaso(ctx, pedido, caso, "cliente", papel, autorId, acao, f.id);
       naConversaDe(ctx, pedido, () => mostrarFechamento(ctx, pedido, f));
-      proMsg(ctx, pedido.profissionalId, `A revisão ${f.rev} foi enviada ao cliente. Protocolo ${caso.protocolo}.`);
+      const { Cliente } = nomesDoPedido(ctx, pedido);
+      proMsg(ctx, pedido.profissionalId, `Revisão enviada para ${Cliente} ✅ Agora ${Cliente} confere a composição de ${formatar(f.composicao.total)} e decide.`
+        + ` A cobrança do saldo segue pausada até o aceite. Revisão ${f.rev} · protocolo ${caso.protocolo}.`);
     }
 
     function revisar(ctx, pedido, comando, autorId, itens, justificativa) {
@@ -951,7 +1016,7 @@
       return null;
     }
 
-    return { declarar, aprovar, contestar, servicoIncompleto, atualPara, revisar, encaminhar, mediar, responderMediacao, reabrirCaso,
+    return { declarar, aprovar, contestar, servicoIncompleto, atualPara, aguardaSolicitacaoRevisao, revisar, encaminhar, mediar, responderMediacao, reabrirCaso,
       sincronizarBloqueios, lembretes, pagar, eventoProvedor, frasePagamento, mostrarCobranca, retomar, retomarPrestador, mostrarCasoCliente,
       iniciarSinal, expirarSinais, retomarSinal, solicitarDevolucoes };
   }

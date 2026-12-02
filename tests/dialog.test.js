@@ -168,9 +168,9 @@ function revisaoDeBrunoComElias() {
   c.tocar("Teve material");
   c.texto("60");
   c.perfil("bruno");
-  c.tocar("Está certo");
-  assert.ok(c.mensagemCom("Solicitar revisão"));
-  assert.match(c.textos("profissional").join(" "), /composição de R\$ 260 depende de revisão/);
+  c.tocar("Confirmar realização");
+  assert.equal(c.mensagemCom("Solicitar revisão").tipo, "flow");
+  assert.match(c.textos("profissional").join(" "), /composição de R\$ 260 ficou fora do combinado e depende de revisão/);
   const painel = () => dialog.estadoOperacao(c.sessao, c.agora, config);
   assert.equal(painel().trilhas.find(t => t.pedidoId === pedido.id).aguardaRegularizacao, true);
   assert.deepEqual(c.sessao.financeiro.lancamentos.map(l => l.tipo), ["sinal_recebido"]);
@@ -192,7 +192,7 @@ function revisaoDeBrunoComElias() {
   c.perfil("bruno");
   c.recarregar();
   c.executar({ tipo: "retomar", conversa: "cliente" });
-  assert.match(c.mensagemCom("Aceitar condições").texto, /Total: R\$ 260[\s\S]*Sinal confirmado: R\$ 34[\s\S]*Saldo a pagar: R\$ 226/);
+  assert.match(c.mensagemCom("Aceitar condições").texto, /Total: R\$ 260[\s\S]*Sinal confirmado: R\$ 34[\s\S]*Saldo a pagar após o aceite: R\$ 226/);
   assert.deepEqual(Object.values(c.sessao.financeiro.obrigacoes).map(o => o.valor), [3400]);
   return { c, pedido, painel };
 }
@@ -278,6 +278,271 @@ test("V6-12: recusa da composição de R$ 260 mantém só o sinal e permite medi
   assert.equal(fin.bloqueiosPedido[pedido.id], true);
   assert.equal(Object.values(fin.fechamentos).some(f => f.aceitouNovasCondicoes), false);
   assert.equal(c.pedido().avaliacao, null);
+});
+
+/*
+ * V6-12, corretiva da revisão do valor final. Caso de referência: descarga em
+ * Caxias do Sul, R$ 150 acordados com a Joana e sinal de R$ 30. A preparação
+ * percorre a conversa (pedido, cadastro, negociação, sinal e conclusão); o
+ * trecho corrigido usa as mesmas entradas da interface: toques nos botões e
+ * conclusão ou fechamento do formulário pelo token do cartão.
+ */
+function descargaDeBrunoComJoana(fechamento) {
+  const c = new Conversa();
+  c.texto("Minha descarga está com defeito, em Caxias do Sul, amanhã à tarde");
+  c.tocar("Pedir à Joana");
+  c.cadastrar({ manterConectado: true });
+  c.perfil("joana");
+  c.tocar("Aceitar");
+  c.perfil("bruno");
+  c.tocar("Negociar valor");
+  c.texto("Meu orçamento é de R$ 150.");
+  c.tocar("Enviar proposta");
+  c.perfil("joana");
+  c.tocar("Aceitar R$ 150");
+  c.perfil("bruno");
+  c.tocar("Seguir com a reserva");
+  c.pagarSinal();
+  const [sinal] = Object.values(c.sessao.financeiro.cobrancas);
+  c.executar({ tipo: "provedor", evento: { tipo: "liquidado", id: `L-${sinal.id}`, cobrancaId: sinal.id } });
+  assert.equal(sinal.valor, 3000);
+  const pedido = c.pedido();
+  c.agora = pedido.vaga.fim;
+  c.perfil("joana");
+  c.demo("avancar_servico");
+  c.tocar("Concluí");
+  fechamento(c);
+  c.perfil("bruno");
+  return { c, pedido, sinal };
+}
+
+const foraDoAcordo = (c) => {
+  c.tocar("Outro valor");
+  c.texto("300");
+  c.tocar("Teve material");
+  c.texto("150");
+};
+
+const cartaoRevisao = (c) => c.sessao.mensagens.filter((m) => m.conversa === "cliente" && m.tipo === "flow" && m.flow.id === "contestacao_valor").at(-1);
+const proMensagens = (c) => c.sessao.mensagens.filter((m) => m.conversa === "profissional").length;
+
+test("V6-12 revisão: fechamento igual aos R$ 150 acordados mantém o caminho simples", () => {
+  const { c, sinal } = descargaDeBrunoComJoana((c) => {
+    c.tocar("Manter R$ 150");
+    c.tocar("Só mão de obra");
+  });
+  const fechamento = c.mensagemCom("Está certo");
+  assert.match(fechamento.texto, /Total: R\$ 150\.\nSinal confirmado: R\$ 30\. Está certo\? Ao aprovar, você também confirma que o serviço foi realizado\./);
+  assert.deepEqual(fechamento.acoes.map((a) => a.titulo), ["Está certo", "Tem algo errado", "Serviço incompleto"]);
+  c.tocar("Está certo");
+  const fin = c.sessao.financeiro;
+  assert.deepEqual(Object.values(fin.cobrancas).map((x) => [x.finalidade, x.valor]), [["sinal", 3000], ["servico", 12000]]);
+  assert.equal(Object.values(fin.cobrancas)[0].id, sinal.id);
+  assert.deepEqual(Object.values(c.sessao.ocorrencias || {}), []);
+  assert.equal(c.sessao.mensagens.some((m) => m.tipo === "flow" && m.flow?.id === "contestacao_valor"), false);
+});
+
+test("V6-12 revisão: confirmar realização não aceita os novos valores e Solicitar revisão já é o formulário", () => {
+  const { c, pedido } = descargaDeBrunoComJoana(foraDoAcordo);
+  const inicial = c.mensagemCom("Confirmar realização");
+  assert.deepEqual(inicial.acoes.map((a) => a.titulo), ["Confirmar realização", "Tem algo errado", "Serviço incompleto"]);
+  assert.match(inicial.texto, /^A Joana informou que terminou o serviço ✅\nCombinado: R\$ 150 \(Mão de obra: R\$ 150\)\nDiferença do combinado: R\$ 300\nMão de obra: R\$ 300\nMateriais: R\$ 150\nTotal: R\$ 450\.\nSinal confirmado: R\$ 30\./);
+  assert.match(inicial.texto, /precisa de revisão antes do pagamento\. Confirmar a realização registra que o serviço foi feito\. O aceite dos novos valores acontece depois da revisão\.$/);
+  assert.doesNotMatch(inicial.texto, /Está certo\?|Ao aprovar/);
+
+  c.tocar("Confirmar realização");
+  assert.equal(c.pedido().estado, "completed");
+  const fin = c.sessao.financeiro;
+  assert.deepEqual(Object.values(fin.cobrancas).map((x) => x.finalidade), ["sinal"], "nenhuma cobrança de saldo antes da revisão aceita");
+  assert.deepEqual(fin.lancamentos.map((l) => l.tipo), ["sinal_recebido"]);
+  assert.equal(Object.values(fin.fechamentos)[0].aceitouNovasCondicoes, undefined);
+  assert.deepEqual(Object.values(c.sessao.ocorrencias || {}), []);
+  assert.match(c.textos("profissional").join(" "), /Bruno confirmou a realização do serviço\. A composição de R\$ 450 ficou fora do combinado.*Bruno ainda precisa enviar a solicitação de revisão/);
+
+  // O cartão é o próprio formulário: um toque abre a tela de revisão, sem cartão intermediário.
+  const cartao = c.mensagemCom("Solicitar revisão");
+  assert.equal(cartao.tipo, "flow");
+  assert.deepEqual(cartao.acoes.map((a) => a.comando.tipo), ["abrir_flow"]);
+  assert.equal(cartao.flow.telaInicial, "revisao");
+  assert.equal(cartao.flow.semVolta, true);
+  assert.match(cartao.texto, /^Realização confirmada ✅\nO valor de R\$ 450 ficou fora do combinado \(combinado: R\$ 150\)/);
+  assert.match(cartao.texto, /O sinal de R\$ 30 continua registrado no recibo RC-.+\.\nToque em Solicitar revisão para pedir à Joana que corrija ou justifique os valores\. Nada é enviado antes de Enviar solicitação\.$/);
+  assert.match(cartao.flow.dadosIniciais.destino, /^A Joana vai receber esta solicitação/);
+  assert.match(cartao.flow.dadosIniciais.resumo, /combinado: R\$ 150 · valor apresentado: R\$ 450/);
+  assert.equal(c.sessao.mensagens.some((m) => m.conversa === "cliente" && m.acoes?.some((a) => a.titulo === "Contestar valor")), false);
+  const tela = require("../public/js/data/flows.js").porId("contestacao_valor").telas.find((t) => t.id === "revisao");
+  assert.equal(tela.titulo, "Solicitar revisão do valor");
+  assert.equal(tela.rodape.rotulo, "Enviar solicitação");
+
+  // Abrir e fechar sem enviar: nada é registrado nem avisado à profissional; o cartão continua disponível.
+  const eventos = c.sessao.eventos.length;
+  const avisos = proMensagens(c);
+  c.tocar("Solicitar revisão");
+  c.executar({ tipo: "flow_fechar", flowToken: cartao.flow.token });
+  assert.deepEqual(c.textos(), ["A solicitação não foi enviada e a Joana não foi avisada. Quando quiser, toque em Solicitar revisão."]);
+  c.executar({ tipo: "flow_fechar", flowToken: cartao.flow.token });
+  assert.deepEqual(c.textos(), [], "o aviso não se repete");
+  assert.deepEqual(Object.values(c.sessao.ocorrencias || {}), []);
+  assert.equal(c.sessao.eventos.length, eventos);
+  assert.equal(proMensagens(c), avisos);
+  assert.notEqual(cartaoRevisao(c).usada, true);
+  assert.equal(dialog.consultarAcoes(c.sessao, { agora: c.agora })(cartaoRevisao(c), cartaoRevisao(c).acoes[0]), true);
+
+  // Sem motivo, o formulário aponta o campo e o estado não avança.
+  c.flow({}, cartao);
+  assert.deepEqual([c.fluxo.ok, c.fluxo.campo], [false, "motivo"]);
+  assert.deepEqual(Object.values(c.sessao.ocorrencias || {}), []);
+
+  // Recarga antes do envio: a retomada oferece o cartão de novo, sem abrir o formulário.
+  c.recarregar();
+  c.executar({ tipo: "retomar", conversa: "cliente" });
+  const retomado = cartaoRevisao(c);
+  assert.notEqual(retomado.flow.token, cartao.flow.token);
+  assert.equal(c.fluxo ?? null, null, "a retomada não abre o formulário");
+  c.perfil("joana");
+  c.executar({ tipo: "retomar", conversa: "profissional" });
+  assert.match(c.textos("profissional").join(" "), /R\$ 450 aguarda revisão antes da cobrança do saldo\. Bruno ainda precisa enviar a solicitação/);
+  assert.equal(c.sessao.mensagens.some((m) => m.conversa === "profissional" && !m.usada && m.acoes?.some((a) => a.titulo === "Justificar valor")), false);
+  c.perfil("bruno");
+  c.executar({ tipo: "retomar", conversa: "cliente" });
+
+  // Envio válido: uma ocorrência, confirmação ao cliente e ações para a profissional.
+  const formulario = cartaoRevisao(c);
+  c.flow({ motivo: "diferente", descricao: "Conferir mão de obra e materiais" }, formulario);
+  assert.equal(c.fluxo.aplicado, true);
+  const casos = Object.values(c.sessao.ocorrencias);
+  assert.equal(casos.length, 1);
+  assert.deepEqual([casos[0].motivo, casos[0].motivoValor, casos[0].proximoPasso], ["divergencia_valor", "diferente", "prestador"]);
+  assert.equal(c.sessao.eventos.filter((e) => e.tipo === "valor_contestado" && e.pedidoId === pedido.id).length, 1);
+  const eco = c.ultimas.find((m) => m.tipo === "resposta_flow");
+  assert.deepEqual([eco.texto, eco.detalhe], ["Solicitação de revisão enviada ✓", "Valor diferente do combinado"]);
+  assert.match(c.textos().join("\n"), /^Solicitação de revisão enviada à Joana ✅\nAgora a Joana precisa corrigir ou justificar os valores\. Depois você poderá conferir a resposta e decidir\./);
+  assert.match(c.textos().join("\n"), new RegExp(`Protocolo ${casos[0].protocolo} · pedido ${pedido.id}\\.$`));
+  assert.equal(c.sessao.mensagens.find((m) => m.id === formulario.id).usada, true);
+  const resposta = c.sessao.mensagens.filter((m) => m.conversa === "profissional").at(-1);
+  assert.deepEqual(resposta.acoes.map((a) => a.titulo), ["Corrigir valor", "Justificar valor", "Pedir ajuda à ZeTech"]);
+  assert.match(resposta.texto, /^Bruno confirmou a realização e solicitou a revisão do valor\./);
+  assert.match(resposta.texto, /Apresentado: R\$ 450 · Mão de obra: R\$ 300 · Materiais: R\$ 150\nDiferença: R\$ 300\nMotivo: Valor diferente do combinado\nCorrigir valor: você ajusta os itens\. Justificar valor: você mantém R\$ 450/);
+
+  // Reenvio pelo mesmo cartão não duplica a solicitação.
+  c.flow({ motivo: "diferente" }, formulario);
+  assert.equal(c.fluxo.aplicado, false);
+  assert.equal(Object.values(c.sessao.ocorrencias).length, 1);
+  assert.equal(c.sessao.eventos.filter((e) => e.tipo === "ocorrencia_aberta").length, 1);
+  c.recarregar();
+  c.executar({ tipo: "retomar", conversa: "cliente" });
+  assert.match(c.textos().join("\n"), /Solicitação de revisão enviada à Joana/);
+  assert.equal(c.sessao.mensagens.some((m) => m.tipo === "flow" && !m.usada && m.flow.id === "contestacao_valor"), false);
+});
+
+test("V6-12 revisão: Joana justifica R$ 450, Bruno aceita, paga R$ 420 e a Joana recebe R$ 405", () => {
+  const { c, pedido, sinal } = descargaDeBrunoComJoana(foraDoAcordo);
+  c.tocar("Confirmar realização");
+  c.flow({ motivo: "diferente" }, cartaoRevisao(c));
+  const [caso] = Object.values(c.sessao.ocorrencias);
+
+  // A profissional retoma pelo pedido depois de recarregar e trocar de perfil.
+  c.perfil("joana");
+  c.recarregar();
+  c.executar({ tipo: "retomar", conversa: "profissional" });
+  c.tocar("Justificar valor");
+  const abrir = c.ultimoFlow();
+  assert.equal(abrir.flow.id, "revisao_valor");
+  assert.match(abrir.texto, new RegExp(`^Justificar valor · Pedido ${pedido.id} · ${caso.protocolo}\\. Valor atual: R\\$ 450\\. Você mantém R\\$ 450 e escolhe a justificativa\\. Bruno só recebe a revisão depois de Enviar revisão\\.$`));
+  const previa = c.executar({ tipo: "flow_dados", flowToken: abrir.flow.token, acao: "previa_revisao", dados: { justificativa: "escopo" } });
+  assert.ok(previa);
+  assert.equal(c.sessao.ocorrencias[caso.id].proximoPasso, "prestador", "conferir a prévia não envia a revisão");
+  c.flow({ justificativa: "escopo" }, abrir);
+  assert.equal(c.fluxo.aplicado, true);
+  assert.match(c.textos("profissional").join(" "), new RegExp(`Revisão enviada para Bruno ✅ Agora Bruno confere a composição de R\\$ 450 e decide\\..*protocolo ${caso.protocolo}`));
+
+  // O cliente confere a revisão vigente, com combinado, rubricas, diferença, justificativa, sinal e saldo.
+  c.perfil("bruno");
+  c.recarregar();
+  c.executar({ tipo: "retomar", conversa: "cliente" });
+  const oferta = c.mensagemCom("Aceitar condições");
+  assert.deepEqual(oferta.acoes.map((a) => a.titulo), ["Aceitar condições", "Continuo sem concordar", "Pedir ajuda"]);
+  assert.equal(oferta.texto, [
+    "A Joana respondeu à sua solicitação de revisão",
+    "Combinado original: R$ 150 (Mão de obra: R$ 150)",
+    "A Joana manteve os mesmos itens e valores.",
+    "Justificativa: Valor dos itens e do serviço informados",
+    "Composição revisada:",
+    "Mão de obra: R$ 300",
+    "Materiais: R$ 150",
+    "Total: R$ 450.",
+    "Diferença do combinado: R$ 300.",
+    "Sinal confirmado: R$ 30.",
+    "Saldo a pagar após o aceite: R$ 420.",
+    "Ao tocar em Aceitar condições, você aceita esta revisão pelo total de R$ 450 e o saldo fica disponível para pagamento. Se não concordar, toque em Continuo sem concordar.",
+    `Revisão 2 · protocolo ${caso.protocolo}`,
+  ].join("\n"));
+  assert.deepEqual(Object.values(c.sessao.financeiro.cobrancas).map((x) => x.finalidade), ["sinal"], "justificar não libera cobrança");
+
+  c.tocar("Aceitar condições");
+  assert.match(c.textos().join("\n"), /Condições da revisão aceitas ✅ O total de R\$ 450 passa a valer para este serviço\./);
+  assert.match(c.textos("profissional").join(" "), /Bruno aceitou as condições da revisão de R\$ 450\. Total final: R\$ 450 · recebido líquido: R\$ 30 · saldo: R\$ 420\. Repasse previsto: R\$ 405\./);
+  c.tocar("Aceitar condições", "cliente", oferta);
+  const fin = c.sessao.financeiro;
+  const [inicial, revisao] = Object.values(fin.fechamentos);
+  assert.deepEqual([revisao.anteriorId, revisao.aceitouNovasCondicoes, revisao.aprovadoPor], [inicial.id, true, pedido.clienteId]);
+  assert.equal(c.sessao.propostas[pedido.acordoId].composicao.total, 15000, "o acordo original não é reescrito");
+  assert.equal(revisao.composicaoAcordada.total, 15000);
+  const [mesmoSinal, saldo] = Object.values(fin.cobrancas);
+  assert.equal(mesmoSinal.id, sinal.id);
+  assert.deepEqual([mesmoSinal.valor, saldo.valor, saldo.fechamentoId], [3000, 42000, revisao.id]);
+  assert.deepEqual(Object.values(fin.obrigacoes).map((o) => [o.finalidade, o.valor]), [["sinal", 3000], ["saldo", 42000]]);
+  assert.equal(c.mensagemCom("Ver pagamento").cobrancaId, saldo.id);
+
+  c.perfil("joana");
+  c.executar({ tipo: "retomar", conversa: "profissional" });
+  const retomada = c.textos("profissional").join(" ");
+  assert.match(retomada, /Novas condições aceitas\. Total final: R\$ 450 · recebido líquido: R\$ 30 · saldo: R\$ 420\. Repasse previsto: R\$ 405\./);
+  assert.doesNotMatch(retomada, /aguarda revisão|ainda precisa enviar/);
+
+  c.perfil("bruno");
+  c.recarregar();
+  c.executar({ tipo: "retomar", conversa: "cliente" });
+  assert.equal(c.mensagemCom("Ver pagamento").cobrancaId, saldo.id, "a recarga reapresenta a mesma cobrança");
+  c.executar({ tipo: "pagamento", acao: "pagar", cobrancaId: saldo.id });
+  const confirmar = { tipo: "pagamento_confirmado", id: `P-${saldo.id}`, cobrancaId: saldo.id, valor: saldo.valor, moeda: "BRL",
+    obrigacaoId: saldo.obrigacaoId, pagadorId: pedido.clienteId, transacaoId: `TX-${saldo.id}` };
+  c.executar({ tipo: "provedor", evento: confirmar });
+  c.executar({ tipo: "provedor", evento: { ...confirmar, id: `${confirmar.id}-repetido` } });
+  c.executar({ tipo: "provedor", evento: { tipo: "liquidado", id: `L-${saldo.id}`, cobrancaId: saldo.id } });
+  const [repasse] = Object.values(c.sessao.financeiro.repasses);
+  assert.equal(repasse.valor, 40500);
+  c.executar({ tipo: "provedor", evento: { tipo: "repasse_confirmado", id: `R-${repasse.id}`, repasseId: repasse.id, valor: repasse.valor } });
+  c.recarregar();
+  c.executar({ tipo: "retomar", conversa: "cliente" });
+  c.tocar("5 Excelente");
+  assert.equal(c.pedido().avaliacao, 5);
+  const final = c.sessao.financeiro;
+  assert.equal(Object.values(final.cobrancas).length, 2);
+  for (const [tipo, valor] of Object.entries({ sinal_recebido: 3000, pagamento_recebido: 42000, comissao_reconhecida: 4500,
+    comissao_recebida: 4500, obrigacao_profissional: 40500, repasse: 40500 })) {
+    assert.deepEqual(final.lancamentos.filter((l) => l.tipo === tipo).map((l) => l.valor), [valor], tipo);
+  }
+  for (const tipo of ["conclusao_fisica", "realizacao_confirmada", "valor_contestado", "valor_justificado", "quitacao"]) {
+    assert.equal(c.sessao.eventos.filter((e) => e.tipo === tipo && e.pedidoId === pedido.id).length, 1, tipo);
+  }
+});
+
+test("V6-12 revisão: Tem algo errado continua sendo contestação antes da confirmação", () => {
+  const { c } = descargaDeBrunoComJoana(foraDoAcordo);
+  c.tocar("Tem algo errado");
+  const cartao = c.mensagemCom("Contestar valor");
+  assert.equal(cartao.flow.telaInicial, null);
+  c.flow({ motivo: "nao_autorizado" }, cartao);
+  assert.equal(c.fluxo.aplicado, true);
+  assert.equal(c.pedido().estado, "reserved", "contestar não confirma a realização");
+  assert.doesNotMatch(c.textos().join("\n"), /Solicitação de revisão enviada/);
+  assert.match(c.textos().join("\n"), /Aguardando o prestador revisar/);
+  assert.equal(c.ultimas.some((m) => m.tipo === "resposta_flow"), false);
+  c.perfil("joana");
+  c.executar({ tipo: "retomar", conversa: "profissional" });
+  assert.match(c.textos("profissional").join(" "), /Contestado: R\$ 450[\s\S]*Motivo: Item não autorizado/);
+  assert.doesNotMatch(c.textos("profissional").join(" "), /solicitou a revisão/);
 });
 
 // ---------- Jornadas de referência (5.10) ----------

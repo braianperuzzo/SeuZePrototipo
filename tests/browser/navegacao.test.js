@@ -1181,6 +1181,111 @@ test("V6-08: sessão vencida retoma revisão na conta do prestador e recusa cont
   }, { http: true, busca: QUARTA });
 });
 
+/*
+ * V6-12, corretiva da revisão do valor final. Ponto de partida: cenário
+ * "Serviço passou, falta concluir" (Mariana e Lia, R$ 190 combinados, pedido
+ * anterior ao sinal). A Lia informa R$ 300 de mão de obra e R$ 150 de
+ * materiais; o restante usa os botões e o formulário visíveis. O caso com
+ * sinal (R$ 150, R$ 30 e saldo de R$ 420) está em tests/dialog.test.js.
+ */
+for (const [nome, viewport] of [["desktop claro", { largura: 1280, altura: 860 }], ["360 × 640 escuro", { largura: 360, altura: 640, esquema: "dark" }]]) {
+  test(`V6-12 revisão (${nome}): Solicitar revisão abre o formulário, fecha sem enviar e envia pelo teclado`, async () => {
+    await abrir(async (pagina) => {
+      const sessao = () => pagina.evaluate(() => window.SeuZe.app.sessao());
+      await cenario(pagina, "Serviço passou, falta concluir");
+      await controleDemo(pagina, /^Lia Nunes/);
+      await tocar(pagina, "Concluí");
+      await tocar(pagina, "Outro valor");
+      await digitar(pagina, "300");
+      await tocar(pagina, "Teve material");
+      await digitar(pagina, "150");
+      await controleDemo(pagina, "Cliente");
+      await verTexto(pagina, "Confirmar a realização registra que o serviço foi feito. O aceite dos novos valores acontece depois da revisão.");
+      assert.equal(await botao(pagina, "Está certo").count(), 0, "o aceite genérico não aparece fora do acordo");
+      await tocar(pagina, "Confirmar realização");
+      await verTexto(pagina, /Realização confirmada ✅/);
+      assert.equal(await botao(pagina, "Contestar valor").count(), 0, "sem cartão intermediário");
+
+      // Um toque abre a tela de revisão, com foco no título e sem tela anterior.
+      await abrirFlow(pagina, "Solicitar revisão");
+      const f = flow(pagina);
+      assert.equal(await f.locator(".flow-titulo").innerText(), "Solicitar revisão do valor");
+      assert.equal(await pagina.evaluate(() => document.activeElement.id), "flow-titulo", "foco inicial no título");
+      assert.equal(await f.getByRole("button", { name: "Voltar" }).count(), 0);
+      await verTextoEm(f, /A Lia vai receber esta solicitação para corrigir ou justificar os valores/);
+      await verTextoEm(f, "Nada é enviado antes de Enviar solicitação.");
+      const enviar = f.getByRole("button", { name: "Enviar solicitação", exact: true });
+      await enviar.scrollIntoViewIfNeeded();
+      const caixa = await enviar.boundingBox();
+      assert.ok(caixa && caixa.y >= 0 && caixa.y + caixa.height <= viewport.altura, "botão final alcançável na tela");
+
+      // Fechar sem enviar: o foco volta ao cartão, nada é registrado e o cartão continua ativo.
+      await f.getByRole("button", { name: "Fechar", exact: true }).click();
+      if (await pagina.locator("#flow-sair").isVisible()) await pagina.locator("#flow-sair").getByRole("button", { name: "Sair" }).click();
+      await pagina.waitForFunction(() => !document.querySelector("#flow").open);
+      await pagina.waitForTimeout(30);
+      await esperarRespostas(pagina);
+      assert.match(await pagina.evaluate(() => document.activeElement.textContent), /Solicitar revisão/, "foco devolvido ao cartão");
+      await verTexto(pagina, "A solicitação não foi enviada e a Lia não foi avisada. Quando quiser, toque em Solicitar revisão.");
+      assert.deepEqual(Object.values((await sessao()).ocorrencias || {}), []);
+      assert.equal(await botao(pagina, "Solicitar revisão").last().isEnabled(), true);
+
+      // Teclado: reabre, tenta enviar sem motivo, vê o erro no campo, corrige e envia uma vez.
+      await botao(pagina, "Solicitar revisão").last().focus();
+      await pagina.keyboard.press("Enter");
+      await f.locator(".flow-titulo").waitFor();
+      await enviar.focus();
+      await pagina.keyboard.press("Enter");
+      const motivo = f.getByLabel("Motivo da revisão", { exact: true });
+      assert.equal(await motivo.getAttribute("aria-invalid"), "true");
+      assert.equal(await pagina.evaluate(() => document.activeElement.tagName), "SELECT", "foco no campo com erro");
+      const erroId = (await motivo.getAttribute("aria-describedby")).split(" ").find((id) => id.includes("erro"));
+      assert.match(await pagina.locator(`[id="${erroId}"]`).innerText(), /Campo obrigatório/);
+      assert.deepEqual(Object.values((await sessao()).ocorrencias || {}), [], "formulário inválido não avança");
+      await motivo.focus();
+      await motivo.selectOption("diferente");
+      await pagina.keyboard.press("Tab");
+      await pagina.keyboard.type("Conferir materiais");
+      await enviar.focus();
+      await pagina.keyboard.press("Enter");
+      await pagina.waitForFunction(() => !document.querySelector("#flow").open);
+      await pagina.waitForTimeout(30);
+      await esperarRespostas(pagina);
+      await verTexto(pagina, "Solicitação de revisão enviada ✓");
+      await verTexto(pagina, /Solicitação de revisão enviada à Lia ✅\nAgora a Lia precisa corrigir ou justificar os valores\./);
+      const casos = Object.values((await sessao()).ocorrencias);
+      assert.equal(casos.length, 1);
+      assert.equal(await botao(pagina, "Solicitar revisão").last().isDisabled(), true, "o cartão enviado fica marcado como usado");
+
+      // Recarga e troca de perfil: a profissional recebe as ações; o cliente vê quem precisa agir.
+      await recarregar(pagina);
+      await esperarRespostas(pagina);
+      await verTexto(pagina, /Solicitação de revisão enviada à Lia/);
+      await controleDemo(pagina, /^Lia Nunes/);
+      await verTexto(pagina, /Mariana confirmou a realização e solicitou a revisão do valor\./);
+      for (const rotulo of ["Corrigir valor", "Justificar valor", "Pedir ajuda à ZeTech"]) assert.equal(await botao(pagina, rotulo).last().isEnabled(), true, rotulo);
+      await tocar(pagina, "Justificar valor");
+      await verTexto(pagina, /Você mantém R\$ 450 e escolhe a justificativa\. Mariana só recebe a revisão depois de Enviar revisão\./);
+      await abrirFlow(pagina, "Abrir revisão");
+      await verTextoEm(f, "Os valores apresentados serão mantidos.");
+      await f.getByLabel("Justificativa").selectOption("escopo");
+      await rodapeFlow(pagina, "Conferir revisão");
+      assert.equal((await sessao()).ocorrencias[casos[0].id].proximoPasso, "prestador", "conferir não envia");
+      await rodapeFlow(pagina, "Enviar revisão");
+      await verTexto(pagina, /Revisão enviada para Mariana ✅/);
+      await controleDemo(pagina, "Cliente");
+      await verTexto(pagina, /A Lia respondeu à sua solicitação de revisão\nCombinado original: R\$ 190/);
+      await verTexto(pagina, /Saldo a pagar após o aceite: R\$ 450\./);
+      await tocar(pagina, "Aceitar condições");
+      await verTexto(pagina, /Condições da revisão aceitas ✅/);
+      const fin = (await sessao()).financeiro;
+      assert.deepEqual(Object.values(fin.cobrancas).map((c) => [c.finalidade, c.valor]), [["servico", 45000]]);
+      await tocar(pagina, "Ver pagamento");
+      await verTextoEm(pagina.locator("#folha"), "R$ 450");
+    }, { http: true, busca: QUARTA, ...viewport });
+  });
+}
+
 test("localização concedida: só a precisão aparece e nada de coordenadas", async () => {
   await abrir(async (pagina) => {
     await digitar(pagina, "minha torneira está pingando");
