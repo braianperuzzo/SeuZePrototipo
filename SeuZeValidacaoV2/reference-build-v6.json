@@ -3,13 +3,13 @@
   "release": "V6-12",
   "referenceDate": "2026-12-02",
   "repository": "https://github.com/braianperuzzo/SeuZePrototipo",
-  "sourceCommit": "1454d91d9f1c9a598f045ef64b9388e0fdd6d3d6",
-  "sourceTree": "81161b9993aeb59a5608d7666e77b136cdb1a6d3",
+  "sourceCommit": "37d9ed6104545bd7017a8f1d119f5dc231dde926",
+  "sourceTree": "c80524996427c12d038bf4bac39da315680c31d6",
   "sourceSubtree": "public/",
-  "sourceCommitDate": "2026-12-02T08:00:00-03:00",
-  "candidateId": "local-sha256-f4b62f1539b9261caf93985a46294864e2cc9a44d5075b9a449f5fcb4a987187",
+  "sourceCommitDate": "2026-12-02T10:00:39-03:00",
+  "candidateId": "local-sha256-5341e9a82104aadee70bafc0333fad375c4a416b8e8b7473a12adba168fc181a",
   "fileCount": 71,
-  "totalBytes": 1754546,
+  "totalBytes": 1763943,
   "scope": "Candidato V6-12. Inventário de public/ no commit indicado. A raiz serve index.html. A única substituição prevista é export-subst em js/versao.js.",
   "files": [
     {
@@ -194,8 +194,8 @@
     },
     {
       "path": "js/conversa/pagamento.js",
-      "size": 63787,
-      "sha256": "56f7d4ab068da42fc853109409d04f4ed508ee2b364c2959b4e580b1ad72928d"
+      "size": 69789,
+      "sha256": "807d9fa928a13c28d61c1dbf1d784977ed25f867ce48b0f751f5dc6532f47cbd"
     },
     {
       "path": "js/conversa/pro.js",
@@ -214,8 +214,8 @@
     },
     {
       "path": "js/data/flows.js",
-      "size": 23590,
-      "sha256": "7a73c284a96dc9e027f6f4cea5a2c782387dbff8ceeaa19996a45d195d1d67e4"
+      "size": 24763,
+      "sha256": "ee38436125859e712395a8f66fa39e2f8f8b03fccf4ba23b0fc15f3ef91d3baa"
     },
     {
       "path": "js/data/imagens.js",
@@ -234,8 +234,8 @@
     },
     {
       "path": "js/dialog.js",
-      "size": 339547,
-      "sha256": "fb302fd3d7ac0e4a88c966b16f7fa6f8d80d4cfd194efb14730b74790f443e8b"
+      "size": 341769,
+      "sha256": "fe745e06f2f251fc30d9aee45e2e19dfce635d3066401750e6325be79629ada9"
     },
     {
       "path": "js/esquema-interpretacao.js",
@@ -375,7 +375,7 @@
         {
           "form": "git-archive-substitution",
           "size": 180,
-          "sha256": "b337d8e2d7528cde551c6c3552e1a7320f51d790956c739ceed481c2a63f79ba"
+          "sha256": "40fbd435a11fade7d2609ef2123dcbcdbee082e9d395716432e7cecaab1b9862"
         }
       ]
     }
