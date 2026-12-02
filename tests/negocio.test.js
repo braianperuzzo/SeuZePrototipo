@@ -46,6 +46,35 @@ function pick(c) {
   return { base: c.base, total: c.total, comissao: c.comissao, liquido: c.liquido };
 }
 
+test("V6-12: só o aceite das partes na revisão vigente regulariza as novas rubricas", () => {
+  const fin = financeiro.vazio();
+  const partes = { pedidoId: "P1", profissionalId: "r6", clienteId: "bruno" };
+  const itens = { maoDeObra: 20000, materiais: 6000 };
+  const acordo = { id: "A1", pedidoId: "P1", autorId: "bruno", destinatarioId: "elias", estado: "aceita",
+    composicao: financeiro.compor({ maoDeObra: 17000 }) };
+  const f = financeiro.declararFechamento(fin, { ...partes, autorId: "elias", itens, acordoId: acordo.id, propostaAceita: acordo, em: NOV30 }).fechamento;
+  const aprovar = (fechamentoId, extra = {}) => financeiro.aprovarFechamento(fin, { fechamentoId, clienteId: "bruno", em: DEZ01, ...extra });
+  assert.equal(aprovar(f.id, { aceitarNovasCondicoes: true }).motivo, "politica_pendente");
+  assert.equal(aprovar(f.id, { aceiteComercial: true }).politicaBloqueada, true);
+  assert.equal(financeiro.condicoesPendentes(f), true);
+  assert.equal(financeiro.criarCobranca(fin, { finalidade: "servico", objetoId: "P1", valor: 26000, pagadorId: "bruno",
+    recebedorId: "r6", fechamentoId: f.id, em: DEZ01, venceEm: DEZ01 + MIN }).motivo, "politica_pendente");
+  financeiro.contestarFechamento(fin, { fechamentoId: f.id, clienteId: "bruno", em: DEZ01, motivo: "diferente" });
+  const revisao = financeiro.revisarFechamento(fin, { fechamentoId: f.id, itens, justificativa: "conciliacao", em: DEZ01,
+    mediada: true, autorId: "operador" }).fechamento;
+  assert.equal(aprovar(revisao.id, { aceitarNovasCondicoes: true }).ok, false);
+  financeiro.responderPropostaMediada(fin, { fechamentoId: revisao.id, profissionalId: "r6", autorId: "elias", aceitar: true, em: DEZ01 });
+  assert.equal(aprovar(f.id, { aceitarNovasCondicoes: true }).motivo, "revisao_antiga");
+  assert.equal(aprovar(revisao.id, { clienteId: "outro", aceitarNovasCondicoes: true }).motivo, "sem_permissao");
+  assert.equal(aprovar(revisao.id, { aceiteComercial: true }).motivo, "politica_pendente");
+  assert.deepEqual(fin.lancamentos, []);
+  assert.equal(aprovar(revisao.id, { aceitarNovasCondicoes: true }).politicaBloqueada, false);
+  assert.equal(aprovar(revisao.id, { aceitarNovasCondicoes: true }).repetido, true);
+  assert.deepEqual(fin.lancamentos.map(l => [l.tipo, l.valor]), [["comissao_reconhecida", 3000], ["obrigacao_profissional", 23000]]);
+  assert.equal(financeiro.condicoesPendentes(f), true);
+  assert.equal(revisao.composicaoAcordada.total, 17000);
+});
+
 test("V6-09: sinal e saldo usam a composição em centavos e preservam a precisão no limite", () => {
   const exemplos = [
     [{ maoDeObra: 19000 }, [19000, 19000, 2850, 16150, 3800, 15200]],

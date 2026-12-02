@@ -170,6 +170,25 @@
     });
   }
 
+  function autorProfissionalDaRevisao(f) {
+    if (!f.anteriorId || f.rev <= 1) return null;
+    if (f.autor === "profissional") return f.autorId;
+    return f.autor === "operador" && f.respostaProfissional?.aceitar === true ? f.respostaProfissional.autorId : null;
+  }
+
+  function condicoesPendentes(f) {
+    if (f.composicao.total === 0 && !f.composicaoAcordada) return true;
+    return politicaPendente(f.composicao, f.composicaoAcordada)
+      && !(f.aceitouNovasCondicoes === true && f.aprovadoPor === f.clienteId && f.aprovadoEm != null && autorProfissionalDaRevisao(f));
+  }
+
+  function podeAceitarNovasCondicoes(fin, f) {
+    const autor = autorProfissionalDaRevisao(f);
+    const declarante = fechamentosDoPedido(fin, f.pedidoId)[0]?.autorId;
+    return f.estado === "declarado" && Boolean(autor) && autor !== f.clienteId && (!declarante || autor === declarante) && f.composicao.total > 0
+      && condicoesPendentes(f) && !pagamentoRegistrado(fin, f.pedidoId) && !repasseDoPedido(fin, f.pedidoId);
+  }
+
   // Linhas da composição para mostrar (só as rubricas com valor).
   function linhasComposicao(composicao) {
     const linhas = [];
@@ -247,21 +266,23 @@
    * Cliente aprova a revisão (nunca por silêncio). Registra o direito de comissão
    * uma vez, com competência fixa na data da aprovação, e a obrigação ao profissional.
    */
-  function aprovarFechamento(fin, { fechamentoId, clienteId, em, aceiteComercial = false }) {
+  function aprovarFechamento(fin, { fechamentoId, clienteId, em, aceiteComercial = false, aceitarNovasCondicoes = false }) {
     const fechamento = fin.fechamentos[fechamentoId];
     if (!fechamento) return { ok: false, motivo: "inexistente" };
     if (fechamento.clienteId !== clienteId) return { ok: false, motivo: "sem_permissao" };
     if (fechamentoVigente(fin, fechamento.pedidoId)?.id !== fechamentoId) return { ok: false, motivo: "revisao_antiga" };
     if (fechamento.estado === "aprovado") return { ok: true, fechamento, repetido: true };
     if (fechamento.estado !== "declarado") return { ok: false, motivo: fechamento.estado };
-    const politicaBloqueada = politicaPendente(fechamento.composicao, fechamento.composicaoAcordada)
-      || (fechamento.composicao.total === 0 && !fechamento.composicaoAcordada);
-    if (politicaBloqueada && !aceiteComercial) {
+    const pendente = condicoesPendentes(fechamento);
+    const novoAceite = aceitarNovasCondicoes === true && podeAceitarNovasCondicoes(fin, fechamento);
+    if (pendente && !novoAceite && (!aceiteComercial || fechamento.anteriorId)) {
       return { ok: false, motivo: "politica_pendente", fechamento };
     }
     fechamento.estado = "aprovado";
     fechamento.aprovadoEm = em;
     fechamento.aprovadoPor = clienteId;
+    if (novoAceite) fechamento.aceitouNovasCondicoes = true;
+    const politicaBloqueada = condicoesPendentes(fechamento);
     if (preReservaConfirmada(fin, fechamento.pedidoId)) return {
       ok: true, fechamento, politicaBloqueada, ...(politicaBloqueada ? {} : reconhecerAcerto(fin, fechamento, em)),
     };
@@ -313,7 +334,7 @@
     const h = preReservaConfirmada(fin, pedidoId);
     if (!h || !autor) return [];
     const f = fechamentoVigente(fin, pedidoId);
-    if (cancelamento ? Boolean(f) : f?.id !== fechamentoId || f.estado !== "aprovado" || politicaPendente(f.composicao, f.composicaoAcordada)) return [];
+    if (cancelamento ? Boolean(f) : f?.id !== fechamentoId || f.estado !== "aprovado" || condicoesPendentes(f)) return [];
     const ajusteId = cancelamento ? h.id : f.id;
     const { excesso, recebimentos } = saldoDoPedido(fin, pedidoId, cancelamento ? 0 : f.composicao.total);
     const anteriores = Object.values(fin.estornos).filter((e) => e.ajusteId === ajusteId && e.estado !== "indeferido");
@@ -366,7 +387,7 @@
   function liberarAcerto(fin, pedidoId, em) {
     if (!preReservaConfirmada(fin, pedidoId) || impedimentoCobranca(fin, pedidoId)) return {};
     const fechamento = fechamentoVigente(fin, pedidoId);
-    if (fechamento?.estado !== "aprovado" || politicaPendente(fechamento.composicao, fechamento.composicaoAcordada)) return {};
+    if (fechamento?.estado !== "aprovado" || condicoesPendentes(fechamento)) return {};
     const { saldo, excesso, recebimentos } = saldoDoPedido(fin, pedidoId, fechamento.composicao.total);
     if (saldo || excesso || !fechamento.composicao.total || recebimentos.some((c) => c.liquidadaEm == null && c.valor > devolvido(fin, c.id, true))
         || Object.values(fin.estornos).some((e) => ["aprovado", "em_analise", "falhou"].includes(e.estado) && fin.cobrancas[e.cobrancaId]?.objetoId === pedidoId)) return {};
@@ -401,7 +422,7 @@
       lancar(fin, { tipo: item.tipo === "comissao_reconhecida" ? "reversao_comissao" : "reversao_obrigacao",
         valor: -item.valor, competencia: mes, data: em, pedidoId: fechamento.pedidoId, fechamentoId, reverteId: item.id, contaId: item.contaId });
     }
-    if (politicaPendente(fechamento.composicao, fechamento.composicaoAcordada) || fechamento.composicao.total <= 0) return {};
+    if (condicoesPendentes(fechamento) || fechamento.composicao.total <= 0) return {};
     lancar(fin, { tipo: "comissao_reconhecida", valor: fechamento.composicao.comissao, competencia: mes, data: em, pedidoId: fechamento.pedidoId, fechamentoId, contaId: null });
     lancar(fin, { tipo: "obrigacao_profissional", valor: fechamento.composicao.liquido, competencia: mes, data: em, pedidoId: fechamento.pedidoId, fechamentoId, contaId: fechamento.profissionalId });
     return { comissaoReconhecida: true };
@@ -487,7 +508,7 @@
       || (parcelado ? saldoDoPedido(fin, objetoId, fechamento.composicao.total).saldo : fechamento.composicao.total) !== valor)) {
       return { ok: false, motivo: "fechamento_invalido" };
     }
-    if (fechamento && politicaPendente(fechamento.composicao, fechamento.composicaoAcordada)) return { ok: false, motivo: "politica_pendente" };
+    if (fechamento && condicoesPendentes(fechamento)) return { ok: false, motivo: "politica_pendente" };
     if (atual?.estado === "pendente") {
       if (em >= atual.venceEm) atual.estado = "expirada";
       else if (atual.invalidadaEm != null) return { ok: false, motivo: "conciliacao" };
@@ -592,7 +613,7 @@
         const h = sinal && preReservaDoPedido(fin, cobranca.objetoId);
         const saldo = cobranca.finalidade === "servico" && preReservaConfirmada(fin, cobranca.objetoId);
         const f = saldo && fechamentoVigente(fin, cobranca.objetoId);
-        const saldoInvalido = saldo && (f?.id !== cobranca.fechamentoId || f.estado !== "aprovado" || impedimentoCobranca(fin, cobranca.objetoId)
+        const saldoInvalido = saldo && (f?.id !== cobranca.fechamentoId || f.estado !== "aprovado" || condicoesPendentes(f) || impedimentoCobranca(fin, cobranca.objetoId)
           || saldoDoPedido(fin, cobranca.objetoId, f.composicao.total).saldo !== cobranca.valor);
         const novaCobranca = sinal || saldo || (assinatura && validarCiclo && cobranca.obrigacaoId);
         const referenciaInvalida = novaCobranca && (cobranca.solicitadaEm == null || !evento.transacaoId || evento.moeda !== "BRL"
@@ -801,7 +822,7 @@
     const doProfissional = Object.values(fin.fechamentos).filter((item) => {
       if (item.profissionalId !== profissionalId) return false;
       if (preReservaConfirmada(fin, item.pedidoId)) return item.id === fechamentosDoPedido(fin, item.pedidoId)
-        .findLast((f) => f.aprovadoEm != null && !politicaPendente(f.composicao, f.composicaoAcordada))?.id;
+        .findLast((f) => f.aprovadoEm != null && !condicoesPendentes(f))?.id;
       const paga = pagamentoRegistrado(fin, item.pedidoId);
       const fechamentoPago = paga && fin.fechamentos[paga.fechamentoId];
       return paga ? item.id === (fechamentoPago?.obrigacaoFechamentoId || paga.fechamentoId) : ids.has(item.id);
@@ -894,7 +915,7 @@
 
   const financeiro = {
     PERCENTUAL_COMISSAO, PERCENTUAL_SINAL, RUBRICAS, NOMES_RUBRICAS, vazio, garantir, percentual, formatar, competencia, compor, comporOrcamento, linhasComposicao, politicaPendente, valorSinal, apurarSaldo, preReservaDoPedido, preReservar, encerrarPreReserva,
-    fechamentosDoPedido, fechamentoVigente, declararFechamento, revisarFechamento, responderPropostaMediada, aprovarFechamento, contestarFechamento,
+    condicoesPendentes, podeAceitarNovasCondicoes, fechamentosDoPedido, fechamentoVigente, declararFechamento, revisarFechamento, responderPropostaMediada, aprovarFechamento, contestarFechamento,
     preReservaConfirmada, saldoDoPedido, liberarAcerto, devolverExcesso, devolverIndevido, reenviarEstorno,
     cobrancasDe, cobrancaVigente, criarCobranca, solicitarPagamento, expirarCobrancas, cancelarCobranca, pagamentoRegistrado, impedimentoCobranca, bloquearCobranca,
     repasseDoPedido, bloquearRepasse, eventoProvedor, solicitarEstorno, decidirEstorno, situacaoDoPedido, extrato, resumo, indicadores,

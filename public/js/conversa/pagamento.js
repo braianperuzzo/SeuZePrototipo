@@ -253,7 +253,7 @@
       ctx.s.aguardandoValor = null;
       registrar(ctx, "conclusao_fisica", pedido, { papel: "profissional", origem, valor: c.total, revisaoId: fechamento.id });
       const cliente = nomeClienteDoPedido(ctx, pedido);
-      const pendente = financeiro.politicaPendente(c, fechamento.composicaoAcordada);
+      const pendente = financeiro.condicoesPendentes(fechamento);
       const resumo = pendente ? POLITICA_PENDENTE : `Comissão de ${formatar(c.comissao)}. Repasse previsto: ${formatar(c.liquido)} após a liquidação.`;
       proMsg(ctx, item.id, `Enviei para ${cliente} conferir: ${linhas(c).join(", ")}. Total: ${formatar(c.total)}. ${resumo}`);
       naConversaDe(ctx, pedido, () => {
@@ -266,11 +266,12 @@
     function mostrarFechamento(ctx, pedido, fechamento) {
       const item = pessoa(ctx, pedido.profissionalId);
       const c = fechamento.composicao;
-      const pendente = financeiro.politicaPendente(c, fechamento.composicaoAcordada);
+      const pendente = financeiro.condicoesPendentes(fechamento);
       const caso = ocorrencias.financeiraDoPedido(ctx.s, pedido.id);
       const anterior = fin(ctx).fechamentos[fechamento.anteriorId];
       const acordo = ctx.s.propostas?.[fechamento.acordoId || pedido.acordoId];
-      const ajustes = acordo?.termos?.itens && linhas(financeiro.compor({ ...acordo.termos.itens, maoDeObra: acordo.maoDeObra })).join(" · ");
+      const ajustes = pendente && fechamento.composicaoAcordada ? linhas(fechamento.composicaoAcordada).join(" · ")
+        : acordo?.termos?.itens && linhas(financeiro.compor({ ...acordo.termos.itens, maoDeObra: acordo.maoDeObra })).join(" · ");
       const resumoAcordo = fechamento.acordado == null ? "" : `Combinado: ${formatar(fechamento.acordado)}${ajustes ? ` (${ajustes})` : ""}\nDiferença do combinado: ${formatar(c.total - fechamento.acordado)}\n`;
       const alterados = anterior && financeiro.RUBRICAS.filter((r) => anterior.composicao.itens[r] !== c.itens[r])
         .map((r) => `${financeiro.NOMES_RUBRICAS[r]}: ${formatar(anterior.composicao.itens[r])} → ${formatar(c.itens[r])}`).join(" · ");
@@ -280,11 +281,27 @@
       const sinal = financeiro.preReservaConfirmada(fin(ctx), pedido.id);
       const adiantamento = sinal ? `\nSinal confirmado: ${formatar(fin(ctx).cobrancas[sinal.cobrancaId].valor)}.` : "";
       const confirmarServico = pedido.estado === "reserved" ? " Ao aprovar, você também confirma que o serviço foi realizado." : "";
-      zeBotoes(ctx, `${titulo}\n${resumoAcordo}${previa}${linhas(c).join("\n")}\nTotal: ${formatar(c.total)}.${adiantamento}${pendente ? ` ${POLITICA_PENDENTE}` : ""}${!caso ? " Está certo?" : ""}${confirmarServico}`, [
-        { titulo: caso ? "Aprovar valor revisado" : "Está certo", comando: { tipo: "aprovar_valor", ...dados } },
+      const novoAceite = Boolean(caso && financeiro.podeAceitarNovasCondicoes(fin(ctx), fechamento));
+      let aviso = "";
+      if (novoAceite) {
+        const { saldo } = financeiro.saldoDoPedido(fin(ctx), pedido.id, c.total);
+        aviso = ` Ao aceitar as novas condições desta revisão, você autoriza o acerto pelo total de ${formatar(c.total)}. Saldo a pagar: ${formatar(saldo)}.`;
+      } else if (pendente) {
+        aviso = caso ? " A cobrança continua pausada. Peça ajuda à ZeTech para prosseguir." : ` ${POLITICA_PENDENTE} O pagamento depende de uma revisão com o prestador.`;
+      }
+      const aprovacao = { titulo: novoAceite ? "Aceitar condições" : caso ? "Aprovar valor revisado" : "Está certo",
+        comando: { tipo: "aprovar_valor", ...dados, aceitarNovasCondicoes: novoAceite } };
+      zeBotoes(ctx, `${titulo}\n${resumoAcordo}${previa}${linhas(c).join("\n")}\nTotal: ${formatar(c.total)}.${adiantamento}${aviso}${!caso ? " Está certo?" : ""}${confirmarServico}`, [
+        ...(!caso || !pendente || novoAceite ? [aprovacao] : []),
         { titulo: caso ? "Continuo sem concordar" : "Tem algo errado", comando: { tipo: caso ? "ajuda_valor" : "contestar_valor", ...dados } },
         { titulo: caso ? "Pedir ajuda" : "Serviço incompleto", comando: { tipo: caso ? "ajuda_valor" : "servico_incompleto", ...dados, ajuda: true } },
       ], vinculoPedido(pedido, ["reserved", "completed"]), { fechamentoId: fechamento.id });
+    }
+
+    function solicitarRevisao(ctx, pedido, fechamento) {
+      zeBotoes(ctx, `${POLITICA_PENDENTE} Peça ao prestador que corrija ou justifique os itens. Você poderá conferir a revisão e aceitar ou pedir mediação.`, [
+        { titulo: "Solicitar revisão", comando: { tipo: "contestar_valor", pedidoId: pedido.id, fechamentoId: fechamento.id } },
+      ], vinculo(pedido));
     }
 
     function retomar(ctx, pedido) {
@@ -313,12 +330,13 @@
         ze(ctx, frasePagamento(ctx, pedido));
         return true;
       }
-      if (fechamento.estado === "aprovado" && financeiro.politicaPendente(fechamento.composicao, fechamento.composicaoAcordada) && !financeiro.pagamentoRegistrado(fin(ctx), pedido.id)) {
-        ze(ctx, POLITICA_PENDENTE);
+      if (fechamento.estado === "aprovado" && financeiro.condicoesPendentes(fechamento) && !financeiro.pagamentoRegistrado(fin(ctx), pedido.id)) {
+        solicitarRevisao(ctx, pedido, fechamento);
         return true;
       }
       if (sinal && fechamento.estado === "aprovado") {
         exibirAcerto(ctx, pedido, fechamento);
+        if (fechamento.quitacaoEm != null) pedirAvaliacao(ctx, pedido, pessoa(ctx, pedido.profissionalId));
         return true;
       }
       if (fechamento.estado === "aprovado" && cobranca?.fechamentoId !== fechamento.id && !financeiro.pagamentoRegistrado(fin(ctx), pedido.id)) {
@@ -346,10 +364,11 @@
         return;
       }
       const quantidadeLancamentos = fin(ctx).lancamentos.length;
-      const resultado = financeiro.aprovarFechamento(fin(ctx), { fechamentoId, clienteId, em: ctx.agora, aceiteComercial: true });
+      const resultado = financeiro.aprovarFechamento(fin(ctx), { fechamentoId, clienteId, em: ctx.agora, aceiteComercial: true,
+        aceitarNovasCondicoes: Boolean(caso && comando.aceitarNovasCondicoes === true) });
       if (!resultado.ok) {
         if (resultado.motivo === "politica_pendente") {
-          ze(ctx, POLITICA_PENDENTE);
+          retomar(ctx, pedido);
           return;
         }
         ze(ctx, resultado.motivo === "contestado" ? "Esse valor está em análise com a equipe da ZeTech." : "Esse valor não está mais aberto para aprovação.");
@@ -394,8 +413,13 @@
         proMsg(ctx, atual.profissionalId, `Composição de ${formatar(c.total)} aprovada. ${resumoAcerto(ctx, atual, resultado.fechamento)} Repasse previsto: ${formatar(c.liquido)}.`);
         return;
       }
-      if (paga || resultado.politicaBloqueada) {
-        ze(ctx, paga ? frasePagamento(ctx, atual) : POLITICA_PENDENTE);
+      if (resultado.politicaBloqueada && !paga) {
+        solicitarRevisao(ctx, atual, resultado.fechamento);
+        proMsg(ctx, atual.profissionalId, `O cliente confirmou o serviço. A composição de ${formatar(c.total)} depende de revisão para liberar a cobrança. O cliente pode solicitar essa revisão.`);
+        return;
+      }
+      if (paga) {
+        ze(ctx, frasePagamento(ctx, atual));
         proMsg(ctx, atual.profissionalId, `O cliente aprovou a composição de ${formatar(c.total)}.${caso ? ` Protocolo ${caso.protocolo}.` : ""}`);
         return;
       }
@@ -543,6 +567,15 @@
         const incompleto = servicoEmAnalise(ctx, pedido);
         if (incompleto) {
           proMsg(ctx, pedido.profissionalId, `O cliente informou que o serviço do pedido ${pedido.id} está incompleto. A ZeTech acompanha pelo protocolo ${incompleto.protocolo}.`);
+          return true;
+        }
+        if (atual?.estado === "aprovado" && financeiro.condicoesPendentes(atual)) {
+          proMsg(ctx, pedido.profissionalId, `O serviço foi confirmado. A composição de ${formatar(atual.composicao.total)} aguarda revisão. O cliente pode solicitá-la para vocês conferirem os itens.`);
+          return true;
+        }
+        if (atual?.aceitouNovasCondicoes && atual.estado === "aprovado") {
+          const repasse = financeiro.repasseDoPedido(fin(ctx), pedido.id);
+          proMsg(ctx, pedido.profissionalId, `Novas condições aceitas. ${resumoAcerto(ctx, pedido, atual)} Repasse ${repasse?.estado === "confirmado" ? "confirmado" : "previsto"}: ${formatar(atual.composicao.liquido)}.`);
           return true;
         }
         if (atual?.estado !== "declarado") return false;
@@ -906,8 +939,8 @@
       if (caso) return fraseCaso(ctx, pedido, caso);
       if (financeiro.impedimentoCobranca(fin(ctx), pedido.id)) return "O pagamento deste pedido está em análise com a equipe da ZeTech.";
       if (situacao.fechamento?.estado === "contestado") return "O valor deste atendimento está em análise.";
-      if (["aprovado", "declarado"].includes(situacao.fechamento?.estado) && !situacao.cobranca
-          && financeiro.politicaPendente(situacao.fechamento.composicao, situacao.fechamento.composicaoAcordada)) return POLITICA_PENDENTE;
+      if (["aprovado", "declarado"].includes(situacao.fechamento?.estado)
+          && financeiro.condicoesPendentes(situacao.fechamento)) return POLITICA_PENDENTE;
       if (situacao.fechamento && situacao.fechamento.estado === "declarado") return `Antes do pagamento, confira o valor de ${formatar(situacao.fechamento.composicao.total)}. O recibo fica disponível após a confirmação.`;
       const cobranca = situacao.cobranca;
       if (!cobranca) return null;

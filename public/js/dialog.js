@@ -2174,7 +2174,7 @@
     }
     const cobranca = financeiroV5.cobrancaVigente(financeiro, pedido.id);
     const status = pag().frasePagamento(ctx, pedido) || "Ainda não há pagamento ou recibo para esse atendimento. O valor final precisa ser informado e aprovado.";
-    if (ocorrenciasV5.financeiraDoPedido(ctx.s, pedido.id)) pag().retomar(ctx, pedido);
+    if (ocorrenciasV5.financeiraDoPedido(ctx.s, pedido.id) || (fechamento && financeiroV5.condicoesPendentes(fechamento))) pag().retomar(ctx, pedido);
     else if (cobranca && ["pendente", "confirmada", "liquidada"].includes(cobranca.estado)) pag().mostrarCobranca(ctx, pedido, cobranca, status);
     else ze(ctx, status);
   }

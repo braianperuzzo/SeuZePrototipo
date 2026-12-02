@@ -138,7 +138,8 @@
       item.bloqueios.cobranca && "Cobrança pausada", item.bloqueios.repasse && "Repasse pausado",
       item.atrasado && (item.lembrete ? "Em acompanhamento · lembrete enviado" : "Em acompanhamento · resposta pendente"),
       ...item.revisoes.map((r) => [`Revisão ${r.rev} · ${r.valor} · ${r.autor === "operador" ? "ZeTech" : r.autor === "profissional" ? "Prestador" : "Autoria histórica indisponível"}`, rubricas(r.linhas), r.justificativa, SITUACAO_REVISAO[r.estado],
-        r.aceitePro === true && "Aceita pelo prestador", r.aceitePro === false && "Recusada pelo prestador", r.aceiteCliente && "Aceita pelo cliente"].filter(Boolean).join(" · ")),
+        r.aceitePro === true && "Aceita pelo prestador", r.aceitePro === false && "Recusada pelo prestador",
+        r.novasCondicoesAceitas ? "Novas condições aceitas pelo cliente" : r.aceiteCliente && "Aceita pelo cliente"].filter(Boolean).join(" · ")),
       ...item.historico.map((h) => `${h.acao === "reaberta" ? "Reabertura" : "Acompanhamento da ZeTech"} · ${h.autor}${h.motivo ? ` · ${h.motivo}` : ""}`),
       item.decisao && `Decisão: ${item.decisao}`,
     ], botoes);
@@ -169,6 +170,7 @@
         `Pedido ${t.pedidoId} · pré-reserva ${t.preReservaId} (${t.estado})`, t.revisao && `Revisão ${t.revisao}`, t.protocolo && `Protocolo ${t.protocolo}`,
         ...t.tentativas.map((c) => `${c.tipo} ${c.id} · ${c.valor} · ${SITUACAO_FINANCEIRA[c.estado] || c.estado}${c.transacaoId ? ` · ${c.transacaoId}` : ""}`),
         ...t.estornos.map((e) => `Devolução ${e.id} · ${e.valor} · ${SITUACAO_FINANCEIRA[e.estado] || e.estado}${e.transacaoId ? ` · ${e.transacaoId}` : ""}`),
+        t.aguardaRegularizacao && "Cobrança pausada. O cliente pode solicitar revisão da composição.",
         t.obrigacao && `Valor destinado ao prestador: ${t.obrigacao}`,
         t.repasse && `Repasse ${t.repasse.id} · ${t.repasse.valor} · ${SITUACAO_FINANCEIRA[t.repasse.estado] || t.repasse.estado}`,
       ], []));

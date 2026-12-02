@@ -139,6 +139,147 @@ function aoAceite(c, nome = "Lia") {
   c.tocar(`Pedir à ${nome}`);
 }
 
+function revisaoDeBrunoComElias() {
+  const c = new Conversa();
+  c.texto("Preciso instalar uma prateleira na sala em Caxias do Sul, amanhã à tarde");
+  c.tocar("Pedir ao Elias");
+  c.cadastrar({ manterConectado: true });
+  c.perfil("elias");
+  c.tocar("Aceitar");
+  c.perfil("bruno");
+  c.tocar("Negociar valor");
+  c.texto("Meu orçamento é de R$ 170.");
+  c.tocar("Enviar proposta");
+  c.perfil("elias");
+  c.tocar("Aceitar R$ 170");
+  c.perfil("bruno");
+  c.tocar("Seguir com a reserva");
+  c.pagarSinal();
+  const [sinal] = Object.values(c.sessao.financeiro.cobrancas);
+  c.executar({ tipo: "provedor", evento: { tipo: "liquidado", id: "L-sinal", cobrancaId: sinal.id } });
+  const pedido = c.pedido();
+  assert.equal(sinal.valor, 3400);
+  c.agora = pedido.vaga.fim;
+  c.perfil("elias");
+  c.demo("avancar_servico");
+  c.tocar("Concluí");
+  c.tocar("Outro valor");
+  c.texto("200");
+  c.tocar("Teve material");
+  c.texto("60");
+  c.perfil("bruno");
+  c.tocar("Está certo");
+  assert.ok(c.mensagemCom("Solicitar revisão"));
+  assert.match(c.textos("profissional").join(" "), /composição de R\$ 260 depende de revisão/);
+  const painel = () => dialog.estadoOperacao(c.sessao, c.agora, config);
+  assert.equal(painel().trilhas.find(t => t.pedidoId === pedido.id).aguardaRegularizacao, true);
+  assert.deepEqual(c.sessao.financeiro.lancamentos.map(l => l.tipo), ["sinal_recebido"]);
+  c.recarregar();
+  c.perfil("elias");
+  c.executar({ tipo: "retomar", conversa: "profissional" });
+  assert.match(c.textos("profissional").join(" "), /R\$ 260 aguarda revisão/);
+  c.perfil("bruno");
+  c.executar({ tipo: "retomar", conversa: "cliente" });
+  c.tocar("Solicitar revisão");
+  c.flow({ motivo: "diferente" });
+  assert.equal(c.fluxo.aplicado, true);
+  c.perfil("elias");
+  c.recarregar();
+  c.executar({ tipo: "retomar", conversa: "profissional" });
+  c.tocar("Justificar valor");
+  c.flow({ justificativa: "escopo" });
+  assert.equal(c.fluxo.aplicado, true);
+  c.perfil("bruno");
+  c.recarregar();
+  c.executar({ tipo: "retomar", conversa: "cliente" });
+  assert.match(c.mensagemCom("Aceitar condições").texto, /Total: R\$ 260[\s\S]*Sinal confirmado: R\$ 34[\s\S]*Saldo a pagar: R\$ 226/);
+  assert.deepEqual(Object.values(c.sessao.financeiro.obrigacoes).map(o => o.valor), [3400]);
+  return { c, pedido, painel };
+}
+
+test("V6-12: Bruno aceita a revisão de Elias, quita R$ 226 e avalia após recarga", () => {
+  const { c, pedido, painel } = revisaoDeBrunoComElias();
+  const oferta = c.mensagemCom("Aceitar condições");
+  c.tocar("Aceitar condições");
+  c.tocar("Aceitar condições", "cliente", oferta);
+  c.recarregar();
+  c.executar({ tipo: "retomar", conversa: "cliente" });
+  const [inicial, revisao] = Object.values(c.sessao.financeiro.fechamentos);
+  assert.equal(revisao.anteriorId, inicial.id);
+  assert.equal(revisao.conclusaoEm, inicial.conclusaoEm);
+  assert.equal(revisao.aceitouNovasCondicoes, true);
+  assert.equal(revisao.aprovadoPor, pedido.clienteId);
+  assert.equal(revisao.autorId, contasDemo.contaIdDe("elias"));
+  assert.equal(c.sessao.propostas[pedido.acordoId].composicao.total, 17000);
+  assert.deepEqual(revisao.composicaoAcordada, inicial.composicaoAcordada);
+  assert.equal(revisao.composicaoAcordada.total, 17000);
+  const [sinal, saldo] = Object.values(c.sessao.financeiro.cobrancas);
+  assert.deepEqual([sinal.valor, saldo.valor, saldo.fechamentoId], [3400, 22600, revisao.id]);
+  assert.equal(c.mensagemCom("Ver pagamento").cobrancaId, saldo.id);
+  assert.equal(painel().casos[0].status, "resolvida");
+  c.perfil("elias");
+  c.executar({ tipo: "retomar", conversa: "profissional" });
+  assert.match(c.textos("profissional").join(" "), /saldo: R\$ 226.*Repasse previsto: R\$ 230/);
+  c.perfil("bruno");
+  c.executar({ tipo: "pagamento", acao: "pagar", cobrancaId: saldo.id });
+  const confirmar = { tipo: "pagamento_confirmado", id: "P-saldo", cobrancaId: saldo.id, valor: 22600, moeda: "BRL",
+    obrigacaoId: saldo.obrigacaoId, pagadorId: pedido.clienteId, transacaoId: "TX-saldo" };
+  c.executar({ tipo: "provedor", evento: confirmar });
+  c.executar({ tipo: "provedor", evento: { ...confirmar, id: "P-saldo-repetido" } });
+  assert.deepEqual(c.sessao.financeiro.repasses, {});
+  c.executar({ tipo: "provedor", evento: { tipo: "liquidado", id: "L-saldo", cobrancaId: saldo.id } });
+  const [repasse] = Object.values(c.sessao.financeiro.repasses);
+  assert.equal(repasse.valor, 23000);
+  c.executar({ tipo: "provedor", evento: { tipo: "repasse_confirmado", id: "R-saldo", repasseId: repasse.id, valor: 23000 } });
+  c.recarregar();
+  c.executar({ tipo: "retomar", conversa: "cliente" });
+  c.tocar("5 Excelente");
+  assert.equal(c.pedido().avaliacao, 5);
+  const fin = c.sessao.financeiro;
+  assert.deepEqual(Object.values(fin.obrigacoes).map(o => [o.finalidade, o.valor]), [["sinal", 3400], ["saldo", 22600]]);
+  for (const [tipo, valor] of Object.entries({ sinal_recebido: 3400, pagamento_recebido: 22600, comissao_reconhecida: 3000,
+    comissao_recebida: 3000, obrigacao_profissional: 23000, repasse: 23000 })) {
+    assert.deepEqual(fin.lancamentos.filter(l => l.tipo === tipo).map(l => l.valor), [valor], tipo);
+  }
+  for (const tipo of ["conclusao_fisica", "realizacao_confirmada", "sinal_confirmado", "quitacao"]) {
+    assert.equal(c.sessao.eventos.filter(e => e.tipo === tipo && e.pedidoId === pedido.id).length, 1, tipo);
+  }
+  const trilha = painel().trilhas.find(t => t.pedidoId === pedido.id);
+  assert.equal(trilha.obrigacao, "R$ 230");
+  assert.equal(trilha.repasse.estado, "confirmado");
+});
+
+test("V6-12: recusa da composição de R$ 260 mantém só o sinal e permite mediação", () => {
+  const { c, pedido, painel } = revisaoDeBrunoComElias();
+  const oferta = c.mensagemCom("Aceitar condições");
+  c.tocar("Continuo sem concordar");
+  c.tocar("Aceitar condições", "cliente", oferta);
+  c.recarregar();
+  const caso = painel().casos[0];
+  assert.equal(caso.fase, "operacao");
+  c.executar({ tipo: "sistema", acao: "perspectiva", perspectiva: "operacao" });
+  c.executar({ tipo: "operacao", acao: "propor_mediacao", ocorrenciaId: caso.id, versaoCaso: caso.versaoCaso, fechamentoId: caso.fechamentoId,
+    maoDeObra: "200", materiais: "60", deslocamento: "0", adicionais: "0", desconto: "0", justificativa: "conciliacao" });
+  assert.equal(c.fluxo.ok, true);
+  c.perfil("elias");
+  c.tocar("Aceitar proposta da ZeTech");
+  c.perfil("bruno");
+  c.tocar("Continuo sem concordar");
+  c.recarregar();
+  c.executar({ tipo: "retomar", conversa: "cliente" });
+  assert.match(c.textos().join(" "), new RegExp(caso.protocolo));
+  assert.equal(painel().casos[0].fase, "operacao");
+  assert.equal(painel().trilhas.find(t => t.pedidoId === pedido.id).obrigacao, null);
+  const fin = c.sessao.financeiro;
+  assert.deepEqual(Object.values(fin.obrigacoes).map(o => o.valor), [3400]);
+  assert.deepEqual(Object.values(fin.cobrancas).map(c => [c.finalidade, c.estado]), [["sinal", "liquidada"]]);
+  assert.deepEqual(fin.lancamentos.map(l => l.tipo), ["sinal_recebido"]);
+  assert.deepEqual(fin.repasses, {});
+  assert.equal(fin.bloqueiosPedido[pedido.id], true);
+  assert.equal(Object.values(fin.fechamentos).some(f => f.aceitouNovasCondicoes), false);
+  assert.equal(c.pedido().avaliacao, null);
+});
+
 // ---------- Jornadas de referência (5.10) ----------
 
 test("cliente novo: mensagem de referência até a reserva confirmada pelo sinal", () => {

@@ -366,6 +366,7 @@
         declaradoEm: num(f.declaradoEm), quitacaoEm: num(f.quitacaoEm), lembradoEm: num(f.lembradoEm), aprovadoEm: num(f.aprovadoEm), contestadoEm: num(f.contestadoEm), motivoContestacao: cod(f.motivoContestacao),
         acordoId: cod(f.acordoId), anteriorId: cod(f.anteriorId), conclusaoEm: num(f.conclusaoEm), aprovadoPor: cod(f.aprovadoPor), obrigacaoFechamentoId: cod(f.obrigacaoFechamentoId),
         autor: entre(f.autor, ["profissional", "operador"], null), autorId: cod(f.autorId), justificativa: cod(f.justificativa),
+        aceitouNovasCondicoes: f.aceitouNovasCondicoes === true,
         respostaProfissional: f.respostaProfissional && ehCodigo(f.respostaProfissional.autorId)
           ? { autorId: f.respostaProfissional.autorId, aceitar: f.respostaProfissional.aceitar === true, em: num(f.respostaProfissional.em) } : null,
         competencia: MES.test(f.competencia || "") ? f.competencia : null,
