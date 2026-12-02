@@ -3,13 +3,13 @@
   "release": "V6-12",
   "referenceDate": "2026-12-02",
   "repository": "https://github.com/braianperuzzo/SeuZePrototipo",
-  "sourceCommit": "b8f6abf15b776355fbf6c9bca41ee499822def4d",
-  "sourceTree": "7035ec4e67803e23c661f542ace9e523b474c30c",
+  "sourceCommit": "1454d91d9f1c9a598f045ef64b9388e0fdd6d3d6",
+  "sourceTree": "81161b9993aeb59a5608d7666e77b136cdb1a6d3",
   "sourceSubtree": "public/",
-  "sourceCommitDate": "2026-12-01T22:27:07-03:00",
-  "candidateId": "local-sha256-a979b76588ccabdb91cbd234ca5c8276a39dd2a6948f415f76f814f3d732baff",
+  "sourceCommitDate": "2026-12-02T08:00:00-03:00",
+  "candidateId": "local-sha256-f4b62f1539b9261caf93985a46294864e2cc9a44d5075b9a449f5fcb4a987187",
   "fileCount": 71,
-  "totalBytes": 1750270,
+  "totalBytes": 1754546,
   "scope": "Candidato V6-12. Inventário de public/ no commit indicado. A raiz serve index.html. A única substituição prevista é export-subst em js/versao.js.",
   "files": [
     {
@@ -159,8 +159,8 @@
     },
     {
       "path": "js/armazenamento.js",
-      "size": 50974,
-      "sha256": "c8a3bcf5e1e74e7aba7ebe75923305f9458217bafc6a0762e724cca145e64118"
+      "size": 51039,
+      "sha256": "f6ab91e2f45500b5071e77b0d8a8993a54ea9cdb52917ab5330b0cc177327a60"
     },
     {
       "path": "js/cenarios.js",
@@ -189,13 +189,13 @@
     },
     {
       "path": "js/conversa/operacao.js",
-      "size": 22742,
-      "sha256": "f009069da96725ea75743c7db902fa712dd5ee6581512e6cae74ec94b4224265"
+      "size": 22883,
+      "sha256": "c9d04fab0b0454f33c402ea199e6c0dfad006b9995bc05510d6bf3badf06887e"
     },
     {
       "path": "js/conversa/pagamento.js",
-      "size": 61496,
-      "sha256": "af6697283ca8ba7f00d7c0dad77842317c24ced47094a0173cfff1c50cdfe8a7"
+      "size": 63787,
+      "sha256": "56f7d4ab068da42fc853109409d04f4ed508ee2b364c2959b4e580b1ad72928d"
     },
     {
       "path": "js/conversa/pro.js",
@@ -234,8 +234,8 @@
     },
     {
       "path": "js/dialog.js",
-      "size": 339484,
-      "sha256": "f8811330f765f3c605e80d766ef8df0653bf85c49e8f4ef28f24f6b8010c94dc"
+      "size": 339547,
+      "sha256": "fb302fd3d7ac0e4a88c966b16f7fa6f8d80d4cfd194efb14730b74790f443e8b"
     },
     {
       "path": "js/esquema-interpretacao.js",
@@ -284,8 +284,8 @@
     },
     {
       "path": "js/negocio/financeiro.js",
-      "size": 54589,
-      "sha256": "0491a321f2a2fb32d4a8d64afacf59bed45ce5426513007077c1d992e12744e4"
+      "size": 55652,
+      "sha256": "b9fc6826d301bd98e9be8aff3fb649107856095b60b7d27082dd6fda6b906cd6"
     },
     {
       "path": "js/negocio/localizacao.js",
@@ -309,13 +309,13 @@
     },
     {
       "path": "js/pedidos.js",
-      "size": 4556,
-      "sha256": "e716fbc8c054cd8988d4285cfeab6f077e7ab081921c537dc78b1760eb976149"
+      "size": 4665,
+      "sha256": "e7517c4bf93a0c0980d6be9badac3d9875ba12d9928f95464e0bb3df5a0ac049"
     },
     {
       "path": "js/retomada.js",
-      "size": 11400,
-      "sha256": "13feacc9086f5bc31bd80c3b07e59852a1b1fb6807d480ce156ff5c61c7fce91"
+      "size": 11760,
+      "sha256": "a548398c142861e6123e9e8b45cd8396c55fb4d8f7be51ddf7d205f110884447"
     },
     {
       "path": "js/segredos.js",
@@ -354,8 +354,8 @@
     },
     {
       "path": "js/ui/operacao.js",
-      "size": 14352,
-      "sha256": "9ccccfbe05a1aafafc47393f073b07261a49ac051e0c83a616c19b0ac8371f15"
+      "size": 14536,
+      "sha256": "b0a4d0a64a5f180ed8216dcd81b08ee1e8ca3c0d6054fb4f1faaf4d998ae9d6f"
     },
     {
       "path": "js/ui/telas.js",
@@ -375,7 +375,7 @@
         {
           "form": "git-archive-substitution",
           "size": 180,
-          "sha256": "aaf0a39fcf099f07fc7805b186873c741cc04c2dcf7c8364fa4850489b5a1a2d"
+          "sha256": "b337d8e2d7528cde551c6c3552e1a7320f51d790956c739ceed481c2a63f79ba"
         }
       ]
     }
