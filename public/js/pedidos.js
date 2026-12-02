@@ -68,6 +68,7 @@
     const porPedido = new Map((extrato?.linhas || []).map((l) => [l.pedidoId, l]));
     const itens = pedidos
       .filter((pedido) => pedido.profissionalId === profissionalId && pedido.estado === "completed" && !pedido.historicoV4)
+      .filter((pedido) => !fin || porPedido.has(pedido.id) || !financeiro.fechamentoVigente(fin, pedido.id))
       .map((pedido) => {
         const linha = porPedido.get(pedido.id);
         const valores = linha ? { valorFinal: linha.bruto / 100, comissao: linha.comissao / 100, liquido: linha.liquido / 100 }

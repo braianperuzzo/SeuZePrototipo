@@ -51,10 +51,16 @@
       if (casoAtivo) itens.push({ pedidoId: pedido.id, tipo: "ocorrencia" });
       else if (dados.tipo === "cliente" && pedido.estado === "draft" && pedido.ofertasAnteriores?.length) itens.push({ pedidoId: pedido.id, tipo: "busca" });
       else if (tipos[pedido.estado]) itens.push({ pedidoId: pedido.id, tipo: tipos[pedido.estado] });
-      else if (dados.tipo === "cliente" && pedido.estado === "completed") {
+      else if (pedido.estado === "completed") {
+        const f = sessao.financeiro && financeiro.fechamentoVigente(sessao.financeiro, pedido.id);
+        const recente = agora - (repositorio.concluidoEm(pedido) ?? 0) < 3 * DIA_MS;
+        if (f?.estado === "aprovado" && (financeiro.condicoesPendentes(f) || (f.aceitouNovasCondicoes && (f.quitacaoEm == null || recente)))) {
+          itens.push({ pedidoId: pedido.id, tipo: "fechamento" });
+          continue;
+        }
+        if (dados.tipo !== "cliente") continue;
         const cobranca = sessao.financeiro && financeiro.cobrancaVigente(sessao.financeiro, pedido.id);
         const faltaPagamento = cobranca && ["pendente", "expirada", "falhou", "cancelada"].includes(cobranca.estado);
-        const recente = agora - (repositorio.concluidoEm(pedido) ?? 0) < 3 * DIA_MS;
         if (faltaPagamento || (pedido.avaliacao === null && recente)) itens.push({ pedidoId: pedido.id, tipo: "avaliar" });
       }
     }

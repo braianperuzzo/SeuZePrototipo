@@ -75,6 +75,7 @@
           revisoes: caso.motivo === "divergencia_valor" && financeiro.fechamentosDoPedido(fin, caso.pedidoId).map((f) => ({
             rev: f.rev, estado: f.estado, valor: formatar(f.composicao.total), linhas: financeiro.linhasComposicao(f.composicao),
             autor: f.autor, justificativa: ocorrencias.JUSTIFICATIVAS[f.justificativa], aceitePro: f.respostaProfissional?.aceitar, aceiteCliente: f.aprovadoEm != null,
+            novasCondicoesAceitas: f.aceitouNovasCondicoes === true,
           })),
           historico: caso.motivo === "divergencia_valor" && caso.historico.filter((h) => ["reaberta", "manifestacao_operacao", "orientar_revisao", "solicitar_esclarecimentos", "encaminhar_financeiro", "retomar_mediacao"].includes(h.acao)).map((h) => ({
             acao: h.acao, autor: h.autor, motivo: ocorrencias.JUSTIFICATIVAS[h.fundamento] || ocorrencias.MOTIVOS_VALOR[h.fundamento],
@@ -119,7 +120,8 @@
         return [{ pedidoId: pedido.id, preReservaId: h.id, estado: h.estado, revisao: fechamento?.id || h.propostaId,
           protocolo: casos.find((caso) => caso.pedidoId === pedido.id)?.protocolo, tentativas,
           repasse: repasse && { id: repasse.id, estado: repasse.estado, valor: formatar(repasse.valor) },
-          obrigacao: fechamento?.estado === "aprovado" && !financeiro.politicaPendente(fechamento.composicao, fechamento.composicaoAcordada)
+          aguardaRegularizacao: fechamento?.estado === "aprovado" && financeiro.condicoesPendentes(fechamento),
+          obrigacao: fechamento?.estado === "aprovado" && !financeiro.condicoesPendentes(fechamento)
             ? formatar(fechamento.composicao.liquido) : null,
           estornos: estornos.map((e) => ({ id: e.id, estado: e.estado, valor: formatar(e.valor), transacaoId: e.transacaoId })) }];
       });
