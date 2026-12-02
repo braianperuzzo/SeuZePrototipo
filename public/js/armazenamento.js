@@ -261,6 +261,12 @@
   function limparPendente(pendente) {
     if (!pendente || typeof pendente !== "object" || !pendente.comando || !ehCodigo(pendente.comando.tipo)) return null;
     const comando = limparValor(pendente.comando);
+    if (["propor_valor_texto", "pro_contraproposta"].includes(comando.tipo) && pendente.comando.termos) {
+      const termos = pendente.comando.termos;
+      comando.termos = { diagnostico: termos.diagnostico === true, itens: Object.fromEntries(
+        ["materiais", "deslocamento", "adicionais", "desconto"].filter(k => ehInteiro(termos.itens?.[k]) && termos.itens[k] >= 0)
+          .map(k => [k, termos.itens[k]])) };
+    }
     const campo = { alterar_reservado: "patch", alterar_campos: "campos" }[comando.tipo];
     const preferencia = campo && pendente.comando[campo]?.preferencia;
     if (preferencia && comando[campo]) {

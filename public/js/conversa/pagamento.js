@@ -78,6 +78,7 @@
       saldo: cobranca.finalidade === "servico" && Boolean(sinalConfirmado), totalFinal: fechamento && formatar(fechamento.composicao.total),
       recibo: ["confirmada", "liquidada"].includes(cobranca.estado) ? recibo(cobranca) : null, confirmadaEm: cobranca.confirmadaEm,
       pedidoId: pedido ? pedido.id : null, profissionalId: pedido ? pedido.profissionalId : null, tentativa: cobranca.tentativa, emAnalise,
+      preReservaEncerrada: Boolean(preReserva && ["cancelada", "expirada"].includes(preReserva.estado)),
     };
   }
 
@@ -162,7 +163,8 @@
         ? `Sinal confirmado · ${formatar(cobranca.valor)} · recibo de teste ${recibo(cobranca)}.`
         : `Pré-reserva para ${horario} até ${clock.hora(h.venceEm)}. O pagamento do sinal garante o horário e será descontado do valor final.\n${linhas(h.composicao).join(" · ")}\n${resumoSinal(h, cobranca.valor)}`;
       const acoes = [{ titulo: h.estado === "confirmada" ? "Ver recibo do sinal" : "Ver pagamento", comando: { tipo: "abrir_pagamento", cobrancaId: cobranca.id } }];
-      if (h.estado === "vigente") acoes.push({ titulo: "Cancelar", comando: { tipo: "cancelar" } });
+      if (h.estado === "vigente") acoes.push({ titulo: "Negociar valor", comando: { tipo: "negociar_valor", pedidoId: pedido.id } },
+        { titulo: "Cancelar", comando: { tipo: "cancelar" } });
       zeBotoes(ctx, texto, acoes, vinculoPedido(pedido, h.estado === "vigente" ? [pedido.estado] : ["reserved", "completed"]), { cobrancaId: cobranca.id });
     }
 
@@ -194,8 +196,14 @@
 
     function expirarSinais(ctx) {
       for (const h of Object.values(ctx.s.financeiro?.preReservas || {})) {
-        if (h.estado !== "vigente" || ctx.agora < h.venceEm) continue;
+        if (h.estado !== "vigente") continue;
         const pedido = pedidoPorId(ctx, h.pedidoId);
+        // Sessões anteriores podiam conter uma oferta aberta junto ao sinal antigo.
+        if (pedido && propostas.vigente(ctx.s, pedido.id)?.finalidade === "condicoes") {
+          salvar(ctx, model.criarPedido(pedido.id, { ...pedido, versao: pedido.versao + 1 }));
+          continue;
+        }
+        if (ctx.agora < h.venceEm) continue;
         financeiro.encerrarPreReserva(fin(ctx), h.pedidoId, "expirada", ctx.agora);
         if (!pedido || pedido.versao !== h.versaoPedido) continue;
         const cancelado = salvar(ctx, model.cancelar(pedido));
@@ -209,7 +217,8 @@
     function retomarSinal(ctx, pedido) {
       const h = financeiro.preReservaDoPedido(fin(ctx), pedido.id);
       if (h?.estado !== "vigente") return false;
-      const cobranca = financeiro.cobrancaVigente(fin(ctx), pedido.id, "sinal");
+      const anterior = financeiro.cobrancaVigente(fin(ctx), pedido.id, "sinal");
+      const cobranca = anterior?.obrigacaoId === h.obrigacaoId ? anterior : emitirSinal(ctx, pedido, h);
       if (cobranca?.obrigacaoId === h.obrigacaoId) mostrarSinal(ctx, pedido, h, cobranca);
       else ze(ctx, "A pré-reserva está aguardando a conferência do pagamento.");
       return true;
@@ -779,7 +788,9 @@
         if (!pedido || !["accepted", "countered"].includes(pedido.estado) || pedido.versao !== h.versaoPedido
             || pedido.clienteId !== h.pagadorId || pedido.profissionalId !== h.profissionalId || (pedido.acordoId || null) !== h.propostaId) return false;
         const vaga = pedido.estado === "countered" ? pedido.vagaProposta : pedido.vaga;
-        return vaga?.inicio === h.vaga.inicio && !agenda.conflitoNaVaga(h.vaga, contextoAgenda(ctx, { excetoPedidoId: pedido.id }));
+        // A antecedência mínima foi cumprida na abertura. Releia a agenda e os conflitos atuais.
+        return vaga?.inicio === h.vaga.inicio && !propostas.vigente(ctx.s, pedido.id)
+          && agenda.vagaLivre(h.vaga, contextoAgenda(ctx, { excetoPedidoId: pedido.id, agora: h.criadaEm }), pedido);
       } });
       const lancamentos = fin(ctx).lancamentos.slice(indiceLancamentos);
       for (const efeito of resultado.efeitos || []) {

@@ -493,7 +493,7 @@
       else if (atual.invalidadaEm != null) return { ok: false, motivo: "conciliacao" };
     }
     if (atual && (atual.estado === "pendente" || (!parcelado && ["confirmada", "liquidada"].includes(atual.estado)))) {
-      if (atual.fechamentoId !== fechamentoId) return { ok: false, motivo: "cobranca_anterior" };
+      if (atual.fechamentoId !== fechamentoId || (finalidade === "sinal" && atual.obrigacaoId !== obrigacaoSinal.id)) return { ok: false, motivo: "cobranca_anterior" };
       return { ok: true, cobranca: atual, existente: true };
     }
     const obrigacao = finalidade === "sinal" ? obrigacaoSinal : registrarObrigacao(fin, { finalidade: finalidade === "servico" ? "saldo" : finalidade,

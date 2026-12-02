@@ -28,6 +28,24 @@
   const financeiro = dep("financeiro", "../negocio/financeiro.js");
   const reais = financeiro.formatar;
 
+  function negociavel(sessao, pedido) {
+    return Boolean(pedido && ["pending", "accepted", "countered"].includes(pedido.estado)
+      && !pedido.reservaAnterior && !financeiro.preReservaConfirmada(sessao.financeiro || {}, pedido.id));
+  }
+
+  // O preço sozinho não indica se a pessoa está oferecendo ou perguntando.
+  function consultaComercial(normal) {
+    const rubricas = [];
+    if (/\b(materia(?:l|is)|pecas?|insumos?)\b/.test(normal)) rubricas.push("materiais");
+    if (/\b(deslocamento|transporte|viagem)\b/.test(normal)) rubricas.push("deslocamento");
+    if ((rubricas.length && /\b(inclu\w*|contem|considera\w*|cobr\w*|quanto|custa\w*|a parte|por fora|compreende)\b/.test(normal))
+        || /\b(explic\w*|esclarec\w*|detalh\w*|composicao)\b.*\b(preco|valor|orcamento)\b|\bo que (?:esta |vem )?inclus[oa]\b/.test(normal)) return { tipo: "composicao", rubricas };
+    if (/\b(descontos?|negoci\w*|car[oa]|mais barat[oa]|(?:melhorar|baixar|reduzir|diminuir)\b.{0,22}\b(?:valor|preco))\b/.test(normal)) {
+      return { tipo: /\b(horario|dia|tarde|manha|hora)\b/.test(normal) ? "horario" : "desconto" };
+    }
+    return null;
+  }
+
   function condicoes(texto) {
     const normal = texto.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
     const itens = {};
@@ -69,7 +87,7 @@
    * Valor proposto num texto já normalizado: "consigo 150", "faz por 160?",
    * "ofereço 150 reais", "pode ser 140". Horas ("às 16", "16h") não contam.
    */
-  const PROPOSTA = /\b(nao aceitar?|consigo|consegue|posso pagar|pago|ofere\w*|oferta|topo|topa|fecha\w*|faz(er)?( por)?|aceita\w* (fazer )?por|pode ser|que tal|por|da pra fazer por)\b[^0-9]{0,12}(?:r\$ ?)?(\d{2,4})(?![0-9]|h\b| ?horas?\b| ?hs?\b)/;
+  const PROPOSTA = /\b(orcamento(?: maximo)?(?: e)?(?: de)?|meu limite(?: e)?|proponho|nao aceitar?|consigo|consegue|posso pagar|pago|ofere\w*|oferta|topo|topa|fecha\w*|faz(er)?( por)?|aceita\w* (fazer )?por|pode ser|que tal|por|da pra fazer por)\b[^0-9]{0,12}(?:r\$ ?)?(\d{2,4})(?![0-9]|h\b| ?horas?\b| ?hs?\b)/;
   function valorProposto(normal, original = normal) {
     const literal = original.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
     const mao = /\b(?:mao de obra|visita de diagnostico)\s*(?:de|por|:|=)?\s*(?:r\$\s*)?(\d{1,4}(?:,\d{1,2})?)(?!\d|[,.]\d)/.exec(literal);
@@ -128,7 +146,7 @@
 
     // Cliente propõe um valor para um pedido enviado (aguardando resposta) ou aceito (antes de confirmar).
     function clientePropoe(ctx, pedido, { valor, preferencia, propostaBaseId, confirmarInicio, termos }) {
-      if (!["pending", "accepted"].includes(pedido.estado)) return false;
+      if (!negociavel(ctx.s, pedido) || !model.valorValido(valor)) return false;
       const vigente = propostas.vigente(ctx.s, pedido.id);
       if ((vigente?.id || null) !== (propostaBaseId || null)) {
         ze(ctx, "A proposta mudou. Confira as condições atuais antes de enviar outra.");
@@ -143,7 +161,7 @@
       const origem = "participante";
       const contexto = contextoAgenda(ctx, { excetoPedidoId: pedido.id });
       const novaJanela = ["dia", "periodo", "horario", "depoisDe", "antesDe"].some((campo) => preferencia?.[campo]);
-      const base = vigente?.vaga || pedido.vaga;
+      const base = vigente?.vaga || pedido.vagaProposta || pedido.vaga;
       const vaga = novaJanela
         ? agenda.vagaParaPreferencia(item, { regiao: pedido.regiao, preferencia: { ...preferencia, dia: preferencia.dia || base.dia } }, contexto)
         : base;
@@ -160,7 +178,7 @@
         zeBotoes(ctx, `Você quer propor ${reais(valor * 100)} de mão de obra${resumoTermos(termos)} para ${agenda.descreverVaga(vaga, ctx.agora)}? A proposta vale por ${ctx.config.PRAZOS.PROPOSTA_MIN} minutos depois do envio.`, [
           { titulo: "Enviar proposta", comando: { tipo: "propor_valor_texto", pedidoId: pedido.id, valor, preferencia, propostaBaseId, termos, confirmarInicio: vaga.inicio, vaga } },
           { titulo: "Descartar", comando: { tipo: "descartar_proposta" } },
-        ], vinculoPedido(pedido, ["pending", "accepted"]));
+        ], vinculoPedido(pedido, ["pending", "accepted", "countered"]));
         return true;
       }
       const resultado = enviar(ctx, pedido, "cliente", valor, vaga, origem, "condicoes", termos);
@@ -170,6 +188,7 @@
         return true;
       }
       const proposta = resultado.proposta;
+      pedido = salvar(ctx, model.criarPedido(pedido.id, { ...pedido, versao: pedido.versao + 1 }));
       registrar(ctx, pedido, origem, "cliente", proposta);
       const horario = novaJanela ? `, ${agenda.descreverVaga(vaga, ctx.agora)}` : "";
       ze(ctx, `Mandei sua proposta para ${oNome(item)}: mão de obra de ${reais(proposta.maoDeObra)}${resumoTermos(proposta.termos)}${horario}.${resumoComposicao(proposta)} Vale por ${ctx.config.PRAZOS.PROPOSTA_MIN} minutos. Te aviso quando ${kit.ela(item)} responder.`);
@@ -183,21 +202,23 @@
         { titulo: `Aceitar ${reais(proposta.maoDeObra)}`, comando: { tipo: "pro_proposta", propostaId: proposta.id, acao: "aceitar", pedidoId: pedido.id } },
         { titulo: "Contrapropor", comando: { tipo: "pro_proposta", propostaId: proposta.id, acao: "contrapor", pedidoId: pedido.id } },
         { titulo: "Recusar proposta", comando: { tipo: "pro_proposta", propostaId: proposta.id, acao: "recusar", pedidoId: pedido.id } },
-      ], vinculoPedido(pedido, ["pending", "accepted"]), { propostaId: proposta.id });
+      ], vinculoPedido(pedido, ["pending", "accepted", "countered"]), { propostaId: proposta.id });
     }
 
     // Estimativa combinada: o pedido passa a usar o valor aceito.
     function combinar(ctx, pedido, proposta, origem = "participante") {
       const valor = proposta.maoDeObra / 100;
-      const novo = model.criarPedido(pedido.id, { ...pedido, acordoId: proposta.id, estimativa: valor, valorAcordado: valor, vaga: proposta.vaga || pedido.vaga, versao: pedido.versao + 1, atualizadoEm: ctx.agora });
-      eventos.registrar(ctx.s, { tipo: "proposta_respondida", pedidoId: pedido.id, origem, revisaoId: proposta.id, para: "aceita", emReal: ctx.agoraReal, emDemo: ctx.agora, valor: proposta.maoDeObra });
+      const horarioAceito = pedido.estado === "countered" ? { estado: "accepted", vagaProposta: null } : {};
+      const novo = model.criarPedido(pedido.id, { ...pedido, ...horarioAceito, acordoId: proposta.id, estimativa: valor, valorAcordado: valor, vaga: proposta.vaga || pedido.vaga, versao: pedido.versao + 1, atualizadoEm: ctx.agora });
+      const papel = proposta.autorPapel === "cliente" ? "profissional" : "cliente";
+      eventos.registrar(ctx.s, { tipo: "proposta_respondida", pedidoId: pedido.id, papel, origem, revisaoId: proposta.id, para: "aceita", emReal: ctx.agoraReal, emDemo: ctx.agora, valor: proposta.maoDeObra });
       return salvar(ctx, novo);
     }
 
     // Profissional responde à proposta do cliente.
     function podeResponder(ctx, pedido, proposta, contaId) {
       return proposta && proposta.pedidoId === pedido.id && proposta.destinatarioId === contaId
-        && ["pending", "accepted"].includes(pedido.estado);
+        && negociavel(ctx.s, pedido);
     }
 
     function vagaDaPropostaLivre(ctx, pedido, proposta) {
@@ -206,7 +227,7 @@
 
     function proResponde(ctx, pedido, comando, origem = "participante") {
       const proposta = ctx.s.propostas?.[comando.propostaId];
-      if (!podeResponder(ctx, pedido, proposta, contaDoPro(pedido))) return;
+      if (!["aceitar", "recusar", "contrapor"].includes(comando.acao) || !podeResponder(ctx, pedido, proposta, contaDoPro(pedido))) return;
       const item = pessoa(ctx, pedido.profissionalId);
       if (comando.acao === "contrapor") {
         if (proposta.estado !== "enviada" || proposta.validaAte <= ctx.agora) {
@@ -255,7 +276,7 @@
         zeBotoes(ctx, `${capitalizar(oNome(item))} não aceitou ${reais(proposta.maoDeObra)}; a estimativa continua ${reais(Math.round(pedido.estimativa * 100))}. Quer seguir assim?`, [
           { titulo: "Seguir assim", comando: { tipo: "seguir_estimativa" } },
           { titulo: "Ver outras opções", comando: { tipo: "ver_outras" } },
-        ], vinculoPedido(pedido, ["pending", "accepted"]));
+        ], vinculoPedido(pedido, ["pending", "accepted", "countered"]));
       });
     }
 
@@ -293,13 +314,13 @@
         naConversaDe(ctx, pedido, () => ofertaAoCliente(ctx, pedido, proposta));
         return;
       }
-      if ((vigente?.id || null) !== (propostaId || null) || !["pending", "accepted"].includes(pedido.estado)
+      if ((vigente?.id || null) !== (propostaId || null) || !negociavel(ctx.s, pedido)
         || (base && (!podeResponder(ctx, pedido, base, contaDoPro(pedido)) || base.estado !== "enviada" || base.validaAte <= ctx.agora))) {
         proMsg(ctx, item.id, "Essa proposta não está mais aberta.");
         return;
       }
       const contexto = contextoAgenda(ctx, { excetoPedidoId: pedido.id });
-      const anterior = base?.vaga || pedido.vaga;
+      const anterior = base?.vaga || pedido.vagaProposta || pedido.vaga;
       const pref = condicao.preferencia;
       const vaga = pref && Object.values(pref).some(Boolean)
         ? agenda.vagaParaPreferencia(item, { regiao: pedido.regiao, preferencia: { ...pref, dia: pref.dia || anterior.dia } }, contexto) : anterior;
@@ -312,7 +333,7 @@
         proBotoes(ctx, item.id, `Enviar a contraproposta de ${reais(valor * 100)} de mão de obra${resumoTermos(termos)} para ${agenda.descreverVaga(vaga, ctx.agora)}?`, [
           { titulo: "Enviar proposta", comando: { tipo: "pro_contraproposta", pedidoId: pedido.id, propostaId, valor, confirmado: true, inicio: vaga.inicio, preferencia: pref, termos, vaga } },
           { titulo: "Descartar", comando: { tipo: "pro_descartar_proposta" } },
-        ], vinculoPedido(pedido, ["pending", "accepted"]));
+        ], vinculoPedido(pedido, ["pending", "accepted", "countered"]));
         return;
       }
       const resultado = enviar(ctx, pedido, "profissional", valor, vaga, origem, "condicoes", termos);
@@ -322,6 +343,7 @@
         return;
       }
       const proposta = resultado.proposta;
+      pedido = salvar(ctx, model.criarPedido(pedido.id, { ...pedido, versao: pedido.versao + 1 }));
       registrar(ctx, pedido, origem, "profissional", proposta);
       proMsg(ctx, item.id, `Mandei ${reais(proposta.maoDeObra)} para ${nomeClienteDoPedido(ctx, pedido)}. Vale por ${ctx.config.PRAZOS.PROPOSTA_MIN} minutos.`);
       naConversaDe(ctx, pedido, () => {
@@ -342,8 +364,9 @@
       }
       zeBotoes(ctx, `${capitalizar(oNome(item))} propôs ${reais(proposta.maoDeObra)} de mão de obra${resumoTermos(proposta.termos)}${horario}.${resumoComposicao(proposta)} Responda até ${clock.hora(proposta.validaAte)}.`, [
         { titulo: `Aceitar ${reais(proposta.maoDeObra)}`, comando: { tipo: "proposta_cliente", propostaId: proposta.id, aceitar: true } },
+        { titulo: "Negociar valor", comando: { tipo: "negociar_valor", propostaId: proposta.id } },
         { titulo: "Recusar", comando: { tipo: "proposta_cliente", propostaId: proposta.id, aceitar: false } },
-      ], vinculoPedido(pedido, ["pending", "accepted"]), { propostaId: proposta.id });
+      ], vinculoPedido(pedido, ["pending", "accepted", "countered"]), { propostaId: proposta.id });
     }
 
     function retomar(ctx, pedido, conversa) {
@@ -397,7 +420,7 @@
       zeBotoes(ctx, `Tudo bem. A estimativa continua ${reais(Math.round(pedido.estimativa * 100))}. Quer seguir assim ou ver outras opções?`, [
         { titulo: "Seguir assim", comando: { tipo: "seguir_estimativa" } },
         { titulo: "Ver outras opções", comando: { tipo: "ver_outras" } },
-      ], vinculoPedido(pedido, ["pending", "accepted"]));
+      ], vinculoPedido(pedido, ["pending", "accepted", "countered"]));
     }
 
     /*
@@ -425,7 +448,7 @@
     return { enviar, valorProposto, clientePropoe, proResponde, proContrapoe, clienteResponde, simular, retomar };
   }
 
-  const negociacao = { criar, valorProposto, condicoes, resumoTermos, resumoData, politica };
+  const negociacao = { criar, valorProposto, negociavel, consultaComercial, condicoes, resumoTermos, resumoData, politica };
   SeuZe.conversaNegociacao = negociacao;
   if (typeof module === "object" && module.exports) module.exports = negociacao;
 })(globalThis);
