@@ -17,6 +17,31 @@ test("Origem e participante desconhecidos permanecem desconhecidos após recarga
   assert.equal(dados.eventos[1].versao, null);
 });
 
+test("V6-11: o build acompanha a ocorrência e o ambiente acompanha a rodada selecionada", () => {
+  const build = "local-sha256-" + "a".repeat(64);
+  const sessao = {
+    rodada: { runId: "RB", scenarioId: "livre", participante: "script", ambiente: "SC" },
+    eventos: [{ id: "E00001", tipo: "acesso", runId: "RA" }],
+  };
+  const criado = eventos.registrar(sessao, { tipo: "acesso", origem: "participante", build });
+  criado.relogio = "kit";
+  sessao.rodada.ambiente = "PR";
+  eventos.registrar(sessao, { tipo: "cadastro_cliente", build: "=formula" });
+  const dados = arm.limpar({ ...sessao, versao: arm.VERSAO });
+  const recarregada = store.sessaoDeDados(dados);
+  const [legado, marcado, rejeitado] = recarregada.eventos;
+  assert.deepEqual([legado.build, legado.runId, legado.ambiente], [null, "RA", null]);
+  assert.deepEqual([marcado.build, marcado.ambiente, marcado.participante, marcado.origem, marcado.relogio],
+    [build, "SC", "script", "participante", "kit"]);
+  assert.deepEqual([rejeitado.build, rejeitado.ambiente], [null, "PR"]);
+  const [, antiga, nova, outra] = eventos.exportarCsv(recarregada).split("\r\n");
+  assert.ok(antiga.startsWith("desconhecido,RA,"));
+  assert.ok(nova.startsWith(build + ",RB,"));
+  assert.match(nova, /,SC,tecnica_automatizada,script,kit,/);
+  assert.ok(outra.startsWith("desconhecido,RB,"));
+  assert.ok(!outra.includes("formula"));
+});
+
 test("Transação abortada sem revisão persistida descarta o evento e invalida escritas dependentes", async () => {
   const backend = { salvar: async () => ({ ok: false }), reler: async () => null };
   const st = store.criarStore({ relogio, armazenamento: backend });

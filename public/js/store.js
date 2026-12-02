@@ -184,7 +184,7 @@
     }
 
     function contexto() {
-      return { agora: relogio.agoraMs(), agoraReal: agoraReal(), documento, relogio: opcoes.relogioControlado ? "kit" : "dispositivo", monotonoMs: Math.round(performance.now()), config, aleatorio, abaId: armazenamento ? armazenamento.abaId : null };
+      return { agora: relogio.agoraMs(), agoraReal: agoraReal(), documento, build: opcoes.build, relogio: opcoes.relogioControlado ? "kit" : "dispositivo", monotonoMs: Math.round(performance.now()), config, aleatorio, abaId: armazenamento ? armazenamento.abaId : null };
     }
 
     /*

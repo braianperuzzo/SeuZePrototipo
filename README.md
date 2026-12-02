@@ -1,4 +1,4 @@
-# Seu Zé · V6 em validação
+# Seu Zé · V6-11 preparada para validação local
 
 O Seu Zé é o protótipo navegável da ZeTech para o Startup One, do MBA em Gestão de TI da FIAP. O visitante descreve um problema de hidráulica, eletricidade ou pequenos reparos, consulta até três profissionais elegíveis e acompanha o atendimento. Cliente, profissional e Operação ZeTech consultam o mesmo pedido no navegador.
 
@@ -17,12 +17,12 @@ Acesse [localhost:8000](http://localhost:8000/). A opção `?relogio=2026-12-02T
 ## Percursos da demonstração
 
 1. **Cliente.** No **Menu de Demonstração**, abra **Recursos avançados**, escolha **Cenários de teste** e carregue **Demonstração principal**. Em seguida, envie a mensagem preenchida e peça à Lia. As opções mostram a cidade coberta, o horário e a estimativa. Em um pedido já enviado, a mensagem “consigo 180” abre uma prévia. Confira valor, horário e condições e toque em **Enviar proposta**. Uma condição com horário só é enviada se a agenda tiver uma vaga compatível.
-2. **Profissional.** Use **⇄** para abrir a conversa de quem recebeu o pedido. Toque em **Aceitar** e volte ao cliente para **Confirmar**. Para uma proposta, use os botões da própria mensagem. No modo **Moderado**, cada parte responde na sua perspectiva.
-3. **Pagamento de teste.** Em **Recursos avançados**, abra **Sessão e relógio** e use **Avançar para depois do serviço**. Na conversa do profissional, toque em **Concluí**, confira o valor e escolha **Só mão de obra**. O cliente confere a composição, abre **Ver pagamento** e toca em **Pagar no teste**. A confirmação gera recibo, repasse simulado e opção de avaliar. Num serviço de R$ 190, são R$ 28,50 de comissão e R$ 161,50 de repasse.
+2. **Profissional.** Use **⇄** para abrir a conversa de quem recebeu o pedido. Toque em **Aceitar** e volte ao cliente. Use **Negociar valor** para revisar as condições ou **Seguir com a reserva** para avançar. Cada revisão exige o aceite do destinatário. Nas contratações novas, a reserva depende da confirmação do sinal de teste de 20% sobre os serviços líquidos de descontos. Materiais ficam fora da base. No modo **Moderado**, cada parte responde na sua perspectiva.
+3. **Pagamento de teste.** Em **Recursos avançados**, abra **Sessão e relógio** e use **Avançar para depois do serviço**. Na conversa do profissional, toque em **Concluí**, confira o valor e escolha **Só mão de obra**. O cliente confere a composição, abre **Ver pagamento** e escolhe o meio de teste. O sinal é abatido do total e a comissão de 15% é calculada sobre a base final sem materiais. Para R$ 190 apenas de mão de obra, são R$ 38 de sinal, R$ 152 de saldo, R$ 28,50 de comissão e R$ 161,50 de repasse simulado.
 4. **Operação.** No cenário **Pós-serviço**, toque em **Tem algo errado**, guarde o protocolo e abra **Operação ZeTech** em **Recursos avançados**. A equipe pode examinar e resolver a divergência. As conversas recebem o retorno conforme a ação registrada.
 5. **Plano Pro.** Em **Seu Zé | Prestadores**, pergunte pelo Pro ou abra **Minha conta → Plano Pro → Gerenciar plano**. Uma conta habilitada pode assinar por R$ 39,90 mensais. O provedor simulado confirma o pagamento antes de liberar agenda em lote, perfil ampliado e indicadores mensais. A renovação é manual. O cancelamento mantém os extras até o fim do período pago. Pedidos, agenda básica, ganhos e histórico continuam disponíveis no gratuito.
 
-Em modo **Individual**, o simulador pode responder pela parte ausente, com origem registrada. Os controles permitem escolher recorte de avaliação, cenário e tipo de participante e exportar os eventos em CSV. A [evidência técnica](docs/status-v5.md) separa o que foi exercitado das pendências de aceite.
+Em modo **Individual**, o simulador pode responder pela parte ausente, com origem registrada. Os controles permitem escolher recorte de avaliação, cenário e tipo de participante e exportar os eventos em CSV. A consolidação da etapa reúne comandos locais, diagnóstico CSP e checklist. O kit Playwright funciona separadamente da aplicação estática. [Consolidação da V6-11](docs/consolidacao-v6-11.md) · [Kit de validação](SeuZeValidacaoV2/LEIA-ME.md).
 
 ## Contas, localização e mídia
 

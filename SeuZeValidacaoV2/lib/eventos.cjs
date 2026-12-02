@@ -35,6 +35,7 @@ function observarDominio() {
   const mapa = (colecao, valor) => Object.fromEntries(Object.values(colecao || {}).map((x) => [pseudo(x.id), valor(x)]));
   return { runId: s.rodada.runId, perdas: s.eventosPerdidos || 0, total: s.eventos?.length || 0,
     pedidos: Object.fromEntries((s.eventos || []).map((e) => [e.id, eventos.pseudonimo(e.pedidoId, e.runId)])),
+    metadados: Object.fromEntries((s.eventos || []).map(e => [e.id, { build: e.build, ambiente: e.ambiente }])),
     lancamentos: mapa(fin.lancamentos, (l) => ({ tipo: l.tipo, valor: l.valor })),
     cobrancas: mapa(fin.cobrancas, (c) => ({ valor: c.valor, obrigacao: pseudo(c.obrigacaoId), transacao: pseudo(c.transacaoId) })),
     obrigacoes: mapa(fin.obrigacoes, (o) => o.valor), repasses: mapa(fin.repasses, (r) => r.valor),
@@ -56,7 +57,7 @@ const obrigatorias = {
   reversao_comissao_recebida: ["pedido","lancamento","lancamentoOriginal"], quitacao: ["pedido","revisao"]
 };
 
-function auditar(id, registros, dominio) {
+function auditar(id, registros, dominio, candidateId) {
   const esperados = matriz[id];
   if (!esperados) throw new Error("Cenário fora da matriz: " + id);
   const ativos = registros.filter((e) => e.origem !== "seed");
@@ -72,6 +73,9 @@ function auditar(id, registros, dominio) {
   for (const e of registros) {
     unico("evento:"+e.eventoId);
     if (e.runId !== dominio.runId || dominio.pedidos[e.eventoId] !== e.pedido || e.schemaCsv !== "2") divergencias.push(e.eventoId+":escopo");
+    const meta = dominio.metadados?.[e.eventoId];
+    if (meta && e.ambiente !== (meta.ambiente || "")) divergencias.push(e.eventoId+":ambiente");
+    if (candidateId && (e.build !== candidateId || meta?.build !== candidateId)) divergencias.push(e.eventoId+":build");
     if (e.origem === "seed") continue;
     if (e.participante !== "script" || e.evidencia !== "tecnica_automatizada" || e.agente === "humano" || e.relogioOcorrencia !== "kit") divergencias.push(e.eventoId+":origem");
     const refs = obrigatorias[e.tipo];
@@ -93,6 +97,11 @@ function auditar(id, registros, dominio) {
       liquidacao: e.tentativa, repasse: e.repasse, comissao_recebida: e.lancamento, pro_ativacao: e.ciclo, pro_renovacao: e.ciclo }[e.tipo];
     if (unidade) unico(e.tipo+":"+unidade);
   }
-  return { total: registros.length, vazioLegitimo: !esperados.length && !registros.length, ausentes, duplicados, invalidos, divergencias };
+  const cobertura = {
+    cadastroProfissional: ativos.filter(e => e.tipo === "cadastro_profissional").length,
+    comissaoRecebida: ativos.filter(e => e.tipo === "comissao_recebida").length,
+    comissaoComCentavos: ativos.filter(e => e.tipo === "comissao_recebida" && /^-?\d+$/.test(e.centavos)).length,
+  };
+  return { total: registros.length, cobertura, vazioLegitimo: !esperados.length && !registros.length, ausentes, duplicados, invalidos, divergencias };
 }
 module.exports = { lerCsv, observarDominio, auditar };

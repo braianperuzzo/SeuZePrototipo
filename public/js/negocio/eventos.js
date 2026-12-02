@@ -56,6 +56,10 @@
     return sessao.eventos;
   }
 
+  function identificarBuild(valor) {
+    return typeof valor === "string" && /^(?:[a-f0-9]{6,40}|local-sha256-[a-f0-9]{64})$/i.test(valor) ? valor : null;
+  }
+
   function registrar(sessao, dados) {
     garantir(sessao);
     const runId = sessao.rodada.runId;
@@ -69,7 +73,7 @@
     const evento = {
       id: `E${String(ultimaSeq + 1).padStart(5, "0")}`, runId: sessao.rodada.runId, scenarioId: sessao.rodada.scenarioId,
       sabado: dados.vaga?.sabado ?? null, domingo: dados.vaga?.domingo ?? null, feriado: dados.vaga?.feriado || null,
-      versao: 2, chave: dados.chave || null, ambiente: sessao.rodada.ambiente || null,
+      versao: 2, chave: dados.chave || null, ambiente: sessao.rodada.ambiente || null, build: identificarBuild(dados.build),
       contaId: dados.contaId || null, profissionalId: dados.profissionalId || pedido?.profissionalId || null, clienteId: pedido?.clienteId || null,
       tipo: dados.tipo, pedidoId: dados.pedidoId || null, papel: dados.papel || null, persona: dados.persona || null,
       participante: PARTICIPANTES.includes(participante) ? participante : "desconhecido", origem: ORIGENS.includes(dados.origem) ? dados.origem : "desconhecida",
@@ -120,7 +124,7 @@
     return PARTICIPANTES.includes(e.participante) ? e.participante : "desconhecido";
   }
 
-  function exportarCsv(sessao, { build, runId, contaId } = {}) {
+  function exportarCsv(sessao, { runId, contaId } = {}) {
     const linhas = [COLUNAS.join(",")];
     const inteiro = (valor) => Number.isSafeInteger(valor) ? valor : null;
     const codigo = (valor) => typeof valor === "string" && /^[a-z][a-z0-9_]{0,47}$/i.test(valor) ? valor : "";
@@ -139,7 +143,7 @@
       const repasse = evento.repasseId && sessao.financeiro?.repasses?.[evento.repasseId];
       const daRodada = evento.runId === sessao.rodada?.runId;
       const valores = {
-        build: /^[a-f0-9]{6,40}$/i.test(build || "") ? build : "desconhecido", runId: /^R[A-Z0-9-]{1,40}$/i.test(evento.runId || "") ? evento.runId : "", scenarioId: codigo(evento.scenarioId),
+        build: identificarBuild(evento.build) || "desconhecido", runId: /^R[A-Z0-9-]{1,40}$/i.test(evento.runId || "") ? evento.runId : "", scenarioId: codigo(evento.scenarioId),
         eventoId: /^E[0-9]+$/.test(evento.id) ? evento.id : "", tipo: codigo(evento.tipo), pedido: pseudo(evento.pedidoId), papel: codigo(evento.papel), persona: pseudo(evento.persona),
         participante: PARTICIPANTES.includes(evento.participante) ? evento.participante : "desconhecido",
         origem: ORIGENS.includes(evento.origem) ? evento.origem : "desconhecida", metodo: codigo(evento.metodo),
@@ -229,7 +233,7 @@
     return { tipos, motivos, datas, canceladosPorEtapa, mediaEstrelas: notasConhecidas ? somaNotas / notasConhecidas : null, notasConhecidas, respostasAvaliacao: tipos.avaliacao || 0, parcial: Boolean(sessao.eventosPerdidos) };
   }
 
-  const eventos = { TIPOS, ORIGENS, PARTICIPANTES, LIMITE, FORA_DOS_INDICADORES, COLUNAS, REFERENCIAS, novaRodada, garantir, registrar, pseudonimo, celula, exportarCsv, funil, operacionais };
+  const eventos = { TIPOS, ORIGENS, PARTICIPANTES, LIMITE, FORA_DOS_INDICADORES, COLUNAS, REFERENCIAS, novaRodada, garantir, identificarBuild, registrar, pseudonimo, celula, exportarCsv, funil, operacionais };
   SeuZe.eventos = eventos;
   if (typeof module === "object" && module.exports) module.exports = eventos;
 })(globalThis);

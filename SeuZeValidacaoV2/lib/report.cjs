@@ -133,10 +133,12 @@ function buildHtml(verification, fallback, compact = false) {
   const rows = [
     ['Resultado da comparação', labels[status] || status],
     ['Commit de referência', verification.sourceCommit],
+    ['Candidato local atribuído aos eventos', verification.candidateId],
+    ['Candidato local verificado antes e depois', verification.verifiedCandidateId],
     ['Declaração de versão do aplicativo', verification.rawVersionDeclaration ?? fallback],
     ['Arquivos previstos na referência', verification.total],
   ];
-  const known = new Set(['status', 'sourceCommit', 'rawVersionDeclaration', 'total', 'counts']);
+  const known = new Set(['status', 'sourceCommit', 'candidateId', 'verifiedCandidateId', 'rawVersionDeclaration', 'total', 'counts']);
   const extras = Object.fromEntries(Object.entries(verification).filter(([key]) => !known.has(key)));
   return labeledValues(rows) +
     (verification.counts ? '<h4>Contagens informadas pela comparação</h4>' + structured(verification.counts) : '') +
@@ -259,7 +261,7 @@ function renderHtml(runInfo, results, summary) {
     (usesPersonas ? '<p>Premissa acadêmica: o uso de personas fictícias considera a autorização docente relatada pelo usuário. Esse relato é preservado como contexto, sem ser tratado como verificação independente da orientação docente.</p>' : '') +
     '<p>Idades, ocupações, familiaridade digital e dificuldades nas fichas são atributos de perfis construídos para os roteiros. Não são conclusões observadas sobre pessoas. Os horários de início e fim apresentados no relatório vêm do computador executor; a duração corresponde ao processamento automático, não ao tempo de tarefa de um participante.</p></section>' +
     '<section><h2>Ambiente e identificação</h2>' + labeledValues(metadata) + '</section>' +
-    '<section id="rastreabilidade"><h2>Rastreabilidade da publicação</h2><p>A declaração de versão do aplicativo e a comparação de arquivos são verificações separadas do funcionamento dos cenários. Correspondência de fontes não converte falhas funcionais em aprovação.</p>' + buildHtml(runInfo.buildVerification, results.length ? [...new Set(results.map(result => result.build).filter(Boolean))].join(', ') : '') + '</section>' +
+    '<section id="rastreabilidade"><h2>Rastreabilidade do alvo</h2><p>A declaração de versão do aplicativo e a comparação de arquivos são verificações separadas do funcionamento dos cenários. Correspondência de fontes não converte falhas funcionais em aprovação.</p>' + buildHtml(runInfo.buildVerification, results.length ? [...new Set(results.map(result => result.build).filter(Boolean))].join(', ') : '') + '</section>' +
     casesHtml(runInfo, results) + coverageHtml(runInfo.coverage) +
     '<section><h2>Limites e verificações pendentes</h2>' + list(limitations) + '<p>O relógio de serviço pode ter sido controlado para repetir agendas e prazos. Ele não deve ser usado como medida de tempo humano. Quando presente, o arquivo trace.zip pode ser aberto no visualizador local do Playwright.</p></section>' +
     '<section><h2>Índice de cenários</h2><div class="table-scroll"><table><thead><tr><th>Cenário e grupo</th><th>Personas e requisitos relacionados</th><th>Navegador, dimensão e tema</th><th>Resultado</th></tr></thead><tbody>' + results.map((result, index) => '<tr><td><a href="#cenario-' + index + '">' + html(result.id + ' · ' + result.title) + '</a><small>' + html(result.group || '') + '</small></td><td>' + html(displayList(result.personaIds) || result.persona || 'Não informado') + '<small>' + html(displayList(result.requirements)) + '</small></td><td>' + html(result.browser || '') + '<br>' + html((result.viewport?.width || '?') + ' × ' + (result.viewport?.height || '?')) + '<small>' + html(result.theme || '') + '</small></td><td>' + badge(result.status) + '</td></tr>').join('') + '</tbody></table></div>' + (results.length ? '' : '<p>Nenhum cenário foi executado.</p>') + '</section>' +

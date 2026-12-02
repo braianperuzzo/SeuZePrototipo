@@ -7,6 +7,17 @@ const os = require('node:os');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { writeReport, CLASSIFICATION } = require('../lib/report.cjs');
+const { createCoverage } = require('../lib/coverage.cjs');
+
+test('V6-11: A11 descreve somente as contagens dos CSVs auditados na rodada', () => {
+  const a11 = results => createCoverage([], results).find(item => item.id === 'A11');
+  assert.match(a11([]).remaining[0], /Sem CSV auditado/);
+  const cobertura = a11([
+    { eventos: { cobertura: { cadastroProfissional: 2, comissaoRecebida: 3, comissaoComCentavos: 2 } } },
+    { eventos: { cobertura: { cadastroProfissional: 0, comissaoRecebida: 1, comissaoComCentavos: 1 } } },
+  ]);
+  assert.match(cobertura.remaining[0], /2 CSVs.*2 eventos.*3 de 4 registros/);
+});
 
 async function fixture(t) {
   const parent = await fs.mkdtemp(path.join(os.tmpdir(), 'seuze-report-test-'));

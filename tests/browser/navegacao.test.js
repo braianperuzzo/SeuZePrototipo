@@ -2284,6 +2284,72 @@ test("Refinamento: cliente negocia pela conversa e encontra o sinal da revisão 
   }, { http: true, busca: QUARTA });
 });
 
+test("V6-11: sinal em 360 × 640 mantém aviso e ações acessíveis por teclado", async () => {
+  for (const esquema of ["light", "dark"]) {
+    await abrir(async pagina => {
+      await cenario(pagina, "Demonstração principal");
+      await enviarCampo(pagina);
+      await tocar(pagina, "Pedir à Lia");
+      await controleDemo(pagina, /^Lia Nunes/);
+      await tocar(pagina, "Aceitar");
+      await controleDemo(pagina, /^Mariana Alves/);
+      await tocar(pagina, "Seguir com a reserva");
+      const acionador = botao(pagina, "Ver pagamento").last();
+      await acionador.focus();
+      await pagina.keyboard.press("Enter");
+      const folha = pagina.getByRole("dialog", { name: "Pagamento" });
+      await folha.waitFor();
+      assert.equal(await folha.getAttribute("aria-describedby"), "pagamento-aviso");
+      assert.equal(await folha.locator(":focus").getAttribute("aria-label"), "Fechar");
+      assert.equal(await folha.locator(".folha-corpo").evaluate(el => el.scrollTop), 0);
+      await verTextoEm(folha.locator("#pagamento-aviso"), "Pagamento de teste. Nenhum dinheiro será movimentado.");
+      const ordem = [];
+      for (let i = 0; i < 6 && !ordem.includes("Pagar com cartão à vista"); i += 1) {
+        await pagina.keyboard.press("Tab");
+        const focado = folha.locator(":focus");
+        assert.equal(await focado.count(), 1);
+        const texto = (await focado.innerText()).trim();
+        if (!texto.startsWith("Pagar com")) continue;
+        ordem.push(texto);
+        assert.ok(await focado.evaluate(el => {
+          const botao = el.getBoundingClientRect();
+          const area = el.closest(".folha-corpo").getBoundingClientRect();
+          return botao.top >= area.top - 1 && botao.bottom <= area.bottom + 1 && botao.bottom <= innerHeight + 1;
+        }), texto + " deve caber na região rolável quando recebe foco");
+      }
+      assert.deepEqual(ordem, ["Pagar com Pix", "Pagar com cartão à vista"]);
+      await pagina.keyboard.press("Escape");
+      await folha.waitFor({ state: "hidden" });
+      assert.equal(await acionador.evaluate(el => el === document.activeElement), true);
+    }, { largura: 360, altura: 640, esquema, http: true, busca: QUARTA });
+  }
+});
+
+test("V6-11: avatar indisponível usa monograma e o canal seguinte mantém a própria foto", async () => {
+  await abrir(async pagina => {
+    await pagina.route("**/seu-ze-profissional-512.jpg", route => route.fulfill({
+      status: 200, contentType: "image/jpeg", body: "imagem inválida para testar o fallback",
+    }));
+    await tocar(pagina, "Voltar para as conversas");
+    await tocar(pagina, "Seu Zé | Prestadores");
+    await pagina.getByRole("button", { name: "Dados de Seu Zé | Prestadores", exact: true }).click();
+    const avatar = pagina.locator("#perfil .avatar-perfil");
+    await pagina.waitForFunction(() => {
+      const img = document.querySelector("#perfil .avatar-perfil");
+      return img?.naturalWidth > 0 && img.currentSrc.endsWith("/monograma.svg");
+    });
+    assert.deepEqual(await avatar.evaluate(img => [img.width, img.height]), [132, 132]);
+    await tocar(pagina, "Voltar à conversa");
+    await tocar(pagina, "Voltar para as conversas");
+    await tocar(pagina, "Seu Zé");
+    await pagina.waitForFunction(() => {
+      const img = document.querySelector(".avatar-cabecalho");
+      return img?.naturalWidth > 0 && img.currentSrc.endsWith("/seu-ze-192.webp");
+    });
+    assert.equal(await pagina.getByRole("button", { name: "Dados de Seu Zé", exact: true }).count(), 1);
+  }, { http: true, largura: 375, altura: 812 });
+});
+
 test("Refinamento V6-07: aviso e perfil comercial dos dois canais, nos dois temas e nas quatro larguras", async () => {
   for (const esquema of ["light", "dark"]) {
     await abrir(async (pagina) => {

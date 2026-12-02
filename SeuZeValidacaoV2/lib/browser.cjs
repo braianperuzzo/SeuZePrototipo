@@ -277,6 +277,25 @@ function createHarness({ page, result, outputDir, artifactDir }) {
 
   const takeScreenshot = async (label, groupId, position) => {
     const surface = await describeSurface();
+    const images = page.locator(surface.selector).locator('img:is([class*="avatar-"], .visualizador-imagem):visible');
+    let imagesReady = true;
+    try {
+      await page.waitForFunction(async selector => {
+        const scope = document.querySelector(selector);
+        const candidates = Array.from(scope?.querySelectorAll('img:is([class*="avatar-"], .visualizador-imagem)') || [])
+          .filter(img => img.getClientRects().length && getComputedStyle(img).visibility === "visible");
+        if (candidates.some(img => !img.complete || !img.naturalWidth)) return false;
+        const decoded = await Promise.allSettled(candidates.map(img => img.decode()));
+        return decoded.every(item => item.status === "fulfilled");
+      }, surface.selector, { timeout: 5000 });
+    } catch {
+      imagesReady = false;
+    }
+    if (!imagesReady) h.partial("Uma imagem da superfície não ficou pronta para a captura.");
+    surface.imagesReady = imagesReady;
+    surface.images = await images.evaluateAll(candidates => candidates.map(img => ({
+      loaded: img.complete && img.naturalWidth > 0, fallback: /\/monograma\.svg$/.test(img.currentSrc),
+    })));
     const index = String(++sequence).padStart(2, "0");
     const file = `${index}-${safeName(redact(label))}.png`;
     const mask = [];
@@ -413,7 +432,7 @@ function createHarness({ page, result, outputDir, artifactDir }) {
     add("csv", "Eventos exportados pelo protótipo", "eventos.csv");
     const dominio = await page.evaluate(evidencia.observarDominio);
     const linhas = evidencia.lerCsv(await fs.readFile(path.join(absolute, "eventos.csv"), "utf8"));
-    const auditoria = evidencia.auditar(cenario, linhas, dominio);
+    const auditoria = evidencia.auditar(cenario, linhas, dominio, result.buildVerification?.candidateId);
     result.eventos = auditoria;
     await h.closePanel();
     const falhas = [...auditoria.ausentes, ...auditoria.duplicados, ...auditoria.invalidos, ...auditoria.divergencias];

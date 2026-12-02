@@ -1,6 +1,8 @@
 # Verificação do pacote 2 antes da entrega
 
-Este registro distingue a verificação da ferramenta de teste, a rodada real anterior e a execução ainda necessária da nova bateria no Windows.
+A validação local da V6-11 aguarda Braian. Siga a [seleção e a lista de arquivos para devolução](../docs/consolidacao-v6-11.md). O verificador executa testes de catálogo, relatório e comparação de conteúdo. A opção `--local-build --skip-build` inclui os resultados de comparação local anterior e posterior no ZIP. O resultado de publicação continua separado. A rodada aceita da corretiva é `r-20261202003242972-a3b4`.
+
+A partir da seção seguinte, as verificações e os comandos descrevem a preparação histórica do pacote com a referência V5.
 
 ## Verificação local efetivamente realizada
 
@@ -59,7 +61,7 @@ Os nove resultados de cenário daquela versão ficaram parciais. As 58 verifica�
 
 O [documento de análise e ajustes no Drive](https://docs.google.com/document/d/13fZ3Jy09YXQkSkHTZ-soZu4zCfKHxHHy-6n1GtGEjwA/edit) complementa o registro. As contagens acima pertencem à primeira rodada real e não são resultados antecipados da versão 2.
 
-## Ainda precisa ser executado no Windows
+## Pendências registradas na preparação histórica
 
 Os **31 cenários da bateria TCC da versão 2** ainda precisam rodar contra a publicação. O ambiente de preparação não dispunha de navegador executável; nenhum navegador foi baixado para esta revisão. A instalação informada no Windows inclui Node.js 26.13.1, npm 12.2.3 e os motores do Playwright 1.62.1, mas a compatibilidade e os resultados desta bateria dependem da execução efetiva.
 
@@ -75,7 +77,7 @@ O pacote inclui o caso de recuperação e permite selecionar Firefox. Isso não 
 
 As dimensões e os temas distribuídos pelos perfis formam uma amostra visual. A presença dos roteiros, o resultado de `verify.cjs` e a checagem de fallback não certificam acessibilidade integral, funcionamento em aparelhos físicos ou facilidade de uso por pessoas.
 
-## Próximo passo reproduzível
+## Comando da preparação histórica
 
 Na pasta do pacote no Windows:
 

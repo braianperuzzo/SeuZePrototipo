@@ -223,7 +223,7 @@ module.exports = [
     id: "reg-negociacao-revisao-recusa", title: "Negociação: R$ 175 às 14h, proposta de R$ 155 às 16h e revisão de R$ 165",
     persona: "Mariana e Joana, perfis fictícios com sessão ativa", requirements: ["A02"],
     tags: ["negociacao", "revisao", "recusa", "recarga", "centavos"],
-    preparation: "Cenário Profissional com pedido recebido prepara Mariana e um pedido pendente para Joana; a negociação é feita pela UI nesta rodada.",
+    preparation: "O cenário Profissional com pedido recebido prepara Mariana e um pedido histórico pendente para Joana, sem exigência de sinal. Esta rodada negocia pela interface e verifica a reserva legada sem pagamento.",
     run: async h => {
       await prepare(h, "Profissional com pedido recebido");
       const initial = latestOrder(await h.state(), MARIANA, JOANA);

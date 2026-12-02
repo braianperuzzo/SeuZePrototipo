@@ -30,6 +30,7 @@
       if (dialogo.querySelector(".dialogo-codigo")) dialogo.replaceChildren();
       const alvo = dialogo._origem;
       dialogo._origem = null;
+      dialogo.removeAttribute("aria-describedby");
       if (typeof dialogo._aoFechar === "function") {
         const funcao = dialogo._aoFechar;
         dialogo._aoFechar = null;
@@ -40,9 +41,11 @@
     });
   }
 
-  function abrir(dialogo, conteudo, origem, focoInicial) {
+  function abrir(dialogo, conteudo, origem, focoInicial, descricao) {
     if (dialogo.open) dialogo.close();
     dialogo.replaceChildren(conteudo);
+    if (descricao) dialogo.setAttribute("aria-describedby", descricao);
+    else dialogo.removeAttribute("aria-describedby");
     dialogo._origem = origem || document.activeElement;
     dialogo.showModal();
     const alvo = focoInicial || dialogo.querySelector("[data-foco-inicial]") || dialogo.querySelector("button, input, textarea");
@@ -301,13 +304,16 @@
     dialogo._aoFechar = () => { if (!enviada && aoCancelar) aoCancelar(); };
   }
 
-  function visualizar(src, alt, origem) {
+  function visualizar(src, alt, origem, alternativa) {
     const dialogo = document.getElementById("visualizador");
     const caixa = el("div", "previa-conteudo");
     const topo = el("header", "previa-topo");
     topo.appendChild(botaoFechar(dialogo, "Fechar imagem"));
     caixa.appendChild(topo);
     const img = el("img", "visualizador-imagem");
+    if (alternativa && alternativa !== src) {
+      img.addEventListener("error", () => { img.src = alternativa; }, { once: true });
+    }
     img.src = src;
     img.alt = alt;
     caixa.appendChild(img);
@@ -438,6 +444,7 @@
     const dialogo = folha();
     const { caixa, corpo } = estruturaFolha(dialogo, "Pagamento");
     const nota = el("p", "pagamento-aviso", "Pagamento de teste. Nenhum dinheiro será movimentado.");
+    nota.id = "pagamento-aviso";
     nota.setAttribute("role", "note");
     corpo.appendChild(nota);
     const resumo = el("div", "pagamento-resumo");
@@ -486,7 +493,6 @@
       }
       const pagar = el("button", "botao-principal pagamento-pagar", dados.estado === "pendente" ? "Pagar com Pix" : "Gerar novo código");
       pagar.type = "button";
-      pagar.dataset.focoInicial = "";
       pagar.addEventListener("click", () => {
         dialogo._aoFechar = () => acoes.aoPagar("pix");
         dialogo._origem = null;
@@ -504,7 +510,7 @@
         corpo.appendChild(cartao);
       }
     }
-    abrir(dialogo, caixa, origem);
+    abrir(dialogo, caixa, origem, null, nota.id);
   }
 
   /*

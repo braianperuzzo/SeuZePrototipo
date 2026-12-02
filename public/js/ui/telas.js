@@ -56,30 +56,31 @@
     return origem.pequeno;
   }
 
+  const fontesAvatar = new WeakMap();
+
+  function definirFonte(imagem, fonte) {
+    if (fontesAvatar.get(imagem) === fonte) return;
+    if (!fontesAvatar.has(imagem)) {
+      imagem.addEventListener("error", () => {
+        if (imagem.getAttribute("src") !== AVATAR.monograma.pequeno) imagem.src = AVATAR.monograma.pequeno;
+      });
+    }
+    fontesAvatar.set(imagem, fonte);
+    if (imagem.getAttribute("src") !== fonte) imagem.src = fonte;
+    else if (imagem.complete && !imagem.naturalWidth && fonte !== AVATAR.monograma.pequeno) imagem.src = AVATAR.monograma.pequeno;
+  }
+
   function aplicarAvatar(origem = avatarAtual) {
     avatarAtual = origem;
-    for (const imagem of document.querySelectorAll("img.avatar-ze")) imagem.src = fonteDe(imagem, origem);
+    for (const imagem of document.querySelectorAll("img.avatar-ze")) definirFonte(imagem, fonteDe(imagem, origem));
     const icones = document.querySelectorAll('link[rel="icon"]');
     icones.forEach((link, indice) => { link.href = origem.icones[Math.min(indice, origem.icones.length - 1)]; });
   }
 
   // Ponto de troca: AVATAR = "personagem" usa as imagens do personagem; se não carregarem, o monograma.
   function configurarAvatar(config) {
-    if (config.AVATAR !== "personagem") {
-      personagemDisponivel = false;
-      configurarCanal(canalAtual);
-      return;
-    }
-    const sonda = new Image();
-    sonda.addEventListener("load", () => {
-      personagemDisponivel = true;
-      configurarCanal(canalAtual);
-    });
-    sonda.addEventListener("error", () => {
-      personagemDisponivel = false;
-      configurarCanal(canalAtual);
-    });
-    sonda.src = AVATAR.personagem.pequeno;
+    personagemDisponivel = config.AVATAR === "personagem";
+    configurarCanal(canalAtual);
   }
 
   function configurarCanal(perspectiva) {
@@ -98,13 +99,13 @@
     if (titulo) titulo.textContent = `Conversa com ${canal.nome}`;
   }
 
-  function imagemAvatar(classe, tamanho) {
+  function imagemAvatar(classe, tamanho, origem = avatarAtual) {
     const imagem = el("img", `avatar-ze ${classe}`);
     imagem.alt = "";
     imagem.width = tamanho;
     imagem.height = tamanho;
     imagem.decoding = "async";
-    imagem.src = fonteDe(imagem, avatarAtual);
+    definirFonte(imagem, fonteDe(imagem, origem));
     return imagem;
   }
 
@@ -137,10 +138,9 @@
     const outro = el("button", "item-conversa");
     outro.type = "button";
     const origem = personagemDisponivel ? (outroCanal === "profissional" ? AVATAR.profissional : AVATAR.personagem) : AVATAR.monograma;
-    const foto = imagemAvatar("avatar-lista", 48);
+    const foto = imagemAvatar("avatar-lista", 48, origem);
     // O avatar deste item pertence ao outro canal e não acompanha o cabeçalho.
     foto.classList.remove("avatar-ze");
-    foto.src = origem.pequeno;
     outro.append(foto, el("span", "item-conversa-nome", CANAIS[outroCanal].nome));
     outro.addEventListener("click", () => aoTrocar(outroCanal));
     caixa.replaceChildren(botao, outro);
@@ -183,7 +183,7 @@
     ampliar.type = "button";
     ampliar.setAttribute("aria-label", `Ampliar foto do perfil de ${canal.nome}`);
     ampliar.appendChild(imagemAvatar("avatar-perfil", 132));
-    ampliar.addEventListener("click", () => ui.folhas.visualizar(avatarAtual.grande, avatarAtual.descricao, ampliar));
+    ampliar.addEventListener("click", () => ui.folhas.visualizar(avatarAtual.grande, avatarAtual.descricao, ampliar, AVATAR.monograma.grande));
     identidade.appendChild(ampliar);
     const titulo = el("h2", "perfil-nome", canal.nome);
     titulo.id = "perfil-titulo";
