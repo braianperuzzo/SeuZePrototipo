@@ -382,6 +382,8 @@ test("A02: propostas versionadas; só o destinatário responde; substituída e v
   const contra = propostas.enviar(sessao, { ...base, autorPapel: "cliente", autorId: "conta-0002", destinatarioId: "h2", maoDeObra: 15500, vaga: { hora: "16:00" }, revisaoBase: 0 }).proposta;
   assert.equal(oferta.estado, "substituida");
   assert.equal(contra.rev, 1);
+  assert.equal(propostas.responder(sessao, { propostaId: contra.id, contaId: "h2", aceitar: "sim", em: NOV30 }).ok, false);
+  assert.equal(contra.estado, "enviada");
   assert.equal(propostas.responder(sessao, { propostaId: oferta.id, contaId: "conta-0002", aceitar: true, em: NOV30 }).ok, false, "aceitar a substituída não confirma");
   assert.equal(propostas.responder(sessao, { propostaId: contra.id, contaId: "conta-0002", aceitar: true, em: NOV30 }).motivo, "sem_permissao");
   const concorrente = propostas.enviar(sessao, { ...base, autorPapel: "cliente", autorId: "conta-0002", destinatarioId: "h2", maoDeObra: 15000, revisaoBase: 0 });

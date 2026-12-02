@@ -265,7 +265,7 @@ module.exports = [
         await h.profile(/^Mariana Alves/);
         await reload(h);
         await h.click("Aceitar R$ 165");
-        await h.click("Confirmar");
+        await h.click("Seguir com a reserva");
         const state = await h.state();
         const reserved = byId(state, initial.id);
         const agreement = state.sessao.propostas[reserved.acordoId];
@@ -388,7 +388,7 @@ module.exports = [
             other.getByRole("button", { name: "Ver pagamento", exact: true }).last().click(),
           ]);
           await h.capture("Mesma cobrança aberta para pagamento concorrente");
-          await Promise.all([h.page, other].map(page => page.locator("#folha").getByRole("button", { name: "Pagar no teste", exact: true }).click()));
+          await Promise.all([h.page, other].map(page => page.locator("#folha").getByRole("button", { name: "Pagar com Pix", exact: true }).click()));
           await h.page.clock.runFor(6500);
           for (let index = 0; index < 8; index += 1) {
             await Promise.all([h.page, other].map(page => page.evaluate(() => window.SeuZe.app.gravado())));
@@ -422,7 +422,7 @@ module.exports = [
       await h.step("Pausar e falhar o pagamento após recarga", "Preservar pendência e registrar falha sem recebimento", async () => {
         await h.control("Pausar confirmações");
         await h.click("Ver pagamento");
-        await h.click("Pagar no teste", h.page.locator("#folha"));
+        await h.click("Pagar com Pix", h.page.locator("#folha"));
         let state = await reload(h);
         await h.check("Cobrança permanece pendente com provedor pausado", values(state.sessao.financeiro.cobrancas)[0]?.estado === "pendente");
         await h.control("Falhar pagamento");
@@ -438,7 +438,7 @@ module.exports = [
         await h.click("Gerar novo código", h.page.locator("#folha"));
         await h.control("Falhar repasse");
         await h.click("Ver pagamento");
-        await h.click("Pagar no teste", h.page.locator("#folha"));
+        await h.click("Pagar com Pix", h.page.locator("#folha"));
         let state = await providerUntil(h, sessao => values(sessao.financeiro.repasses)[0]?.estado === "falhou");
         await h.check("A falha do repasse aparece sem apagar o recebimento", values(state.sessao.financeiro.repasses)[0]?.estado === "falhou" && state.sessao.financeiro.lancamentos.filter(item => item.tipo === "pagamento_recebido").length === 1);
         await reload(h);

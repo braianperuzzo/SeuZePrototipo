@@ -88,7 +88,7 @@ class Conversa {
     this.tocar("Pedir à Lia", "cliente");
     if (!comSinal) this.sessao.pedidos = this.sessao.pedidos.map((p) => p.estado === "pending" ? { ...p, exigeSinal: false } : p);
     this.tocar("Aceitar", "profissional");
-    this.tocar("Confirmar", "cliente");
+    this.tocar("Seguir com a reserva", "cliente");
     if (comSinal) this.pagarSinal();
     const reservado = this.sessao.pedidos.find((item) => item.estado === "reserved");
     this.agora = reservado.vaga.inicio + 2 * 3600 * 1000;
@@ -106,7 +106,7 @@ test("V6-09: pré-reserva persiste, permite trocar Pix falho por cartão e só c
   c.executar({ tipo: "texto", conversa: "cliente", texto: cenarios.REFERENCIA });
   c.tocar("Pedir à Lia", "cliente");
   c.tocar("Aceitar", "profissional");
-  c.tocar("Confirmar", "cliente");
+  c.tocar("Seguir com a reserva", "cliente");
   const [h] = Object.values(c.sessao.financeiro.preReservas);
   const [tentativaAnterior] = Object.values(c.sessao.financeiro.cobrancas);
   assert.equal(c.pedido(h.pedidoId).estado, "accepted");
@@ -114,7 +114,7 @@ test("V6-09: pré-reserva persiste, permite trocar Pix falho por cartão e só c
   assert.equal(tentativaAnterior.venceEm, h.venceEm);
   c.sessao = store.sessaoDeDados(armazenamento.limpar({ ...store.projecao(c.sessao), versao: armazenamento.VERSAO }));
   c.executar({ tipo: "retomar", conversa: "cliente" });
-  assert.match(c.textos("cliente"), /Pré-reserva.*sinal de teste/);
+  assert.match(c.textos("cliente"), /Pré-reserva.*pagamento do sinal/);
   c.executar({ tipo: "pagamento", acao: "pagar", cobrancaId: tentativaAnterior.id });
   c.executar({ tipo: "provedor", evento: { id: "falha-sinal", tipo: "pagamento_falhou", cobrancaId: tentativaAnterior.id } });
   c.executar({ tipo: "pagamento", acao: "pagar", cobrancaId: tentativaAnterior.id });
@@ -141,7 +141,7 @@ test("V6-09: pré-reserva vencida libera a vaga mesmo com retorno tardio", () =>
   c.executar({ tipo: "texto", conversa: "cliente", texto: cenarios.REFERENCIA });
   c.tocar("Pedir à Lia", "cliente");
   c.tocar("Aceitar", "profissional");
-  c.tocar("Confirmar", "cliente");
+  c.tocar("Seguir com a reserva", "cliente");
   const [h] = Object.values(c.sessao.financeiro.preReservas);
   const [tentativa] = Object.values(c.sessao.financeiro.cobrancas);
   c.executar({ tipo: "pagamento", acao: "pagar", cobrancaId: tentativa.id });
@@ -172,7 +172,7 @@ test("V6-09: cancelamento antes do atendimento devolve o sinal após confirmaç�
   const c = new Conversa();
   const pedido = ateOEnvio(c);
   c.tocar("Aceitar", "profissional");
-  c.tocar("Confirmar", "cliente");
+  c.tocar("Seguir com a reserva", "cliente");
   c.pagarSinal();
   c.executar({ tipo: "texto", conversa: "cliente", texto: "Quero cancelar" });
   c.tocar("Sim, cancelar", "cliente");
@@ -484,7 +484,7 @@ test("cobrança de teste vencida gera outra tentativa, com outro id e o mesmo va
   assert.equal(c.sessao.financeiro.cobrancas[primeira.id].estado, "expirada");
   assert.equal(lista[1].valor, primeira.valor);
   assert.equal(lista[1].tentativa, 2);
-  assert.match(c.textos("cliente"), /Esse código de teste venceu\. Gerei outro/);
+  assert.match(c.textos("cliente"), /Esse código venceu\. Gerei outro/);
   assert.deepEqual(c.provedor, [], "nada é pedido ao provedor com o código vencido");
 });
 
@@ -668,6 +668,184 @@ function ateOEnvio(c) {
   return c.sessao.pedidos.find((item) => item.estado === "pending");
 }
 
+test("Refinamento: negociar a partir da estimativa, contrapor, retomar e pagar o sinal do acordo", () => {
+  const c = new Conversa();
+  const { id } = ateOEnvio(c);
+  c.tocar("Aceitar", "profissional");
+  const oferta = c.ultimas.find(m => m.conversa === "cliente" && m.confirmacaoMensagem);
+  assert.deepEqual(oferta.acoes.map(a => a.titulo), ["Seguir com a reserva", "Negociar valor", "Ver outras opções"]);
+  assert.match(oferta.texto, /Estimativa de mão de obra: R\$ 190,00/);
+  assert.doesNotMatch(oferta.texto, /calendário local|de teste|simula/i);
+  c.tocar("Negociar valor", "cliente");
+  c.executar({ tipo: "texto", conversa: "cliente", texto: "Meu orçamento é de R$ 170." });
+  assert.equal(Object.values(c.sessao.propostas || {}).length, 0);
+  c.tocar("Enviar proposta", "cliente");
+  assert.equal(dialog.estadoDemo(c.sessao, c.agora).simular, true);
+  c.tocar("Contrapropor", "profissional");
+  c.executar({ tipo: "texto", conversa: "profissional", texto: "180" });
+  c.tocar("Enviar proposta", "profissional");
+  const [primeira, revisao] = Object.values(c.sessao.propostas);
+  assert.deepEqual([primeira.estado, revisao.parentId, revisao.maoDeObra], ["substituida", primeira.id, 18000]);
+  const eventos = tipo => c.sessao.eventos.filter(e => e.pedidoId === id && e.tipo === tipo);
+  assert.equal(eventos("proposta_respondida").length, 0);
+  assert.equal(Object.values(c.sessao.financeiro.cobrancas).length, 0);
+  c.sessao = store.sessaoDeDados(armazenamento.limpar({ ...store.projecao(c.sessao), versao: armazenamento.VERSAO }));
+  c.executar({ tipo: "retomar", conversa: "cliente" });
+  c.tocar("Aceitar R$ 180", "cliente");
+  assert.equal(c.pedido(id).acordoId, revisao.id);
+  c.tocar("Seguir com a reserva", "cliente");
+  const [sinal] = Object.values(c.sessao.financeiro.cobrancas);
+  assert.equal(sinal.valor, 3600);
+  assert.equal(Object.values(c.sessao.financeiro.preReservas)[0].propostaId, revisao.id);
+  assert.equal(eventos("reserva").length, 0);
+  c.pagarSinal();
+  assert.equal(c.pedido(id).estado, "reserved");
+  assert.equal(eventos("pedido_enviado").length, 1);
+  assert.equal(eventos("proposta_enviada").length, 2);
+  assert.deepEqual(eventos("proposta_respondida").map(e => [e.revisaoId, e.para]), [[revisao.id, "aceita"]]);
+  assert.equal(eventos("sinal_confirmado").length, 1);
+  assert.equal(eventos("reserva").length, 1);
+});
+
+test("Refinamento: dúvida, explicação e pedido de desconto preservam as condições", () => {
+  const c = new Conversa();
+  const { id } = ateOEnvio(c);
+  c.tocar("Aceitar", "profissional");
+  for (const texto of ["Tem desconto?", "Achei caro.", "Tem como negociar?", "Dá para melhorar esse valor?"]) {
+    c.executar({ tipo: "texto", conversa: "cliente", texto });
+    assert.match(c.textos("cliente"), /Quanto você gostaria de propor/);
+  }
+  c.executar({ tipo: "texto", conversa: "cliente", texto: "Dá para fazer mais barato em outro horário?" });
+  assert.match(c.textos("cliente"), /Qual valor e horário/);
+  c.executar({ tipo: "texto", conversa: "cliente", texto: "Os R$ 190 incluem materiais e deslocamento?" });
+  assert.match(c.textos("cliente"), /Materiais: sem valor informado[\s\S]*Deslocamento: sem valor informado/);
+  c.tocar("Pedir detalhes", "cliente");
+  c.tocar("Responder à dúvida", "profissional");
+  c.executar({ tipo: "texto", conversa: "profissional", texto: "Esse preço é só da instalação." });
+  assert.match(c.textos("cliente"), /Lia explicou[\s\S]*só da instalação/);
+  assert.equal(c.pedido(id).estimativa, 190);
+  assert.equal(Object.values(c.sessao.propostas || {}).length, 0);
+  assert.equal(Object.values(c.sessao.financeiro.preReservas).length, 0);
+});
+
+test("Refinamento: envio substitui pré-reserva e cobrança, consulta e prévia preservam ambas", () => {
+  const c = new Conversa();
+  const { id } = ateOEnvio(c);
+  c.tocar("Aceitar", "profissional");
+  c.tocar("Seguir com a reserva", "cliente");
+  const [antiga] = Object.values(c.sessao.financeiro.cobrancas);
+  c.tocar("Negociar valor", "cliente");
+  c.executar({ tipo: "texto", conversa: "cliente", texto: "Mão de obra 180 e materiais 40" });
+  assert.equal(c.sessao.financeiro.cobrancas[antiga.id].estado, "pendente");
+  c.tocar("Enviar proposta", "cliente");
+  assert.equal(c.sessao.financeiro.cobrancas[antiga.id].estado, "cancelada");
+  c.executar({ tipo: "pagamento", acao: "pagar", cobrancaId: antiga.id });
+  assert.equal(c.provedor.length, 0);
+  c.tocar("Aceitar R$ 180", "profissional");
+  c.tocar("Seguir com a reserva", "cliente");
+  const [anterior, atual] = Object.values(c.sessao.financeiro.preReservas);
+  assert.deepEqual([anterior.estado, atual.estado, atual.composicao.base, atual.composicao.total], ["cancelada", "vigente", 18000, 22000]);
+  assert.notEqual(anterior.obrigacaoId, atual.obrigacaoId);
+  const nova = Object.values(c.sessao.financeiro.cobrancas).at(-1);
+  assert.deepEqual([nova.obrigacaoId, nova.valor], [atual.obrigacaoId, 3600]);
+  c.pagarSinal();
+  c.executar({ tipo: "texto", conversa: "cliente", texto: "Consegue fazer por R$ 150?" });
+  assert.equal(c.pedido(id).estado, "reserved");
+  assert.equal(c.sessao.financeiro.preReservas[atual.id].estado, "confirmada");
+  assert.equal(Object.values(c.sessao.financeiro.cobrancas).length, 2);
+  assert.deepEqual(c.sessao.financeiro.estornos, {});
+});
+
+test("Refinamento: autenticação após recarga preserva as rubricas e exige o envio da proposta", () => {
+  const c = new Conversa();
+  const { id } = ateOEnvio(c);
+  c.tocar("Aceitar", "profissional");
+  c.executar({ tipo: "demo", acao: "expirar_sessao" });
+  c.executar({ tipo: "texto", conversa: "cliente", texto: "Proponho mão de obra 170 e materiais 40" });
+  c.sessao = store.sessaoDeDados(armazenamento.limpar({ ...store.projecao(c.sessao), versao: armazenamento.VERSAO }));
+  c.executar({ tipo: "demo", acao: "restaurar_acesso" });
+  assert.deepEqual(c.sessao.propostas, {});
+  c.tocar("Enviar proposta", "cliente");
+  const [proposta] = Object.values(c.sessao.propostas);
+  assert.equal(proposta.pedidoId, id);
+  assert.equal(proposta.maoDeObra, 17000);
+  assert.equal(proposta.termos.itens.materiais, 4000);
+  assert.equal(proposta.composicao.total, 21000);
+  assert.deepEqual(c.sessao.financeiro.cobrancas, {});
+});
+
+test("Refinamento: prestador contrapõe apenas o horário com o valor da revisão recebida", () => {
+  const c = new Conversa();
+  c.executar({ tipo: "texto", conversa: "cliente", texto: "Minha torneira da cozinha está pingando, amanhã à tarde, no Centro" });
+  c.tocar("Pedir à Joana", "cliente");
+  c.executar({ tipo: "texto", conversa: "cliente", texto: "Posso pagar 155?" });
+  c.tocar("Enviar proposta", "cliente");
+  const [original] = Object.values(c.sessao.propostas);
+  c.executar({ tipo: "sistema", acao: "perfil", perfil: "joana" });
+  c.tocar("Contrapropor", "profissional");
+  c.executar({ tipo: "texto", conversa: "profissional", texto: "Na quinta às 16h" });
+  assert.equal(Object.values(c.sessao.propostas).length, 1);
+  c.tocar("Enviar proposta", "profissional");
+  const revisao = Object.values(c.sessao.propostas).at(-1);
+  assert.equal(revisao.parentId, original.id);
+  assert.equal(revisao.vaga.hora, "16:00");
+  assert.notEqual(revisao.vaga.inicio, original.vaga.inicio);
+  assert.equal(revisao.maoDeObra, original.maoDeObra);
+  assert.ok(!c.pedido(original.pedidoId).acordoId);
+});
+
+test("Refinamento: recusa da contraproposta devolve a escolha ao cliente", () => {
+  const c = new Conversa();
+  const { id } = ateOEnvio(c);
+  c.tocar("Aceitar", "profissional");
+  const ofertaInicial = c.ultimas.find(m => m.conversa === "cliente" && m.confirmacaoMensagem);
+  const continuar = ofertaInicial.acoes.find(a => a.titulo === "Seguir com a reserva");
+  c.executar({ tipo: "texto", conversa: "cliente", texto: "Consegue fazer por R$ 170?" });
+  c.tocar("Enviar proposta", "cliente");
+  c.tocar("Recusar proposta", "profissional");
+  assert.equal(Object.values(c.sessao.propostas)[0].estado, "recusada");
+  assert.equal(c.pedido(id).estimativa, 190);
+  assert.ok(!c.pedido(id).acordoId);
+  c.executar({ tipo: "acao", mensagemId: ofertaInicial.id, acaoId: continuar.id });
+  assert.equal(c.pedido(id).estado, "accepted");
+  assert.deepEqual(c.sessao.financeiro.preReservas, {});
+  c.tocar("Seguir assim", "cliente");
+  assert.match(c.textos("cliente"), /Estimativa de mão de obra: R\$ 190,00/);
+  assert.deepEqual(c.sessao.financeiro.cobrancas, {});
+});
+
+test("Refinamento: sinal solicitado antes da revisão vai para conciliação se chegar tarde", () => {
+  const c = new Conversa();
+  const { id } = ateOEnvio(c);
+  c.tocar("Aceitar", "profissional");
+  c.tocar("Seguir com a reserva", "cliente");
+  const [original] = Object.values(c.sessao.financeiro.cobrancas);
+  c.executar({ tipo: "pagamento", acao: "pagar", cobrancaId: original.id });
+  c.executar({ tipo: "texto", conversa: "cliente", texto: "Posso pagar R$ 180?" });
+  c.tocar("Enviar proposta", "cliente");
+  assert.ok(c.sessao.financeiro.cobrancas[original.id].invalidadaEm);
+  c.atenderProvedor();
+  const fin = c.sessao.financeiro;
+  assert.equal(c.pedido(id).estado, "accepted");
+  assert.equal(Object.values(fin.divergencias)[0].tipo, "confirmacao_inesperada");
+  assert.deepEqual(fin.lancamentos.map(l => l.tipo), ["pagamento_indevido_recebido"]);
+  assert.equal(Object.values(fin.cobrancas).length, 1);
+  assert.deepEqual(fin.estornos, {});
+});
+
+test("Refinamento: a data desconhecida só entra na conversa quando o cliente pergunta", () => {
+  const c = new Conversa();
+  const { id } = ateOEnvio(c);
+  c.tocar("Aceitar", "profissional");
+  assert.equal(c.pedido(id).vaga.feriado, "desconhecido");
+  assert.doesNotMatch(c.textos("cliente"), /feriado|calendário/i);
+  c.executar({ tipo: "texto", conversa: "cliente", texto: "É feriado nessa data?" });
+  assert.match(c.textos("cliente"), /Não tenho confirmação de feriado local/);
+  assert.equal(c.pedido(id).vaga.feriado, "desconhecido");
+  const { resumoData } = require("../public/js/conversa/negociacao.js");
+  assert.match(resumoData({ classeData: "feriado", feriado: "ficticio", acrescimoData: 2600 }), /Acréscimo de feriado: R\$ 26.*Feriado fictício/);
+});
+
 test("percurso 2: cliente propõe, profissional contrapõe, cliente aceita e o valor combinado vai para o fechamento", () => {
   const c = new Conversa();
   const pedido = ateOEnvio(c);
@@ -685,7 +863,7 @@ test("percurso 2: cliente propõe, profissional contrapõe, cliente aceita e o v
   const combinado = c.pedido(pedido.id);
   assert.equal(combinado.estado, "accepted", "aceitar a contraproposta aceita o pedido");
   assert.equal(combinado.estimativa, 170);
-  c.tocar("Confirmar", "cliente");
+  c.tocar("Seguir com a reserva", "cliente");
   c.pagarSinal();
   c.agora = combinado.vaga.inicio + 2 * 3600 * 1000;
   c.executar({ tipo: "demo", acao: "avancar_servico", pedidoId: pedido.id });
@@ -820,12 +998,12 @@ test("V6-05: confirmar falha, recuperar código vencido e pagar uma única vez",
   c.executar({ tipo: "sistema", acao: "perspectiva", perspectiva: "profissional" });
   pagar(primeira.id);
   c.executar({ tipo: "provedor", evento: { id: "falha-pro", tipo: "pagamento_falhou", cobrancaId: primeira.id } });
-  assert.match(c.textos("profissional"), /pagamento de teste falhou/);
+  assert.match(c.textos("profissional"), /pagamento falhou/);
   c.tocar("Gerar novo código", "profissional");
   const segunda = cobrancas()[1];
   c.agora = segunda.venceEm;
   perguntar("Quando meu plano vence?");
-  assert.match(c.textos("profissional"), /código de teste venceu/);
+  assert.match(c.textos("profissional"), /código venceu/);
   assert.equal(assinatura().estado, "aguardando_pagamento");
   c.tocar("Gerar novo código", "profissional");
   assert.equal(cobrancas().length, 3);
@@ -900,13 +1078,13 @@ test("V6-09: remarcação com acréscimo configurado no gratuito conserva o sina
   c.executar({ tipo: "sistema", acao: "perfil", perfil: "mariana" });
   const pedido = ateOEnvio(c);
   c.tocar("Aceitar", "profissional");
-  c.tocar("Confirmar", "cliente");
+  c.tocar("Seguir com a reserva", "cliente");
   c.pagarSinal();
   c.executar({ tipo: "texto", conversa: "cliente", texto: "Na verdade prefiro sábado à tarde" });
   c.tocar("Sim, mudar", "cliente");
   c.tocar("Aceitar", "profissional");
   assert.match(c.textos("cliente"), /Acréscimo de sábado: R\$ 30/);
-  c.tocar("Confirmar", "cliente");
+  c.tocar("Seguir com a reserva", "cliente");
   const remarcado = c.pedido(pedido.id);
   assert.equal(remarcado.estado, "reserved");
   assert.equal(remarcado.vaga.dia, "2026-12-05");
@@ -963,7 +1141,7 @@ test("A02: proposta de preço e horário retoma após o acesso e reserva a revis
   c.tocar("Aceitar R$ 155", "profissional");
   c.executar({ tipo: "sistema", acao: "perfil", perfil: "mariana" });
   assert.equal(c.pedido(pedido.id).vaga.inicio, proposta.vaga.inicio);
-  c.tocar("Confirmar", "cliente");
+  c.tocar("Seguir com a reserva", "cliente");
   c.pagarSinal();
   assert.equal(c.pedido(pedido.id).estado, "reserved");
 });
@@ -1035,7 +1213,7 @@ test("A02: recusa de remarcação libera só a nova vaga e mantém a reserva ant
   const c = new Conversa();
   const pedido = ateOEnvio(c);
   c.tocar("Aceitar", "profissional");
-  c.tocar("Confirmar", "cliente");
+  c.tocar("Seguir com a reserva", "cliente");
   c.pagarSinal();
   const original = c.pedido(pedido.id).vaga;
   c.executar({ tipo: "texto", conversa: "cliente", texto: "Na verdade prefiro sexta de manhã" });
@@ -1065,7 +1243,7 @@ test("uma visita de diagnóstico conserva rubricas e centavos na revisão, recar
   assert.match(c.textos("cliente"), /155,50.*diagnóstico.*12,80/);
   c.tocar("Enviar proposta", "cliente");
   c.tocar("Aceitar R$ 155,50", "profissional");
-  c.tocar("Confirmar", "cliente");
+  c.tocar("Seguir com a reserva", "cliente");
   c.pagarSinal();
   const reservado = c.pedido(pedido.id);
   assert.equal(reservado.estimativa, 155.5);

@@ -37,10 +37,10 @@
     texto("Minha torneira da cozinha está pingando, amanhã à tarde, no Centro"),
     toque("Pedir à Lia"),
     toque("Aceitar", "profissional"),
-    toque("Confirmar"),
+    toque("Seguir com a reserva"),
   ];
 
-  const ATE_O_SERVICO = [perfil("mariana"), texto("Minha torneira da cozinha está pingando, hoje à tarde, no Centro"), toque("Pedir à Lia"), toque("Aceitar", "profissional"), toque("Confirmar"), demo("avancar_servico", "15:45")];
+  const ATE_O_SERVICO = [perfil("mariana"), texto("Minha torneira da cozinha está pingando, hoje à tarde, no Centro"), toque("Pedir à Lia"), toque("Aceitar", "profissional"), toque("Seguir com a reserva"), demo("avancar_servico", "15:45")];
 
   // Os 8 cenários da seção 12, nesta ordem.
   const principais = Object.freeze([

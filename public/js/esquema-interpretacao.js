@@ -18,7 +18,7 @@
     "plano_pro", "canal", "canal_cliente", "canal_prestador", "onde_cadastrar", "acesso_prestador",
     "nao_atendido", "cancelar", "trocar_profissional", "alterar", "status", "reordenar", "novo_pedido", "humano",
     "seguro", "sim", "nao", "nao_sei", "pular_foto", "escolha", "detalhes", "historico", "minha_conta", "avaliar",
-    "precisa_acesso", "ganhos", "agenda", "cadastro_profissional", "valor", "pergunta", "desconhecido",
+    "negociar_valor", "consultar_composicao", "consultar_data", "contrapropor", "precisa_acesso", "ganhos", "agenda", "cadastro_profissional", "valor", "pergunta", "desconhecido",
   ]);
   const CAMPOS_CORRECAO = Object.freeze(["regiao", "dia", "periodo", "horario", "depoisDe", "antesDe", "categoria", "problemaId", "urgencia"]);
   const CAMPOS_AMBIGUIDADE = Object.freeze(["problema", "profissional", "dia"]);

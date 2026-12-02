@@ -81,7 +81,7 @@ async function pay(h) {
   const sheet = h.page.locator("#folha");
   h.check("Cobrança identifica que nenhum dinheiro real será movimentado", /Pagamento de teste. Nenhum dinheiro será movimentado/.test(await sheet.innerText()));
   await h.capture("Folha do pagamento simulado");
-  await h.click("Pagar no teste", sheet);
+  await h.click("Pagar com Pix", sheet);
 }
 async function activeOffers(h) {
   const s = (await h.state()).sessao;
@@ -141,7 +141,7 @@ async function journey(h, { newCustomer = false, dispute = false, guaranteeProbe
     await h.click(/^Abrir conversa d[ao] Lia/, bar);
     await h.click("Aceitar");
     await h.click(/^Voltar para/, bar);
-    await h.click("Confirmar");
+    await h.click("Seguir com a reserva");
     let s = (await h.state()).sessao;
     const [sinal] = ofOrder(s.financeiro?.cobrancas, orderId);
     h.check("Aceite bilateral cria pré-reserva e obrigação de sinal de R$ 38", s.pedidos.find(p => p.id === orderId)?.estado === "accepted"
@@ -395,7 +395,7 @@ module.exports = [
       await h.capture("Júlia: contraproposta recebida");
     });
     await h.step("Aceitar a revisão e confirmar a reserva", "Acordo de R$ 165 às 16h, sem lançamento financeiro antes do serviço", async () => {
-      await h.click(/^Aceitar R\$\s*165/); await h.click("Confirmar");
+      await h.click(/^Aceitar R\$\s*165/); await h.click("Seguir com a reserva");
       const s=(await h.state()).sessao;const p=s.pedidos.find(p=>p.id===orderId);
       h.check("Negociar não produz caixa",ofOrder(s.financeiro?.lancamentos,orderId).length===0 && p.estado === "accepted");
       await pay(h);
@@ -451,12 +451,16 @@ module.exports = [
       await button(h, "Dados de Seu Zé").focus();
       await h.page.keyboard.press("Enter");
       const profileDialog = h.page.locator("#perfil");
-      const notice = await profileDialog.locator(".perfil-sobre").innerText();
+      const privacy = profileDialog.locator(".perfil-privacidade");
+      await privacy.locator("summary").focus();
+      await h.page.keyboard.press("Enter");
+      const notice = await privacy.innerText();
       h.check("O perfil explica que a contratação e a cobrança são simuladas", /(?:não há|nenhuma)[^.]*contrataç[^.]*cobranç[^.]*rea(?:l|is)/i.test(notice));
       h.check("O perfil informa onde ficam o cadastro e os pedidos", /cadastro[^.]*pedidos[^.]*navegador/i.test(notice));
       h.check("O perfil explica a duração das mensagens e mídias", /mensagens[^.]*fotos[^.]*áudios[^.]*aba[^.]*até[^.]*recar/i.test(notice));
       h.check("O perfil indica o caminho para apagar os dados", /Minha conta.*Excluir meus dados/i.test(notice));
       await h.capture("Daniela: dados comerciais e limites");
+      await profileDialog.getByRole("button", { name: "Voltar à conversa" }).focus();
       await h.page.keyboard.press("Tab");
       h.check("Tab alcança o controle de ampliar a foto", await profileDialog.getByRole("button", { name: /Ampliar foto/ }).evaluate(el => el === document.activeElement));
       await h.page.keyboard.press("Shift+Tab");
@@ -568,7 +572,7 @@ module.exports = [
     await h.step("Receber e aceitar o serviço compatível", "Pedido de tomada em Pomerode chega a Nina", async () => {
       await h.send("A tomada da sala não funciona, só nesse ponto, em Pomerode, amanhã à tarde.");await h.click("Pedir à Nina");
       orderId=current((await h.state()).sessao).id;await h.click(/^Abrir conversa d[ao] Nina/,h.page.locator("#barra-demo"));await h.click("Aceitar");
-      await h.click(/^Voltar para/,h.page.locator("#barra-demo"));await h.click("Confirmar");
+      await h.click(/^Voltar para/,h.page.locator("#barra-demo"));await h.click("Seguir com a reserva");
       await pay(h);
       await waitProvider(h, state => state.pedidos.find(p => p.id === orderId)?.estado === "reserved");
       h.check("Serviço está reservado",(await h.state()).sessao.pedidos.find(p=>p.id===orderId)?.estado==="reserved");await h.capture("Nina: reserva recebida em Pomerode");

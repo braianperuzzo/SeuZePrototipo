@@ -85,7 +85,7 @@
   }
 
   const ESTADO = Object.freeze({
-    selected: "ainda não enviado", pending: "aguardando resposta", countered: "outro horário proposto", accepted: "aceito, falta confirmar",
+    selected: "ainda não enviado", pending: "aguardando resposta", countered: "outro horário proposto", accepted: "aceito, aguardando a reserva",
     reserved: "confirmado", completed: "concluído", cancelled: "cancelado", declined: "recusado",
   });
 
@@ -95,10 +95,13 @@
   }
 
   // Ações possíveis de um pedido em andamento, como mensagem que volta ao chat.
-  function acoesDoPedido(pedido, primeiroNome) {
+  function acoesDoPedido(pedido, primeiroNome, sessao = {}) {
     const acoes = [];
-    if (pedido.estado === "accepted") acoes.push({ tipo: "confirmar", titulo: "Confirmar", texto: "Pode confirmar" });
+    if (pedido.estado === "accepted") acoes.push({ tipo: "confirmar", titulo: "Seguir com a reserva", texto: "Quero seguir com a reserva" });
     if (pedido.estado === "countered") acoes.push({ tipo: "aceitar_proposta", titulo: "Aceitar horário", texto: "Serve o novo horário" });
+    if (["pending", "countered", "accepted"].includes(pedido.estado) && !pedido.reservaAnterior && !financeiro.preReservaConfirmada(sessao.financeiro || {}, pedido.id)) {
+      acoes.push({ tipo: "negociar_valor", titulo: "Negociar valor", texto: "Quero negociar o valor" });
+    }
     if (["pending", "countered", "accepted", "reserved", "selected"].includes(pedido.estado)) {
       acoes.push({ tipo: "cancelar", titulo: "Cancelar", texto: `Quero cancelar o pedido com ${primeiroNome}` });
     }
@@ -131,7 +134,7 @@
             `Estimativa de mão de obra: ${model.formatarMoeda(pedido.estimativa)}`,
             pedido.fotos ? `${pedido.fotos === 1 ? "1 foto enviada" : `${pedido.fotos} fotos enviadas`}, não guardada no navegador` : "Sem fotos",
           ],
-          acoes: acoesDoPedido(pedido, profissional.split(" ")[0]),
+          acoes: acoesDoPedido(pedido, profissional.split(" ")[0], sessao),
         };
       });
       const historico = repositorio.historico(sessao.pedidos, conta).map((pedido) => ({

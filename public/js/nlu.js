@@ -855,6 +855,41 @@
     return Number(`${partes[1].replace(/\./g, "")}.${partes[2] || "0"}`);
   }
 
+  // O preço sozinho não indica se a pessoa está oferecendo ou perguntando.
+  function consultaComercial(normal) {
+    if (/\b(feriados?|data especial)\b/.test(normal) && /\b(atende\w*|atendimento|dispon\w*|acrescimo|custa|cobr\w*|sera|cai|e)\b/.test(normal)) return { tipo: "data" };
+    const rubricas = [];
+    if (/\b(materia(?:l|is)|pecas?|insumos?)\b/.test(normal)) rubricas.push("materiais");
+    if (/\b(deslocamento|transporte|viagem)\b/.test(normal)) rubricas.push("deslocamento");
+    if ((rubricas.length && /\b(inclu\w*|contem|considera\w*|cobr\w*|quanto|custa\w*|a parte|por fora|compreende)\b/.test(normal))
+        || /\b(explic\w*|esclarec\w*|detalh\w*|composicao)\b.*\b(preco|valor|orcamento)\b|\bo que (?:esta |vem )?inclus[oa]\b/.test(normal)) return { tipo: "composicao", rubricas };
+    if (/\b(descontos?|negoci\w*|car[oa]|mais barat[oa]|(?:melhorar|baixar|reduzir|diminuir)\b.{0,22}\b(?:valor|preco))\b/.test(normal)) {
+      return { tipo: /\b(horario|dia|tarde|manha|hora)\b/.test(normal) ? "horario" : "desconto" };
+    }
+    return null;
+  }
+
+  /*
+   * Valor proposto num texto já normalizado: "consigo 150", "faz por 160?",
+   * "ofereço 150 reais", "pode ser 140". Horas ("às 16", "16h") não contam.
+   */
+  const PROPOSTA = /\b(orcamento(?: maximo)?(?: e)?(?: de)?|meu limite(?: e)?|proponho|nao aceitar?|consigo|consegue|posso pagar|pago|ofere\w*|oferta|topo|topa|fecha\w*|faz(er)?( por)?|aceita\w* (fazer )?por|pode ser|que tal|por|da pra fazer por)\b[^0-9]{0,12}(?:r\$ ?)?(\d{2,4})(?![0-9]|h\b| ?horas?\b| ?hs?\b)/;
+  function valorProposto(normal, original = normal) {
+    const literal = original.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const mao = /\b(?:mao de obra|visita de diagnostico)\s*(?:de|por|:|=)?\s*(?:r\$\s*)?(\d{1,4}(?:,\d{1,2})?)(?!\d|[,.]\d)/.exec(literal);
+    if (mao) {
+      const valor = Number(mao[1].replace(",", "."));
+      return valor >= 50 && valor <= 2000 ? valor : null;
+    }
+    const achado = PROPOSTA.exec(normal);
+    if (!achado) return null;
+    if (/\b(as|ate as|depois das|antes das)\s+\d/.test(normal.slice(Math.max(0, achado.index - 12), achado.index + achado[0].length))) return null;
+    const inteiro = achado.at(-1);
+    const fracao = new RegExp(`\\b${inteiro},(\\d{1,2})\\b`).exec(literal);
+    const valor = Number(fracao ? `${inteiro}.${fracao[1]}` : inteiro);
+    return valor >= 50 && valor <= 2000 ? valor : null;
+  }
+
   // Nota de 1 a 5 ("5", "nota 4", "cinco estrelas").
   function lerNota(texto) {
     const extenso = { um: 1, uma: 1, dois: 2, duas: 2, tres: 3, quatro: 4, cinco: 5 };
@@ -867,7 +902,7 @@
     normalizar, normalizarComPausas, semPausas, corrigir, corrigirPalavra, distancia, detectarEmergencia, removerNegacoes,
     acharObjetos, sintomasDe, acoesDe, lugarDe, resolverTrecho, extrairProblemas, extrairProblema, extrairDetalhes, extrairTipo,
     extrairRegiao, lerLugar, extrairDia, extrairHorarios, extrairPeriodo, extrairPreferencia, extrairUrgencia, extrairEscolha, nomesCitados,
-    extrair, intencaoGlobal, ehPergunta, lerValor, lerNota, contem, PADROES, CORRECAO, VOCABULARIO, PAUSA,
+    extrair, intencaoGlobal, ehPergunta, lerValor, valorProposto, consultaComercial, lerNota, contem, PADROES, CORRECAO, VOCABULARIO, PAUSA,
   };
 
   SeuZe.nlu = nlu;
