@@ -5,3 +5,227 @@
 Em 1º de dezembro de 2026, antes da primeira edição, a branch `main`, HEAD e a referência **local** de `origin/main` apontavam para `b8f6abf15b776355fbf6c9bca41ee499822def4d`. Índice, arquivos rastreados e relação de arquivos novos estavam limpos. O diff desde o commit aceito estava vazio. A subárvore Git de `public/` era `7035ec4e67803e23c661f542ace9e523b474c30c`. A inspeção usou o histórico local, sem fetch. Nenhuma instrução AGENTS.md foi encontrada no projeto.
 
 O histórico passa pela corretiva de experiência `b9d3ff6c646cbaccf9cd694d3680635c872465f2`, pela implementação V6-11 `8ee93ca50b4c94e50bfe7ac6a3a8b03b5bebfa27` e pelo commit aceito acima. O diff da corretiva até a V6-11 abrange a UI, CSP, persistência do build por ocorrência e finalização do kit. As decisões e os resultados de cada etapa permanecem nos registros originais. [V6-09](consolidacao-v6-09.md) · [V6-10](consolidacao-v6-10.md) · [Corretiva](consolidacao-v6-refinamento-experiencia.md) · [V6-11](consolidacao-v6-11.md).
+
+## Resultado da revisão
+
+A V6-12 prepara a entrega acadêmica da aplicação estática existente. A revisão de fonte e contratos não identificou bloqueador funcional que justificasse alterar o conteúdo da aplicação. As mudanças concentram-se na identidade da versão, nas evidências e nas instruções. O visual e o catálogo aprovado de 40 roteiros e 21 perfis foram preservados. A situação da URL pública permanece **desconhecida** até a coleta HTTP.
+
+### Evidência histórica disponível
+
+| Rodada aceita | Alcance e resultado registrado | Limite para o fechamento |
+|---|---|---|
+| `r-20261202003242972-a3b4` · corretiva | 120 jornadas, 80 aprovadas, 40 parciais, zero falhas ou bloqueios. Houve 1.233 verificações aprovadas, 1.230 eventos, 15 CSVs legitimamente vazios e 368 ocorrências CSP no WebKit. | As parciais pertencem à versão anterior à correção CSP. |
+| `r-20261202012838368-3980` · V6-11, DEC39/F45 | Domínio/estáticos 41/41, percursos 18/18, navegação 5/5, métricas 4/4, verificador 32 aprovados e um skip de symlink no Windows. Sete jornadas por motor, 21/21 ao todo, 309/309 verificações, 240 eventos e 231 capturas. Pacote aceito com 344 arquivos inventariados e identidade local final `matched`. | Seleção dirigida. O skip expressa uma limitação do ambiente. |
+| A/B do WebKit já coletado | Leitura de `test-results/v6-11-20261201-222723/diagnostico-csp.json` e do transcript anterior. WebKit 26.5, Playwright 1.62.1. Na captura com a política anterior houve uma mensagem de console e uma violação `style-src-elem` para recurso inline. Com a política candidata, a lista de logs está vazia. | O JSON caracteriza aquele experimento. O procedimento o inclui como histórico com SHA-256 e reserva nova coleta para falta de evidência ou necessidade dirigida. |
+| V6-12 | Revisão estática, geração do manifesto por leitura de objetos Git e conferência de diffs. | Suítes, matriz, aparelhos, identidade HTTP e decisão de aceite pendentes de Braian. |
+
+### Achados e decisões
+
+| Classificação | Evidência | Tratamento na V6-12 |
+|---|---|---|
+| Rastreabilidade | O kit apontava para o manifesto V5 e o título do HTML ainda identificava V5. O texto de versão visível pode ser `local` mesmo com bytes conhecidos. | Referência V6 independente, padrão atualizado, comparação isolada reutilizando `lib/build.cjs`, título neutro e indicação da origem da identidade no relatório. O manifesto V5 continua disponível. |
+| Integridade do candidato | Com `core.autocrlf=true`, 31 textos públicos tinham CRLF no disco e LF nos blobs. A comparação local antiga identificava aqueles bytes de trabalho. | Fixado LF para textos públicos e para o manifesto V6. Os 31 textos foram materializados a partir do conteúdo corrente somente quando a conversão de fim de linha reproduzia exatamente o blob aprovado. O diff de conteúdo de `public/` contra o commit aceito é vazio. Uma coleta futura compara bytes estritamente. |
+| Integridade da publicação | O script exportava a ponta de `origin/main`. Mesmo uma mudança posterior só em documentação alteraria o valor gravado por `export-subst`. | O modo opcional fixa o commit da referência, exige ancestralidade e a mesma árvore pública na referência remota obtida pelo script. Recusa divergência antes da troca. |
+| Relevância para a demonstração | Instruções vigentes ainda pediam validação dirigida da V6-11. O ZIP anterior precisou de conferência adicional por causa de um caminho digitado. | Guia de acesso atualizado, comandos em duas janelas, ID da rodada obtido do próprio log, conferência de inventário e encerramento com transcript e ZIP complementar. |
+| Refinamento de cobertura | O teste M08 exercitava feriado com adicional, bloqueio semanal, domingo indisponível e ocupação. Faltava uma asserção integrada de feriado normal suprimindo o adicional semanal, feriado bloqueado e domingo com adicional próprio. | Um teste de geração de vagas em `tests/agenda.test.js`. Os casos continuam fora do contador de 120 jornadas. |
+| Segurança e privacidade | A CSP autoriza a folha do próprio site e o hash específico de `body {}`. Os recursos de mídia aceitos e a conexão de rede estão restritos. Campos sensíveis têm máscara no kit. | Mantidas a política, a projeção por campos permitidos e as proteções de CSV. Vídeo e trace brutos ficam desligados no comando final. Inspeção de imagens e dados antes do compartilhamento continua necessária. |
+| Limitação conhecida | IndexedDB e sincronização entre abas têm escopo local. Calendário, provedor, contas e Operação são simulações. Dispositivos físicos, compreensão humana e publicação exigem evidência própria. | Registrar equipamento, contexto e resultado. Soluções multiusuário, autenticação de produção, calendário real e processamento real de pagamentos pertencem a trabalho futuro. |
+
+### Revisões integradas e matriz de insumos do TCC
+
+Os resultados abaixo são os da **nova execução** a preencher. A decisão histórica DEC39/F45 e o A/B já recebido estão identificados acima. Nos caminhos abreviados, módulos de aplicação ficam em `public/js/`, os testes em `tests/` e os casos no kit V2.
+
+| Requisito ou feedback | Implementação correspondente | Teste ou cenário | Evidência a ler | Resultado V6-12 | Limitação |
+|---|---|---|---|---|---|
+| M02 e jornada do cliente | `dialog.js`, `flows.js`, `contas.js`, `agenda.js`, `retomada.js`. Entrada por canal, necessidade, descrição/imagem, categoria, cidade, urgência e vaga. Seleção leva ao acesso, pedido e retomada. | `jornada-bruno-lia`, testes de percursos, interpretação e navegação | Passos do pedido, capturas das ofertas, cadastro e reserva | Pendente | Elegibilidade deriva do catálogo regional da demonstração. |
+| M03 e jornada do prestador | Canal Seu Zé \| Prestadores, perfil, habilitação simulada, categorias, agenda e recuperação. Recusa ou contraproposta dependem da perspectiva ativa. | `cadastro-profissional-completo`, SIM-P01, SIM-O02, `reg-acesso-bloqueio-recuperacao` | Resultado individual, histórico da Operação, retorno ao canal | Pendente | Dados de conta e acesso demonstrativos. |
+| Negociação bilateral | `conversa/negociacao.js`, `negocio/propostas.js`, `pedidos.js`. Consulta e prévia antecedem envio expresso. Autoria, destinatário, revisão e prazo condicionam o aceite. | `persona-c08-julia`, `reg-negociacao-revisao-recusa`, `reg-proposta-expirada` | Comparar acordo e caixa após prévia, envio, revisão e aceite | Pendente | Júlia é contratação nova, com R$ 165, R$ 33 de sinal e R$ 132 de saldo previsto. A regressão começa com pedido legado sem sinal. |
+| M01 e reserva | `negocio/financeiro.js`, `conversa/pagamento.js`. A confirmação da pré-reserva reavalia pedido, obrigação, revisão, pagador, valor, validade e disponibilidade. Retorno tardio incompatível gera divergência. | SIM-C08, `jornada-bruno-lia`, domínio financeiro, pagamento em duas abas | Eventos de tentativa e reserva, prévia e comprovante de teste | Pendente | A hipótese de reduzir contratação por fora exige pesquisa com pessoas. |
+| Composição, saldo e repasse | Mão de obra + deslocamento + adicionais − desconto, em centavos. Materiais somam ao total como reembolso. Sinal de 20% e comissão de 15% têm como base o serviço. Sinal aplicável e devoluções confirmadas entram no saldo. | `negocio.test.js`, `percursos.test.js`, SIM-O01 e SIM-O03 | Obrigações, falhas, reenvios, caixa, revisão, estorno e recuperação após repasse | Pendente | Diferenciar conclusão física, aprovação e quitação. O valor recuperável após repasse exige tratamento próprio. |
+| M08 | `agenda.js` gera vagas por município e por profissional, considera ocupação e bloqueios, aplica uma condição de preço. A revisão aceita conserva sua composição. | `agenda.test.js`, percurso de remarcação com sinal, SIM-P05, `reg-agenda-reserva-cancelamento` | Log de domínio, valor e vaga antes/depois e inspeção da agenda | Pendente | Feriado fictício em Timbó/SC em 05/12/2026. Demais feriados locais podem ser desconhecidos. As 120 jornadas não esgotam as combinações M08. |
+| M04 e Pro | `negocio/assinaturas.js`, `conversa/pro.js`. R$ 39,90, renovação manual, um período futuro, vigência a partir do início e acesso preservado no período pago. Cobrança própria, sem comissão do serviço ou prioridade de ranking. | SIM-P02–P04, domínio e percursos do Pro | Ficha do ciclo, conta gratuita e extrato de teste | Pendente | Compra e adesão comerciais simuladas. |
+| Contestação e Operação | `negocio/ocorrencias.js`, `conversa/operacao.js`, `ui/operacao.js`. Protocolo, autoria e revisão acompanham mediação, reenvio, devolução e conciliação. A decisão comercial depende das partes. | SIM-O01, SIM-O03, `contestacao-valor-operacao` | Protocolo, composição anterior e nova, autoria e lançamentos | Pendente | Operação local fictícia. |
+| Evidência e métricas | `negocio/eventos.js`, `negocio/financeiro.js`, `lib/eventos.cjs`. Coortes por pedidos distintos, denominadores explícitos, etapas distintas, GMV, caixa, comissão e receita própria. Origem e participante filtram sementes e preparações. | `eventos-v6-10.test.js`, `browser/metricas.test.js`, expectativas por roteiro | CSV schema 2, `cobertura.json`, razão e base, reconciliação | Pendente | Denominador indisponível fica sem dado. `ambiente` é RS, SC, PR ou vazio. Cada evento conserva o build na ocorrência. Histórico sem identificação continua desconhecido. |
+| Persistência, isolamento e privacidade | `armazenamento.js` projeta os campos, mantém versão e confere revisão dentro da transação. `store.js` trata conflito e aviso de outra aba. Rascunhos de prestador usam rodada/perfil. A exportação pseudonimiza vínculos e neutraliza início de fórmula. | `armazenamento.test.js`, `contas.test.js`, `reg-pagamento-duas-abas`, verificador do kit | Recarga, retomada, tentativa única, CSV e capturas com máscara | Pendente | Textos, fotos e áudio têm tratamento local. Permissões reais, privacidade de capturas manuais e exclusão no aparelho exigem inspeção. |
+| Acessibilidade e apresentação | `ui/telas.js`, `ui/flow.js`, `ui/folhas.js`, `app.js`, CSS e HTML. Foco inicial e de retorno, teclado, área rolável, erros de formulário, imagens alternativas e temas. | `browser/navegacao.test.js`, `reg-teclado-foco-formulario`, checklist | Foco, controles e rolagem nas dimensões reais da amostra | Pendente | A automação mede condições específicas. Tecnologia assistiva, teclado virtual e teste físico têm registro separado. |
+| Integridade e publicação | `run.cjs` mantém checkpoint, conclui ambas as comparações locais, sincroniza JSONs individuais e consolida antes do inventário e do ZIP. `lib/build.cjs` faz o GET independente. | Verificador V2, `publicar.test.js`, comparação isolada e leitura do ZIP da matriz | JSON da raiz do ZIP, JSONs anterior/posterior, hashes e JSON da URL pública | Pendente | Identidade e resultado funcional têm critérios próprios. |
+
+A revisão também abrangeu os limites de anexos e a ausência de handlers inline no HTML de entrada, as máscaras para senha/código, as restrições de caminho e symlink do empacotador e as exclusões Git para dependências, resultados e logs. O inventário público contém HTML, CSS, JavaScript, imagens, fonte e licença. Os registros de execução ficam fora dessa árvore. A revisão estática não certifica segurança de produção ou conformidade integral de acessibilidade.
+
+## Identidade e congelamento
+
+O [manifesto definitivo da referência V6](../SeuZeValidacaoV2/reference-build-v6.json) identifica **71 arquivos e 1.750.270 bytes** antes da substituição Git. O identificador da aplicação é `local-sha256-a979b76588ccabdb91cbd234ca5c8276a39dd2a6948f415f76f814f3d732baff`. É o SHA-256 do JSON compacto dos pares ordenados de caminho relativo e SHA-256 de conteúdo. O tamanho e as variantes constam em campos separados. O commit público é `b8f6abf15b776355fbf6c9bca41ee499822def4d`. A referência foi preparada para o fechamento de 02/12/2026. O kit, os testes e este relatório incluem alterações locais posteriores.
+
+O comparador envia GET à raiz para obter `index.html` e a cada caminho inventariado. Em `js/versao.js`, aceita apenas os hashes do marcador literal `$Format:%h$` e da exportação do mesmo arquivo com `b8f6abf`. Um redirecionamento na conferência final requer análise. Sem resposta comparável, o arquivo fica indisponível. A classe `matched` exige todos os arquivos e a referência correspondente. O manifesto documenta os arquivos previstos e não permite enumerar arquivos extras do servidor remoto.
+
+Para reproduzir **somente a geração** em outro arquivo, a partir da raiz, use o bloco abaixo. O gerador lê o commit por Git, aceita um destino novo e não grava em `public/`. O manifesto está fora da aplicação. Um commit posterior só de documentação e ferramentas pode registrar a referência sem criar autorreferência.
+
+```powershell
+$v12ReferenciaRefeita = Join-Path ([IO.Path]::GetTempPath()) ("seuze-v6-" + [guid]::NewGuid() + ".json")
+node .\scripts\gerar-referencia-v6.cjs b8f6abf15b776355fbf6c9bca41ee499822def4d $v12ReferenciaRefeita
+$v12Geracao = $LASTEXITCODE
+if ($v12Geracao -ne 0) { throw "Falha na geração, código $v12Geracao" }
+$v12Original = (Get-FileHash -LiteralPath .\SeuZeValidacaoV2\reference-build-v6.json -ErrorAction Stop).Hash
+$v12Refeito = (Get-FileHash -LiteralPath $v12ReferenciaRefeita -ErrorAction Stop).Hash
+if ($v12Original -ne $v12Refeito) { throw 'A referência reproduzida divergiu.' }
+```
+
+A conferência final encontrou um avanço concorrente de `main` e da referência local de `origin/main` para `49810fb506fbfdfd019ef7c2de45d3e7c3316548`. Esse commit incorporou uma etapa intermediária da preparação em 18 arquivos. As subárvores públicas dos dois commits têm o mesmo objeto Git. O diff acumulado de `public/` contra `b8f6abf` está vazio. A referência V6 continua fixada no commit público aceito. O SHA posterior, sozinho, também não descreve o kit e o relatório finais.
+
+No estado final observado, o índice está limpo, não há arquivos novos fora do Git e há **quatro arquivos rastreados modificados fora do índice**: `SeuZeValidacaoV2/reference-build-v6.json`, `scripts/gerar-referencia-v6.cjs`, `scripts/homologar-v6-12.ps1` e este relatório. O manifesto e o gerador passaram a explicitar a data da referência. O script e o relatório receberam os procedimentos finais. O agente não executou commit, push, merge nem deploy.
+
+Em relação à abertura, os 13 arquivos rastreados alterados são `.gitattributes`, `README.md`, `scripts/publicar.sh`, `tests/agenda.test.js`, `tests/publicar.test.js` e, no kit V2, `LEIA-ME.md`, `VERIFICACAO-DO-PACOTE.md`, `package.json`, `run.cjs`, `lib/build.cjs`, `lib/local-build.cjs`, `lib/report.cjs` e `tests/build.test.cjs`. Os cinco acrescentados desde a abertura são este relatório, o manifesto V6, `SeuZeValidacaoV2/comparar-publicacao.cjs`, `scripts/gerar-referencia-v6.cjs` e `scripts/homologar-v6-12.ps1`.
+
+| Conjunto congelado no disco | Arquivos | SHA-256 |
+|---|---:|---|
+| Manifesto V6, bytes do JSON | 1 | `75dfb934bb7d94b6323ae08f7ab7038852bac6133efa06eb9d1fb2c11b7a22fe` |
+| Kit `SeuZeValidacaoV2/` | 31 | `8a6145c7647e3aa96400f3cf0d3aaf9c1135e13f778c4521e2d12390bff17078` |
+| Testes e fixtures `tests/` | 25 | `35ce90b878eda5c7cb29fb78733299267cc5c16067772b71b66221b8c8b69eef` |
+| Ferramentas `scripts/` | 6 | `31a23b95a9afb0170e499589680001219bfbcfc62a3c0a881f34ac9af9395daa` |
+
+Para os três diretórios, o resumo usa arquivos rastreados e novos não ignorados, ordenados por caminho relativo à raiz em ordem ordinal. Cada linha contém o SHA-256 minúsculo dos bytes, dois espaços, o caminho com barras e LF. O hash da tabela cobre essas linhas em UTF-8 sem BOM. Os inventários antes e depois da execução guardam também os hashes individuais. A conferência de diff acumulado com `git diff --check` teve saída zero.
+
+O Node disponível na preparação é 26.13.1. Os pacotes Playwright da raiz e do kit declaram 1.62.1. A dependência do kit está em `SeuZeValidacaoV2/package.json` e `package-lock.json`. O arquivo de lock não precisou de atualização. O roteiro registra as versões efetivas na execução.
+
+Braian confirma esse checkpoint antes de iniciar. Mantenha o código estável durante a rodada. Em caso de mudança, preserve os dois inventários, o diff, o checkpoint e ambos os ZIPs. Localize os arquivos e casos afetados, dê ao candidato revisto outra identificação e registre a decisão sobre revalidação. Empacotar evidências manuais depois é possível sem repetir a matriz.
+
+## Homologação em duas janelas PowerShell
+
+Abra as duas janelas no mesmo computador. Na **janela do servidor**, execute o bloco e deixe-o ativo. A preparação encontrou o executável de fallback abaixo neste computador. O bloco confere sua existência no momento de uso. Se já houver um servidor nesta porta, reutilize-o somente se estiver servindo a pasta `public` deste candidato.
+
+```powershell
+Set-Location 'C:\Users\brper\OneDrive\Documentos\GitHub\SeuZePrototipo'
+$v12Python = $null
+foreach ($nome in 'py','python') {
+    $cmdPython = Get-Command $nome -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($cmdPython) {
+        & $cmdPython.Source --version
+        $v12VersaoPython = $LASTEXITCODE
+        if ($v12VersaoPython -eq 0) { $v12Python = $cmdPython.Source; break }
+    }
+}
+if (-not $v12Python) {
+    $v12Python = 'C:\Program Files\WindowsApps\OpenAI.CodexPrimaryRuntime.v26-1130-1169-0_26.1130.1169.0_x64__3k8sg7r9htsxt\dependencies\python\python.exe'
+    if (-not (Test-Path -LiteralPath $v12Python -PathType Leaf)) { throw 'Informe o caminho de um Python instalado.' }
+}
+& $v12Python -m http.server 8186 --bind 127.0.0.1 --directory .\public
+$v12SaidaServidor = $LASTEXITCODE
+```
+
+Na **janela da homologação**, execute uma vez. O script cria a pasta com o timestamp fornecido e recusa reutilizá-la. O transcript e os logs das suítes ficam nessa pasta. O ambiente instalado é suficiente para iniciar a coleta se os três motores continuarem disponíveis.
+
+```powershell
+Set-Location 'C:\Users\brper\OneDrive\Documentos\GitHub\SeuZePrototipo'
+$env:TZ = 'America/Sao_Paulo'
+$env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $env:LOCALAPPDATA 'ms-playwright'
+$v12PastaLogs = Join-Path $PWD ('test-results\v6-12-' + (Get-Date -Format 'yyyyMMdd-HHmmssfff'))
+& .\scripts\homologar-v6-12.ps1 -PastaLogs $v12PastaLogs
+```
+
+O [roteiro PowerShell integral](../scripts/homologar-v6-12.ps1) contém os comandos executados. Cada processo Node tem log próprio e código capturado imediatamente em `codigos.json`. O transcript identifica as etapas. Esta tabela permite localizar o que foi executado, sem precisar repetir comandos.
+
+| Etapa | Comando ou fonte | Evidência |
+|---|---|---|
+| Preparação | Git local, Node, versões Playwright resolvidas na raiz e no kit, SHA-256 de cada fonte incluindo arquivos novos | `git-*-antes.*`, `fontes-antes-sha256.txt`, logs de versão e manifesto V6 |
+| Domínio e estáticos | `node --test` com todos os `tests/*.test.js` expandidos em PowerShell | `dominio.log`, incluindo persistência, corpus, M08 e publicação com remoto Git temporário |
+| Navegador | `node --test` com todos os `tests/browser/*.test.js` | `navegadores.log` |
+| Verificador do kit | `node .\SeuZeValidacaoV2\verify.cjs` | `verificador.log`, com catálogo, publicação histórica/V6 e finalização |
+| CSP | Reutiliza o JSON A/B histórico se corresponder ao SHA-256 registrado. Sem o arquivo correspondente, coleta uma vez. Para investigação nova justificada, acrescente `-ColetarCsp` à **primeira** chamada do script. | JSON rotulado como histórico ou `diagnostico-csp.json` com log da coleta nova |
+| Matriz | `node .\SeuZeValidacaoV2\run.cjs --url http://127.0.0.1:8186/ --suite completa --browser all --headless --skip-build --local-build` | `matriz.log`, um ZIP, até 40 resultados por motor e dois comparativos HTTP locais |
+| Publicação | `comparar-publicacao.cjs` por GET na URL existente, sem navegador ou jornadas | `publicacao.log`, `publicacao/publicacao.json` |
+| Encerramento | Nome do ZIP anunciado pela própria matriz, pasta e ID internos, SHA-256 externo, leitura dos membros contra o inventário interno, identidade local e consistência básica dos resultados | `zip-principal-sha256.txt`, `resumo-zip.json`, `git-*-depois.*`, inventário final, estabilidade ou diferenças, transcript encerrado e ZIP complementar |
+
+Para **uma coleta complementar de CSP isolada** quando houver motivo para refazer o diagnóstico, use o comando abaixo com o servidor local ativo e a pasta dessa homologação. O arquivo anterior deve ser preservado. Compare `policy`, `stage`, `type`, mensagem e diretiva em ambos os braços. O código zero registra a conclusão da coleta.
+
+```powershell
+$v12Csp = Join-Path $v12PastaLogs ('diagnostico-csp-dirigido-' + (Get-Date -Format 'yyyyMMdd-HHmmssfff') + '.json')
+node .\SeuZeValidacaoV2\diagnostico-csp.cjs http://127.0.0.1:8186/ $v12Csp
+$v12SaidaCsp = $LASTEXITCODE
+Write-Host "Coleta CSP, saída $v12SaidaCsp"
+```
+
+O caso do ZIP principal é escolhido pela única linha de saída dessa execução, pelo nome novo no diretório do kit e pelo ID no consolidado. Uma interrupção sem anúncio de ZIP preserva o log e, quando disponível, a pasta indicada em `Saída` e o `checkpoint.json`. Em tal situação, devolva esses dados com o complementar. O roteiro não substitui a rodada que faltou por um ZIP anterior.
+
+## Publicação existente
+
+**Comando isolado definitivo.** O roteiro integral já faz esta comparação uma vez. Para uma conferência independente ou para conferir uma atualização autorizada, execute na raiz do repositório usando uma subpasta nova da mesma coleta. A identidade pública e a funcional podem ter resultados diferentes.
+
+```powershell
+$v12SaidaHttp = Join-Path $v12PastaLogs ('publicacao-' + (Get-Date -Format 'yyyyMMdd-HHmmssfff'))
+node .\SeuZeValidacaoV2\comparar-publicacao.cjs https://zetech.pythonanywhere.com/ $v12SaidaHttp
+$v12CodigoHttp = $LASTEXITCODE
+Write-Host "Comparação HTTP, saída $v12CodigoHttp"
+if (Test-Path -LiteralPath (Join-Path $v12SaidaHttp 'publicacao.json')) {
+    $v12Http = Get-Content -Raw -Encoding utf8 -LiteralPath (Join-Path $v12SaidaHttp 'publicacao.json') | ConvertFrom-Json
+    $v12Http | Select-Object status,sourceCommit,referenceCandidateId,verifiedCandidateId,startedAt,finishedAt,total
+    $v12Http.files | Where-Object status -ne 'matched' | Format-Table path,status,httpStatus,expectedSha256,observedSha256,error -Wrap
+}
+```
+
+| Situação | Decisão operacional |
+|---|---|
+| **A · `matched` (0)** | Manter a publicação. Conferir o candidato local homologado e o mesmo ID no JSON HTTP. Abrir em sessão privada, verificar acesso, canais e percurso principal. Registrar URL, horário, versão, resultado e equipamento. A evidência pode encerrar a pendência de identidade. |
+| **B · `mismatch` (1)** | Identificar caminhos e hashes divergentes, junto com eventuais recursos indisponíveis. Investigar versão, mapeamento estático, transformação de conteúdo ou configuração documentada. Uma diferença apenas na declaração de versão fora das duas formas autorizadas também exige análise. Submeter a alteração mínima e o rollback à autorização expressa de Braian. |
+| **C · `partial` (2), erro da ferramenta (3) ou JSON ausente** | Registrar erro HTTP, timeout, redirecionamento, referência solicitada ou interrupção. Conferir o caminho e a resposta que impediram a leitura, preservar o primeiro JSON e repetir a comparação dirigida em nova pasta quando a causa estiver resolvida. O estado público continua pendente. |
+
+**Somente para B, depois da homologação e da autorização.** Usar a aplicação existente no PythonAnywhere. Conferir na aba **Web → Static files** o caminho efetivamente servido, o destino configurado do script e a cópia recuperável da versão em uso. Guardar o mapeamento e a versão anterior antes da troca. Quando o destino já é gerido pelo script, a troca mantém a versão que estava ativa em `.anterior`. Se for um destino legado não marcado, preservar a pasta anterior e validar a restauração antes de qualquer alteração de mapeamento. Não executar a operação em uma pasta não reconhecida.
+
+No console Bash usado pelo procedimento existente, a partir de um checkout limpo em `main` com a versão revisada de `scripts/publicar.sh` disponível e autorizada, o comando de preparação/troca é o seguinte. Conserve o `SEUZE_DESTINO` aprovado para a instalação atual. O script usa apenas a subárvore pública do SHA registrado e escreve o inventário na cópia publicada. O fechamento desta tarefa não envia a ferramenta para o servidor.
+
+```bash
+SEUZE_COMMIT_PUBLICO=b8f6abf15b776355fbf6c9bca41ee499822def4d bash scripts/publicar.sh
+```
+
+Na pasta publicada que o próprio script indicar, use `sha256sum --check SHA256SUMS`. Preserve o mesmo domínio e mapeamento quando ele já aponta para a pasta correta. Use **Reload** se necessário. Repita a comparação por GET e o acesso em sessão privada. Para restaurar, use **Static files** para voltar à cópia anterior identificada, faça **Reload** quando necessário e confira a versão restaurada contra o registro anterior. Uma restauração de arquivos mantém o IndexedDB do navegador. Use sessão isolada na conferência. Registre quem autorizou, quando houve troca e o resultado. [Publicação manual e restauração de origem](status-v5.md#publicação-manual).
+
+## Guia para a banca e inspeção manual
+
+Abra o [Seu Zé](https://zetech.pythonanywhere.com/) em uma janela privada. A demonstração apresenta uma contratação local entre cliente e profissional e o apoio operacional simulado da ZeTech. Use os perfis fictícios disponíveis. Para demonstrar cadastro, use dados inventados. A demonstração dispensa documentos pessoais, dados reais de cartão e transferência de dinheiro.
+
+1. Abra **Menu de Demonstração → Recursos avançados → Cenários de teste**. Escolha **Demonstração principal** e **Carregar cenário**. Em **Configurar avaliação**, use o modo **Moderado** para conduzir os dois lados. Envie a mensagem preparada de Mariana, confira local, horário e opções e escolha **Pedir à Lia**.
+2. Abra a conversa de Lia pelo botão **⇄** da faixa. Aceite o pedido inicial. Volte à cliente, consulte as condições e abra a negociação. Experimente uma revisão de preço, confira a prévia, envie e aceite a revisão vigente na perspectiva destinatária. Uma proposta só enviada ainda aguarda resposta.
+3. Na cliente, escolha **Seguir com a reserva → Ver pagamento** e confirme o sinal com Pix ou cartão **de teste**. Aguarde a confirmação da reserva. Se for mantido o valor original de R$ 190 só de mão de obra, o sinal é R$ 38 e o saldo previsto R$ 152. Uma revisão muda a composição exibida.
+4. Em **Recursos avançados → Sessão e relógio**, escolha **Avançar para depois do serviço**. Como profissional, toque em **Concluí**, mantenha o valor acordado e escolha **Só mão de obra**. Como cliente, confira a composição, escolha **Está certo**, abra **Ver pagamento**, quite o saldo simulado e avalie. Confira o recibo e o estado final.
+5. Para entrar livremente em cada canal, use **Menu de Demonstração → Conversar como → Cliente/Profissional** ou a lista de conversas. No atendimento em curso, a faixa **⇄** mantém o vínculo com a contraparte do pedido. Para reiniciar, abra **Reiniciar demonstração**. **Reiniciar interface** limpa a conversa visível e mantém contas e pedidos. **Restaurar demonstração** apaga a rodada atual e conserva o tema. **Encerrar teste** apaga todas as rodadas e o tema. Guarde os eventos antes de apagar uma rodada de evidência.
+
+**Percursos opcionais.** No canal **Seu Zé | Prestadores**, use **Minha conta** para editar a agenda, demonstrar as condições de fim de semana ou **Plano Pro → Gerenciar plano**. Para demonstrar contestação, carregue **Pós-serviço: valor, pagamento e avaliação**, escolha **Tem algo errado** e acompanhe o protocolo em **Recursos avançados → Operação ZeTech**. Mostre a proposta de revisão e o aceite das partes. Para cadastro e recuperação, use uma rodada própria e não fotografe códigos ou senhas. O modo **Individual** permite demonstrar a resposta automática identificada como tal.
+
+Preencha `manual/inspecao.csv` na pasta da homologação. Use uma linha por item e equipamento, indicando data, URL local ou pública, aparelho, sistema, navegador e versão, tema, dimensões conhecidas, tecnologia assistiva efetivamente usada, observado, resultado e caminho de captura. Valores possíveis incluem **aprovado**, **parcial**, **falhou**, **indisponível** e **pendente**.
+
+- [ ] Abrir a publicação em sessão limpa, observar entrada, imagens e avatar, nome e perfil dos dois canais, recursos quebrados, carregamento e controle de reinício.
+- [ ] Testar claro e escuro, tela pequena, rolagem até a última ação, abertura/fechamento de formulários, mensagem de erro, foco visível, Tab, Shift+Tab e Esc. Recarregar e retomar o mesmo pedido. Inspecionar o aviso de simulação e o acesso à privacidade.
+- [ ] Executar o percurso principal acima. Registrar o estado do pedido e o valor antes da negociação, depois do aceite, depois do sinal e após a quitação. Verificar recibo e avaliação.
+- [ ] Demonstrar agenda M08, horário ocupado, consulta de feriado desconhecido e remarcação consensual. Conferir o valor anteriormente aceito, a nova condição e o sinal preservado. Conferir cancelamento em rodada própria.
+- [ ] Conferir cadastro/recuperação e retomada na conta correta, plano gratuito/Pro, contestação, protocolo, revisão pela contraparte e indicadores da Operação.
+- [ ] Em aparelho físico disponível, anotar teclado virtual, orientação, rolagem, zoom e eventuais recursos utilizados, como VoiceOver ou TalkBack. Registrar equipamento indisponível e viewport simulado com essas classificações. Uma inspeção estática ou automatizada não registra uso de tecnologia assistiva.
+
+Os viewports programados são 360 × 640, 375 × 812, 412 × 915 e 1280 × 860 em uma distribuição de temas. A inspeção visual e a demonstração da banca complementam essa amostra. A repetição manual dos 40 roteiros é dispensável.
+
+## Critérios de aceite e arquivos para devolução
+
+| Dimensão | Evidência esperada para decisão de Braian |
+|---|---|
+| Domínio, navegador e verificador | Suítes integrais sem falhas não justificadas, verificador sem falhas e cada skip identificado. Ler os logs, inclusive possíveis motores indisponíveis. |
+| Matriz e CSP | 40/40 aprovadas em cada um dos três motores, todas as expectativas legítimas atendidas e nenhuma recusa CSP indevida. Examinar motivo de parcial, falha ou bloqueio. |
+| Contratos e relatórios | Coerência dos eventos, origem, estado, centavos e vínculos; nenhum pagamento, repasse ou conversão duplicados. Checkpoint, individuais, consolidado e relatório coerentes. Ler as contagens obtidas de verificações, eventos, capturas e CSVs vazios em seu contexto. |
+| Versão e integridade | `matched` antes/depois no loopback, `verifiedCandidateId` final igual ao manifesto, versões e fontes estáveis, inventário e ZIP íntegros. A URL pública precisa de sua própria correspondência demonstrada. |
+| Demonstração e documentação | Percurso acessível e utilizável nos ambientes efetivamente inspecionados, simulação e privacidade visíveis, limitações e evidências identificadas. |
+
+Classifique ocorrências em defeito da aplicação, defeito do roteiro, limitação do ambiente/motor, falha de coleta, diferença de publicação ou evidência insuficiente. Anote impacto na demonstração e encaminhamento. Uma parcial continua parcial até a análise. Qualquer desvio residual não bloqueador requer decisão expressa de Braian.
+
+**Pacote principal.** Devolver o ZIP original do kit indicado em `zip-principal-sha256.txt`. Ele reúne `resultados.json`, `resultados.csv`, `relatorio.html`, `publicacao.json` local, `candidato-antes/publicacao.json`, `candidato-depois/publicacao.json`, `cobertura.json`, `checkpoint.json`, `inventario-sha256.txt` e arquivos individuais de cada caso, eventos, logs, históricos e capturas disponíveis. Entregar também o checkpoint disponível se houver interrupção.
+
+**Pacote complementar.** A pasta da coleta já reúne transcript, logs, códigos, versões, inventários antes/depois, estado e diff Git, SHA-256 do ZIP principal, leitura de integridade, manifesto V6, JSON do PythonAnywhere, diagnóstico CSP identificado e cópia desta consolidação. Guarde as capturas manuais pertinentes em `manual/` e preencha a planilha CSV criada ali. Para fechar o complemento após a inspeção, execute na mesma janela. O ZIP inicial permanece disponível.
+
+```powershell
+$v12Complementar = "$v12PastaLogs-manual-" + (Get-Date -Format 'yyyyMMdd-HHmmssfff') + '.zip'
+Compress-Archive -Path "$v12PastaLogs\*" -DestinationPath $v12Complementar -ErrorAction Stop
+Get-FileHash -LiteralPath $v12Complementar -Algorithm SHA256 -ErrorAction Stop | Format-List Algorithm,Hash,Path
+Get-Content -LiteralPath (Join-Path $v12PastaLogs 'zip-principal-sha256.txt')
+```
+
+Para seleção acadêmica, priorize as capturas já produzidas de entrada e perfil comercial, oferta e escolha no cliente, pedido recebido pelo profissional, prévia da negociação, contraproposta e aceite, sinal e reserva, agenda, Pro, conclusão física e saldo, contestação e Operação. Registre o ID da rodada, o cenário, o motor e a etapa de cada imagem selecionada. Recorte ou oculte informação privada antes de inseri-la em material de apresentação.
+
+A pesquisa exploratória e os feedbacks efetivamente recebidos conservam as fontes originais. Os 21 perfis são fictícios, as 120 execuções planejadas são técnicas e as inspeções manuais terão autoria e equipamento próprios. A hipótese comercial e as finanças simuladas exigem validação diferente da aprovação técnica. A atualização de Business Plan, Business Deck, Pitch Investor e vídeo fica para depois do aceite.
+
+**V6-12 revisada e preparada para homologação final. Execução dos testes, confirmação da identidade da publicação existente e aceite final pendentes de Braian.**
